@@ -30,7 +30,7 @@ class AgentOutput(BaseModel):
     transcript_ctx: TranscriptContext
     checks: list[CheckResult]
     flags: list[str] = []
-    accepted: bool = True  # false when the agent hit its attempt cap; fixture JSON omits it
+    accepted: bool = True  # false when the agent hit its attempt cap
     spots: list[Spot] = []
 
 

@@ -112,7 +112,7 @@ class GcsStorage:
         return await asyncio.to_thread(self._sign_all, list(uris), names)
 
     async def copy(self, src_uri: str, dst_uri: str) -> None:
-        """Copy within this bucket (the fixture render copies the raw object to the output URI)."""
+        """Copy one object to another key within this bucket."""
         src, dst = self._own_key(src_uri), self._own_key(dst_uri)
         if src is None or dst is None:
             raise ValueError(f"copy is limited to bucket {self.bucket_name}: {src_uri} -> {dst_uri}")

@@ -26,7 +26,7 @@ EDL_VALID = "edl_valid"
 FIX_OPTIONS_RESPECTED = "fix_options_respected"
 MAX_SPEED = 2.0
 MIN_DUR = 0.3
-# Stand-in until a measured voice rate is stored. 2.0 keeps the review fixture inside its targets.
+# Assumed speaking rate (words/s) until a measured rate per voice is stored.
 VOICE_WPS = 2.0
 _DUR_TOL = 0.5
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")

@@ -58,7 +58,6 @@ async def run(
     fix_options: FixOptions | None = None,
 ) -> Draft:
     """Invoke the graph for this attempt and return its draft, publishing progress along the way."""
-    # The chat decider's Decision and the graph's Decision are different classes; both expose p_yes.
     loop = asyncio.get_running_loop()
     pending: list[Future[None]] = []
     progress_state: dict[str, Any] = {}

@@ -8,6 +8,7 @@ import re
 import shutil
 import struct
 import wave
+from collections.abc import Callable
 from os import PathLike, fspath
 from pathlib import Path
 from typing import Any, cast
@@ -17,7 +18,6 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from app.agent.state import Bundle
 from app.contracts.pipeline import (
     Drop,
     EditPlan,
@@ -35,7 +35,7 @@ from app.contracts.pipeline import (
 from app.pipeline import media
 from app.pipeline.media import Probe, RecordingTooLong, _duration, _scene_scores, guard_duration, plan_render
 from app.pipeline.media_engines import MediaEngines
-from app.providers.bundle import CallLog, Clip, build
+from app.providers.bundle import CallLog, Clip, Providers, build
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
 from app.shared.config import MAX_RECORDING_SECONDS, Settings
@@ -247,12 +247,6 @@ async def test_preprocess_requires_a_transcriber() -> None:
     assert raised.value.retryable is False
 
     with pytest.raises(ProviderError, match="transcriber is not configured") as raised:
-        await MediaEngines(_Seed(), bundle=cast(Bundle, object())).preprocess(
-            _RUN, "gs://b/videos/x/raw.webm"
-        )
-    assert raised.value.retryable is False
-
-    with pytest.raises(ProviderError, match="transcriber is not configured") as raised:
         await media.preprocess(_Seed(), _RUN, "gs://b/videos/x/raw.webm")
     assert raised.value.retryable is False
 
@@ -268,7 +262,7 @@ async def test_duration_at_the_cap_reaches_transcode(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(media, "probe", fake_probe)
     monkeypatch.setattr(media, "transcode", fake_transcode)
     with pytest.raises(RuntimeError, match="stop"):
-        await MediaEngines(_Seed(), transcribe=lambda _path: [Word(w="hello", start=0, end=0.5)]).preprocess(
+        await MediaEngines(_Seed(), _stt(lambda _path: [Word(w="hello", start=0, end=0.5)])).preprocess(
             _RUN, "gs://b/videos/x/raw.webm"
         )
 
@@ -456,6 +450,21 @@ def _size(path: Path) -> int:
 _SCRIPTED_WORDS = [Word(w="first", start=0.19, end=0.44), Word(w="second", start=2.13, end=2.57)]
 
 
+class _Transcribes:
+    """A provider bundle that only transcribes, from the compressed audio file's path."""
+
+    def __init__(self, fn: Callable[[Path], list[Word]]) -> None:
+        self._fn = fn
+
+    def transcribe(self, call: Any, audio_uri: str) -> list[Word]:
+        assert call.stage == "transcribe"
+        return self._fn(Path(audio_uri))
+
+
+def _stt(fn: Callable[[Path], list[Word]]) -> Providers:
+    return cast(Providers, _Transcribes(fn))
+
+
 def _scripted_transcribe(path: Path) -> list[Word]:
     assert path.name == "audio.mp3"
     assert path.is_file()
@@ -468,7 +477,7 @@ async def preprocessed(tmp_path: Path) -> tuple[MediaEngines, _Disk, RunRef, Pre
     raw = tmp_path / "raw.mp4"
     await _clip(raw)
     await asyncio.to_thread(storage.seed, storage.raw_uri(_RUN.video_id), raw)
-    engines = MediaEngines(storage, transcribe=_scripted_transcribe)
+    engines = MediaEngines(storage, _stt(_scripted_transcribe))
     pre = await engines.preprocess(_RUN, storage.raw_uri(_RUN.video_id))
     return engines, storage, _RUN, pre
 
@@ -487,7 +496,7 @@ async def test_a_recording_without_audio_skips_transcription(tmp_path: Path) -> 
     def never(_audio: Path) -> list[Word]:
         raise AssertionError("a recording without audio must not be transcribed")
 
-    pre = await MediaEngines(storage, transcribe=never).preprocess(_RUN, storage.raw_uri(_RUN.video_id))
+    pre = await MediaEngines(storage, _stt(never)).preprocess(_RUN, storage.raw_uri(_RUN.video_id))
     assert pre.words == []
     assert pre.duration == pytest.approx(2, abs=0.3)
 
@@ -851,7 +860,7 @@ class _Fails:
 
 
 def _engines(storage: GcsStorage, bundle: object) -> MediaEngines:
-    return MediaEngines(storage, bundle=cast(Bundle, bundle))
+    return MediaEngines(storage, bundle=cast(Providers, bundle))
 
 
 async def test_ai_render_without_a_speaker_is_a_terminal_error() -> None:

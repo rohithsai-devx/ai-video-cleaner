@@ -108,3 +108,9 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Root cause:** transient async teardown of the in-test uvicorn event loop; appears under concurrent/parallel suite runs, never in isolation. First seen during the wave-2 gate (two workers' gates/pytest overlapping).
 - **Fix:** rerun the suite; treat a single teardown ERROR with a passing rerun as a flake, not a regression — but never ignore two in a row.
 - **Takeaway:** gate commands that run pytest concurrently against the shared compose DB can surface this; sequence heavyweight verifications when possible.
+
+### Correction: the dev API no longer has a fake worker (2026-11-02)
+- **Supersedes:** "Backend tests flake while the dev API runs (2026-10-18)" — `FAKE_WORKER` was removed in D1.
+- **Now:** `uvicorn app.main:app` runs real providers only (it fails at preprocess without `OPENAI_API_KEY`). The fixture worker runs only through the tests-only API `uv run uvicorn tests.e2e.app:app --port 8000` (from `backend/`), which is what the Playwright suite needs.
+- **Same rule still applies:** that tests-only API runs an in-process worker on the shared `avc` database, so stop it before `uv run pytest`.
+- **Takeaway:** stop servers with `pkill -f "uvicorn tests.e2e.app"`, not `lsof -ti :8000 | xargs kill` (that also kills `next dev`).

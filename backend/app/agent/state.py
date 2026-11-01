@@ -4,12 +4,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.contracts.pipeline import SegContext, Word
-from app.providers import Call
+from app.providers import Call, Decision
 
-
-@dataclass(frozen=True)
-class Decision:
-    p_yes: float
+__all__ = ["Bundle", "Ctx", "Decision", "make_call"]
 
 
 @dataclass(frozen=True)

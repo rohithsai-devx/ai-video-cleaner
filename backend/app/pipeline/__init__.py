@@ -1,1 +1,1 @@
-"""Pipeline workers. Phase 1 ships only the in-process fake worker for local dev (R3 splits it)."""
+"""Pipeline stages, the outbox relay, and the media worker that runs them on real providers."""

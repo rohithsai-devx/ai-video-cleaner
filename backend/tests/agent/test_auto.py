@@ -3,6 +3,7 @@
 import dataclasses
 import uuid
 from collections.abc import AsyncIterator
+from typing import cast
 from uuid import UUID
 
 import httpx
@@ -13,6 +14,7 @@ from psycopg.types.json import Jsonb
 from app.contracts.events import RunProposalReadyEvent, RunStatusEvent
 from app.pipeline.media_engines import MediaEngines
 from app.pipeline.stages import Task, handle
+from app.providers import Providers
 from app.runs import lifecycle
 from app.shared import db
 from app.shared.config import get_settings
@@ -87,7 +89,7 @@ async def test_capped_auto_run_stops_for_review(client: httpx.AsyncClient, worke
     storage = GcsStorage(bucket="b", emulator_host="localhost:9")
     events = await handle(
         Task(task_id="agent-1", queue="agent", run_id=run.id, workspace_id=workspace_id, attempt=1),
-        MediaEngines(storage, bundle=bundle),
+        MediaEngines(storage, bundle=cast(Providers, bundle)),
         storage,
     )
     ready = next(payload for name, payload in events if name == "run.proposal_ready")
