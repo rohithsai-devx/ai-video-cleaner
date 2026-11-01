@@ -24,12 +24,12 @@ Pass:
 
 - Status becomes `awaiting_review`, or `failed` with a provider error you can read.
 - The script is not the quarterly-report fixture.
-- The Mac agent terminal shows calls. The Docker worker terminal shows ffmpeg, then goes quiet during the agent step.
+- The worker terminal shows ffmpeg, then the agent's model calls. (The Mac agent process is gone; one worker claims every queue.)
 - Keyframes are frames from this recording.
 
 Fail:
 
-- The run stays `queued` for more than a minute. A queue has no consumer. Check the media worker and the Mac agent.
+- The run stays `queued` for more than a minute. A queue has no consumer. Check the worker process.
 - Vision errors with an empty Gemma URL. Set `GEMMA_BASE_URL` and start a new run.
 - Chat errors on the OpenAI key. Fix the key and start a new run.
 
@@ -78,11 +78,11 @@ Fail: auto renders a run whose review later shows a failed check or `max_attempt
 
 ## S5 — Kill the agent (expected gap)
 
-Start S1 again. When the Mac agent is inside the script step, Ctrl-C that process. Wait 10 seconds. Start it again:
+Start S1 again. When the worker is inside the script step, Ctrl-C that process. Wait 10 seconds. Start it again:
 
 ```bash
 cd backend
-uv run python -m app.pipeline.mac_agent
+FAKE_WORKER=false uv run python -m app.pipeline.worker
 ```
 
 Expected today: the run does not continue from a saved graph checkpoint. It may re-run the agent from the start or sit until you cancel it. Postgres resume is not built. Record what you saw. Do not file it as a new bug, and do not treat a green S1–S4 as this scenario passing.
@@ -97,13 +97,13 @@ Still open after a green sheet:
 - Graph voice follows the AI toggle inside the checks.
 - A killed agent resumes from Postgres.
 - Gemma frames are real image bytes. `gs://` frame addresses are passed through as URLs.
-- `accept_threshold` 0.7 is not calibrated. Laya may clamp extreme temperatures.
+- `accept_threshold` 0.7 is not calibrated (the decider is a chat call now; the Laya note about clamping extreme temperatures no longer applies).
 
 ## Result sheet
 
 | Id | Pass/Fail | Status you saw | Notes |
 | --- | --- | --- | --- |
-| Setup | | | `FAKE_WORKER`, both workers, Gemma URL |
+| Setup | | | `FAKE_WORKER`, the worker, Gemma URL |
 | S1 | | | flags, first script line |
 | S2 | | | play and share |
 | S3 | | | heard a voice / silence / your mic |

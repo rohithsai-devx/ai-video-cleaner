@@ -36,7 +36,6 @@ from app.pipeline import media
 from app.pipeline.fixture_engines import FixtureEngines
 from app.pipeline.media import Probe, RecordingTooLong, _duration, _scene_scores, guard_duration, plan_render
 from app.pipeline.media_engines import MediaEngines
-from app.pipeline.proposal_stub import stub_proposal
 from app.pipeline.words import stub_words
 from app.providers.bundle import CallLog, Clip, build
 from app.providers.errors import ProviderError
@@ -134,7 +133,8 @@ async def test_file_transfer_streams_a_path(tmp_path: Path, monkeypatch: pytest.
         await storage.upload_file("gs://other/x", src, "video/mp4")
 
 
-async def test_propose_returns_the_stub() -> None:
+async def test_propose_requires_a_provider_bundle() -> None:
+    """No bundle means a terminal provider error, the same rule as a missing transcriber."""
     storage = GcsStorage(bucket="b", emulator_host="localhost:9")
     pre = PreprocessResult(
         mezz_uri="m",
@@ -147,15 +147,14 @@ async def test_propose_returns_the_stub() -> None:
         keyframes=[],
         segments=[],
     )
-    output = await MediaEngines(storage).propose(
-        _RUN,
-        pre,
-        voice="ai",
-        fix_options=FixOptions(pauses=False, filler=False, retakes=False, slow_parts=False),
-    )
-    assert output.script == stub_proposal(_RUN, pre).script
-    assert all(entry.action == "keep" for entry in output.edit_plan.entries)
-    assert next(check for check in output.checks if check.name == "fix_options_respected").passed is True
+    with pytest.raises(ProviderError, match="provider bundle is not configured") as raised:
+        await MediaEngines(storage).propose(
+            _RUN,
+            pre,
+            voice="ai",
+            fix_options=FixOptions(pauses=False, filler=False, retakes=False, slow_parts=False),
+        )
+    assert raised.value.retryable is False
 
 
 def test_ai_voice_shares_audio_and_does_not_speed() -> None:

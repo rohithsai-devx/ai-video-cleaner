@@ -2,7 +2,7 @@
 
 Phase 3a is the code around the agent ([phase3a-architecture.md](../design/phase3a-architecture.md)). Phase 3b replaces `stub_proposal` with the LangGraph graph and replaces the two stubs (words, AI voice) with real calls. The graph rules stay the ones in [hld-lld.md](../design/hld-lld.md) ("LLD: agent graph"). This note decides the module shape and the build split. It does not start the code.
 
-Two tracks can be built at the same time. They meet in `MediaEngines.propose`.
+Two tracks can be built at the same time. They meet in `agent.run` (reached through `MediaEngines.propose`).
 
 | Track | Builds | Runs without |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ def build(settings) -> Providers: ...
 
 Package `backend/app/agent/`, which `check_layout.py` already requires: `agent.py`, `state.py`, `nodes/`, `tools/`, and `backend/langgraph.json`. `AgentState` stays in `contracts/pipeline.py`. Runtime context (`Providers`, `accept_threshold`, `max_attempts`) lives in `agent/state.py` and is not checkpointed.
 
-`MediaEngines.propose` compiles nothing itself. It calls `agent.run(run, pre, providers)`, which invokes the graph with `thread_id = run_id` and `durability="sync"`. A redelivered task invokes with no new input so LangGraph resumes from the last checkpoint. The checkpointer is `PostgresSaver` in schema `lg`, on a pool built with `prepare_threshold=None`. After the graph ends, the worker maps the state to `AgentOutput` and the existing agent transaction saves proposal v1. The graph does not write `runs.status`.
+`MediaEngines.propose` compiles nothing itself. It calls `agent.run(run, pre, bundle)` (DC5: the seam is `agent/run.py`), which invokes the graph with `thread_id = run_id:attempt` and `durability="sync"`; a missing bundle raises a terminal `ProviderError`, the same rule as a missing transcriber in preprocess. A redelivered task invokes with no new input so LangGraph resumes from the last checkpoint. The checkpointer is `PostgresSaver` in schema `lg`, on a pool built with `prepare_threshold=None`. After the graph ends, `agent.run` maps the state to a `Draft` and `MediaEngines` maps that to `AgentOutput`; the existing agent transaction saves proposal v1. The graph does not write `runs.status`.
 
 `FixtureEngines` and `FAKE_WORKER` stay on the stub and claim every queue. The graph runs in the Docker media worker, which claims `pre-cpu`, `post-io`, and `agent`; there is no Mac-only process. Speech runs in the same container, because every model call is an HTTP call.
 

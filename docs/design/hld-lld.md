@@ -97,7 +97,7 @@ Run statuses map one-to-one to the `run_status` enum in the schema. Every arrow 
 
 ## LLD: agent graph
 
-The graph turns a preprocessed recording into a **proposal** (script blocks + an edit decision list (EDL) + flags) and then ends. One graph run = one LangGraph thread, with `thread_id = run_id`, on a Postgres checkpointer. Only storage paths (URIs) and small JSON go in the state, never media.
+The graph turns a preprocessed recording into a **proposal** (script blocks + an edit decision list (EDL) + flags) and then ends. One graph run = one LangGraph thread, with `thread_id = run_id:attempt`, on a Postgres checkpointer. Only storage paths (URIs) and small JSON go in the state, never media.
 
 ```mermaid
 flowchart TB
@@ -954,7 +954,7 @@ The code follows the seams below (`backend/app/`), so phase 3 adds adapters inst
 | `pipeline/engines.py` | The `Engines` port (`preprocess`, `propose`, `render`). `FixtureEngines` is the only fake in the backend | The real ffmpeg, LangGraph and render engines, built on the provider factory |
 | `contracts/` | Types that cross a boundary: the pipeline models (`Word` … `Proposal`, `AgentState`), the SQL enums and the SSE event payloads. It imports nothing else from the app | Shared by the agent graph, the workers, the API and the frontend (through `openapi.json`) |
 | `shared/` | Infrastructure only: config, db (`tenant_tx`, `worker_tx`, outbox), storage (the storage layout, signing, `put`/`copy`), events (best-effort `publish_all`), error helpers | — |
-| `agent/` (phase 3) | The LangGraph graph only: orchestrator, subagents, tools, code checks | Behind `Engines.propose` |
+| `agent/` (phase 3) | The LangGraph graph and its invocation: `agent.py` builds the graph, `run.py` runs it once per task (thread per run attempt, best-effort `run.progress` events); orchestrator, subagents, tools, code checks. It never imports the lifecycle, so it cannot write run status | Behind `Engines.propose`; called by the production adapter in `pipeline/media_engines.py` |
 
 ## LLD: queues, concurrency and failure
 

@@ -15,11 +15,11 @@ flowchart TB
   GCS["GCS object storage<br/>raw.webm · keyframes · voice · final.mp4"]
   Q["Queues (outbox → Cloud Tasks)<br/>pre-cpu · agent · post-io"]
   PRE["Preprocess worker (ffmpeg)<br/>probe · transcode · frames · segments"]
-  AG["Agent worker (LangGraph, on the Mac in dev)<br/>orchestrator + 4 nodes → proposal"]
+  AG["Agent stage (LangGraph, in the media worker)<br/>orchestrator + 4 nodes → proposal"]
   POST["Postprocess worker (ffmpeg + TTS)<br/>voice · fit_timeline · render · publish"]
   PG["Postgres<br/>app data · proposals · outbox · RLS by workspace"]
   R["Redis<br/>run events → SSE"]
-  PROV["AI providers (pluggable factory)<br/>VLM (Modal) · LLM (OpenAI) · Decider (Laya/MLX) · TTS (OpenAI)"]
+  PROV["AI providers (pluggable factory)<br/>VLM (Modal) · LLM (OpenAI) · Decider (chat call) · TTS (OpenAI)"]
   B <-->|REST + SSE| API
   B <-->|resumable upload / signed playback| GCS
   API -->|enqueue, 202| Q
@@ -78,7 +78,7 @@ flowchart TB
 ### How the orchestrator decides
 
 1. **Code checks first (exact, free):** `length_fit`, `key_terms_kept`, `coverage_order`, `nothing_invented`, `clean_only` (script) and `edl_valid`, `edl_covers_script` (edit plan). A failed check routes to the responsible node with the failing messages as feedback — routed to a node that still has retry budget.
-2. **Decider verdict** (Laya on MLX, local): "is this ready for the next stage?" Only consulted when all checks pass.
+2. **Decider verdict** (a chat call on the OpenAI wire; DC2 replaced the local Laya model): "is this ready for the next stage?" Only consulted when all checks pass.
 3. **LLM critique, only on rejection.**
 
 Key invariants:
@@ -94,15 +94,14 @@ The proposal is versioned in Postgres (`agent` source, then `user` per edit). On
 
 ## Local development
 
-Four processes + docker compose (see `docs/setup/local-agent.md` for the full walkthrough):
+Three processes + docker compose (see `docs/setup/local-agent.md` for the full walkthrough):
 
 ```bash
 docker compose up -d                     # Postgres, Redis, fake GCS
-docker compose --profile media up -d     # ffmpeg preprocess/render worker
+docker compose --profile media up -d     # ffmpeg + agent worker (all three queues)
 cd backend && uv sync
 uv run python scripts/migrate.py --dev-passwords
-uv run uvicorn app.main:app --reload --port 8000   # API
-uv run python -m app.pipeline.mac_agent            # agent + Laya on the Mac
+uv run uvicorn app.main:app --reload --port 8000   # API (FAKE_WORKER=true keeps the fixture engines)
 cd frontend && npm install && npm run dev           # UI on :3000
 ```
 

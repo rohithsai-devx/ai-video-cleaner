@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from app.agent import run as agent_run
 from app.agent.agent import build_graph, checkpointer, initial_state, invoke, to_output
 from app.agent.agent import graph as studio_graph
 from app.agent.state import Decision
@@ -29,7 +30,6 @@ from app.contracts.pipeline import (
     TranscriptContext,
     Word,
 )
-from app.pipeline import media_engines as media_engines_module
 from app.pipeline.engines import AgentOutput
 from app.pipeline.media_engines import MediaEngines
 from app.runs.changes import changes
@@ -733,7 +733,7 @@ async def test_propose_uses_fresh_checkpoint_threads_per_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     saver = checkpointer()
-    monkeypatch.setattr(media_engines_module, "checkpointer", lambda: saver)
+    monkeypatch.setattr(agent_run, "checkpointer", lambda: saver)
     pre = clip()
     storage = GcsStorage(bucket="b", emulator_host="localhost:9")
 
