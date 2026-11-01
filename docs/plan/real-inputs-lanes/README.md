@@ -27,6 +27,8 @@ Wave 2 runs only after the live-run gate clears. C1 runs last because A2/A3/B1 a
 
 ## Validation commands (the gate)
 
+**Model policy (owner, 2026-10-29):** every child — implement, review, verify — runs on `ollama-cloud/glm-5.3`; light steps (scouting, mechanical sweeps) may use `ollama-cloud/glm-5.3-flash`. No other models.
+
 In-lane gate per stage (must pass before the worker returns):
 ```
 cd backend && uv run ruff check . && uv run python scripts/check_layout.py && uv run pyright

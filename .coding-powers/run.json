@@ -14,7 +14,7 @@
     "acceptance": ".coding-powers/acceptance.json",
     "handoff": null
   },
-  "nextAction": "Wave 1 reviewed by fresh reviewer (async 27b1148a). Live Whisper STT smoke next (OPENAI_API_KEY set; GEMMA_BASE_URL set; ELEVENLABS_API_KEY absent; laya_mlx NOT installed so full live run waits for A3). Wave 2: A3 parallel B1 after review verdict. Wave 3: C1.",
+  "nextAction": "Corrective worker c59fb51a finishing the P1 stub-fallback fix (last non-GLM child). ALL later children: ollama-cloud/glm-5.3 (light steps glm-5.3-flash) per owner. After fix lands: verify gate+suite, then wave 2 (A3 || B1), live Whisper smoke, wave 3 (C1).",
   "blockers": [],
   "updatedAt": "2026-10-29T12:00:00Z"
 }
