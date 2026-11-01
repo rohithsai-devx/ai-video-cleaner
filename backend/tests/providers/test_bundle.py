@@ -297,8 +297,10 @@ def test_yes_no_failure_keeps_chat_error_semantics() -> None:
             "elevenlabs",
             {
                 "words": [
-                    {"text": "Hello", "start": 0.13, "end": 0.52, "speaker_id": "speaker_0"},
-                    {"text": "world", "start": 0.63, "end": 1.19},
+                    {"text": "Hello", "start": 0.13, "end": 0.52, "type": "word", "speaker_id": "speaker_0"},
+                    {"text": " ", "start": 0.52, "end": 0.63, "type": "spacing"},
+                    {"text": "world", "start": 0.63, "end": 1.19, "type": "word"},
+                    {"text": "(laughter)", "start": 1.2, "end": 1.8, "type": "audio_event"},
                 ]
             },
             "scribe_v2",
@@ -336,7 +338,7 @@ def test_transcribe_reads_timed_words_from_recorded_http(
 
 
 @pytest.mark.parametrize("provider", ["openai", "elevenlabs"])
-@pytest.mark.parametrize("payload", [b"{}", b'{"words": []}', b'{"words": [{"start": 0}]}', b"not json"])
+@pytest.mark.parametrize("payload", [b"{}", b'{"words": [{"start": 0}]}', b"not json"])
 def test_unusable_transcription_is_retryable(tmp_path: Path, provider: str, payload: bytes) -> None:
     audio = tmp_path / "audio.mp3"
     audio.write_bytes(b"audio")
@@ -352,6 +354,22 @@ def test_unusable_transcription_is_retryable(tmp_path: Path, provider: str, payl
     assert len(seen) == 1
     model = "whisper-1" if provider == "openai" else "scribe_v2"
     assert [(row.provider, row.model, row.ok) for row in rows] == [(provider, model, False)]
+
+
+@pytest.mark.parametrize("provider", ["openai", "elevenlabs"])
+def test_silent_audio_transcribes_to_no_words(tmp_path: Path, provider: str) -> None:
+    """An empty word list is "no speech", not a failure: the agent then writes from the video."""
+    audio = tmp_path / "audio.mp3"
+    audio.write_bytes(b"audio")
+    transport, _seen = _transport(200, b'{"text": "", "words": []}')
+    rows: list[CallLog] = []
+    result = build(
+        _settings(transcribe_provider=provider, elevenlabs_api_key="test-elevenlabs"),
+        transport=transport,
+        recorder=rows.append,
+    ).transcribe(_call(), str(audio))
+    assert result == []
+    assert [row.ok for row in rows] == [True]
 
 
 @pytest.mark.parametrize("status, retryable", [(429, True), (500, True), (401, False)])

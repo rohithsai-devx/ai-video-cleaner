@@ -10,8 +10,9 @@ from uuid import UUID
 import pytest
 
 from app.agent import run as agent_run
-from app.agent.agent import build_graph, checkpointer, initial_state, invoke, to_output
+from app.agent.agent import NO_SPEECH_FLAG, build_graph, checkpointer, initial_state, invoke, to_output
 from app.agent.agent import graph as studio_graph
+from app.agent.prompts import SCRIPT_WRITER_NO_SPEECH
 from app.agent.state import Decision
 from app.agent.tools.compare_frames import compare_frames
 from app.contracts.pipeline import (
@@ -302,6 +303,25 @@ def test_initial_state_carries_voice_and_fix_options() -> None:
 
     assert state.voice == "ai"
     assert state.fix_options == FixOptions(slow_parts=False)
+
+
+def test_no_speech_writes_from_the_video_and_flags_it() -> None:
+    """Zero words: no transcript call, the writer is told to narrate from screen, the run is flagged."""
+    spoken = clip()
+    pre = spoken.model_copy(update={"words": []})
+    bundle = Scripted(script=good_script(spoken), plan=good_plan(spoken), p_yes=0.7)
+    _compiled, raw = _run(bundle, initial_state(REF, pre, voice="ai"))
+    assert "TranscriptContext" not in bundle.log
+    assert "Script" in bundle.log
+    writer_system = next(m[0]["content"] for m in bundle.messages if "script writer" in m[0]["content"])
+    assert writer_system.endswith(SCRIPT_WRITER_NO_SPEECH)
+    assert NO_SPEECH_FLAG in raw["flags"]
+    assert raw["stage"] == "done"
+
+
+def test_speech_keeps_the_transcript_call_and_no_flag() -> None:
+    state = initial_state(REF, clip())
+    assert state.flags == []
 
 
 def test_non_plain_chapter_title_routes_back_to_transcript_context() -> None:

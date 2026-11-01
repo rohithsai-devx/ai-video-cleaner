@@ -117,6 +117,12 @@ class _Run(Protocol):
     def mode(self) -> RunMode: ...
 
 
+NO_SPEECH_FLAG = (
+    "No speech was found in this recording, so the script was written from what is on screen "
+    "and narrated with AI voice."
+)
+
+
 def initial_state(
     run: _Run,
     pre: PreprocessResult,
@@ -131,6 +137,7 @@ def initial_state(
         voice_wps=VOICE_WPS,
         pre=pre,
         fix_options=fix_options or FixOptions(),
+        flags=[] if pre.words else [NO_SPEECH_FLAG],
     )
 
 

@@ -33,6 +33,7 @@ from app.pipeline.media import RecordingTooLong
 from app.providers.errors import ProviderError
 from app.runs import lifecycle, review
 from app.runs.lifecycle import Event, Lost, RunRef
+from app.shared.config import get_settings
 from app.shared.db import Conn, Queue, worker_tx
 from app.shared.storage import GcsStorage
 
@@ -221,6 +222,13 @@ async def _preprocess(task: Task, engines: Engines) -> list[Event]:
             "update runs set pre = %s where id = %s", (Jsonb(pre.model_dump(mode="json")), run.id)
         )
         await conn.execute("update videos set duration_s = %s where id = %s", (pre.duration, run.video_id))
+        if not pre.words:
+            # No speech to keep: the script comes from the video, so the run narrates with AI voice.
+            await conn.execute(
+                "update runs set voice = 'ai', voice_id = coalesce(voice_id, %s)"
+                " where id = %s and voice = 'original'",
+                (get_settings().openai_speech_voice, run.id),
+            )
         events += await lifecycle.advance(conn, run, "agent_running", stage="agent")
     return events
 

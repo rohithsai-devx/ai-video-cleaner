@@ -530,6 +530,35 @@ async def test_preprocess_sees_committed_status_and_a_replay_is_a_no_op(
     assert (await _status(uid, run_id))["status"] == "agent_running"
 
 
+class _NoSpeech(FixtureEngines):
+    """A recording with no speech: preprocess finds zero words."""
+
+    async def preprocess(self, run: Any, raw_uri: str) -> Any:
+        pre = await super().preprocess(run, raw_uri)
+        return pre.model_copy(update={"words": []})
+
+
+async def test_a_recording_without_speech_switches_the_run_to_ai_voice(
+    api: httpx.AsyncClient, storage: GcsStorage, worker_pool: None
+) -> None:
+    uid = await _signup(api)
+    run_id, _, ws = await _start_run(uid, "review", storage)
+    task = Task(
+        task_id=db.task_id(run_id, "pre-cpu", 1),
+        queue="pre-cpu",
+        run_id=run_id,
+        workspace_id=ws,
+        attempt=1,
+    )
+    await stages.handle(task, _NoSpeech(storage), storage)
+    async with db.tenant_tx(uid) as conn:
+        cur = await conn.execute("select status, voice, voice_id from runs where id = %s", (run_id,))
+        row = await cur.fetchone()
+    assert row is not None
+    assert row["status"] == "agent_running"
+    assert (row["voice"], row["voice_id"]) == ("ai", get_settings().openai_speech_voice)
+
+
 async def test_preprocessing_redelivery_finishes_the_stage(
     api: httpx.AsyncClient, storage: GcsStorage, worker_pool: None
 ) -> None:

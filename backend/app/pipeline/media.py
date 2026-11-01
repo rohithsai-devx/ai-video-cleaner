@@ -147,11 +147,12 @@ async def preprocess(
         mezz = work / "mezz.mp4"
         wav = work / "audio.wav"
         await transcode(raw, mezz, wav, info)
-        compressed = work / "audio.mp3"
-        await _ffmpeg("-i", str(wav), "-b:a", "24k", str(compressed))
-        words = await asyncio.to_thread(transcribe, compressed)
-        if not words:
-            raise ProviderError("transcription has no usable word timestamps", retryable=True)
+        words: list[Word] = []
+        if info.has_audio:
+            compressed = work / "audio.mp3"
+            await _ffmpeg("-i", str(wav), "-b:a", "24k", str(compressed))
+            # Zero words means no speech; the agent then writes the script from the video alone.
+            words = await asyncio.to_thread(transcribe, compressed)
         peaks_uri = storage.peaks_uri(run.id)
         peaks = waveform_peaks(wav)
         samples = await sample_frames(mezz, work / "frames")

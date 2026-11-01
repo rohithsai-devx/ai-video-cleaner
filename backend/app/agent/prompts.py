@@ -19,6 +19,12 @@ measured against, so aim at them:
   segment descriptions do not support.
 - Feedback lists what a check rejected on the last attempt. Fix exactly that, keep the rest."""
 
+SCRIPT_WRITER_NO_SPEECH = """
+
+This recording has no speech, so there are no source words. Write the narration yourself from
+the segment descriptions: say what the viewer sees happen on screen, step by step. Name only
+things the descriptions show (their screen text); invent no product names, numbers, or claims."""
+
 TRANSCRIPT_CONTEXT = """You are the transcript analyst for a screen-recording cleaner. You receive
 the timed words someone said while recording their screen.
 

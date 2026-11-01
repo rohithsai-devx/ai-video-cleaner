@@ -11,6 +11,9 @@ from app.contracts.pipeline import AgentState, TranscriptContext
 
 
 def transcript_context(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
+    if not state.pre.words:
+        # Nothing was said: no steps, key terms, or drops to find, and no call to make.
+        return {"transcript_ctx": TranscriptContext(steps=[], key_terms=[], drops=[])}
     allowed_drop_kinds = []
     if state.fix_options.filler:
         allowed_drop_kinds.append("filler")

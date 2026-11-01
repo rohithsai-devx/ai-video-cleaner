@@ -8,6 +8,7 @@ from pydantic import SecretStr, ValidationError
 from app.contracts.pipeline import Word
 from app.providers.errors import ProviderError
 from app.providers.http import post
+from app.providers.openai import TRANSCRIBE_TIMEOUT_S
 
 
 def client(api_key: SecretStr, transport: httpx.BaseTransport | None) -> httpx.Client:
@@ -26,11 +27,17 @@ def transcribe(http: httpx.Client, *, audio: Path) -> list[Word]:
         "https://api.elevenlabs.io/v1/speech-to-text",
         data={"model_id": "scribe_v2"},
         files={"file": (audio.name, audio.read_bytes(), "audio/mpeg")},
+        timeout=TRANSCRIBE_TIMEOUT_S,
     )
     try:
-        words = response.json()["words"]
-        if not isinstance(words, list) or not words:
-            raise ValueError("no timed words")
-        return [Word(w=item["text"], start=item["start"], end=item["end"]) for item in words]
+        items = response.json()["words"]
+        if not isinstance(items, list):
+            raise ValueError("words is not a list")
+        # scribe interleaves "spacing" and "audio_event" items with the spoken words.
+        return [
+            Word(w=item["text"], start=item["start"], end=item["end"])
+            for item in items
+            if item.get("type", "word") == "word"
+        ]
     except (ValueError, TypeError, KeyError, ValidationError) as exc:
         raise ProviderError("transcription has no usable word timestamps", retryable=True) from exc

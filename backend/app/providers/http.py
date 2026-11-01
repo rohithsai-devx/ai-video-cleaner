@@ -14,9 +14,11 @@ def post(
     json: dict[str, Any] | None = None,
     data: dict[str, str] | None = None,
     files: dict[str, tuple[str, bytes, str]] | None = None,
+    timeout: float | None = None,
 ) -> httpx.Response:
+    extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
     try:
-        response = client.post(url, json=json, data=data, files=files)
+        response = client.post(url, json=json, data=data, files=files, **extra)
     except httpx.TimeoutException as exc:
         raise ProviderError("provider timed out", retryable=True) from exc
     except httpx.RequestError as exc:

@@ -13,6 +13,9 @@ from app.contracts.pipeline import SegContext, Word
 from app.providers.errors import ProviderError
 from app.providers.http import post
 
+# A 15-minute recording uploads ~2.7 MB and transcribes for minutes, not the 60 s chat budget.
+TRANSCRIBE_TIMEOUT_S = 600.0
+
 
 def open_client(api_key: SecretStr, transport: httpx.BaseTransport | None) -> httpx.Client:
     headers: dict[str, str] = {}
@@ -101,11 +104,14 @@ def transcribe(client: httpx.Client, *, base_url: str, audio: Path) -> list[Word
             "timestamp_granularities[]": "word",
         },
         files={"file": (audio.name, audio.read_bytes(), "audio/mpeg")},
+        timeout=TRANSCRIBE_TIMEOUT_S,
     )
     try:
-        words = response.json()["words"]
-        if not isinstance(words, list) or not words:
-            raise ValueError("no timed words")
+        payload = response.json()
+        # A silent recording transcribes to no words: that is "no speech", not a failure.
+        words = payload["words"]
+        if not isinstance(words, list):
+            raise ValueError("words is not a list")
         return [Word(w=item["word"], start=item["start"], end=item["end"]) for item in words]
     except (ValueError, TypeError, KeyError, ValidationError) as exc:
         raise ProviderError("transcription has no usable word timestamps", retryable=True) from exc

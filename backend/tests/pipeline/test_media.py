@@ -474,6 +474,25 @@ async def preprocessed(tmp_path: Path) -> tuple[MediaEngines, _Disk, RunRef, Pre
 
 
 @pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")
+async def test_a_recording_without_audio_skips_transcription(tmp_path: Path) -> None:
+    """No audio stream (no mic): no STT call, zero words; the agent writes from the video."""
+    storage = _Disk(tmp_path / "obj")
+    raw = tmp_path / "silent.mp4"
+    await _bin(
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+        "color=c=black:s=160x120:r=10:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw),
+    )  # fmt: skip
+    await asyncio.to_thread(storage.seed, storage.raw_uri(_RUN.video_id), raw)
+
+    def never(_audio: Path) -> list[Word]:
+        raise AssertionError("a recording without audio must not be transcribed")
+
+    pre = await MediaEngines(storage, transcribe=never).preprocess(_RUN, storage.raw_uri(_RUN.video_id))
+    assert pre.words == []
+    assert pre.duration == pytest.approx(2, abs=0.3)
+
+
+@pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")
 async def test_live_preprocess_uses_whisper_words_and_compressed_audio(tmp_path: Path) -> None:
     storage = _Disk(tmp_path / "objects")
     raw = tmp_path / "raw.mp4"
