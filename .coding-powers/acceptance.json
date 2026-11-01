@@ -65,7 +65,8 @@
       "evidence": [
         "commit 9774e50: agent/run.py owns invocation (run.py:52,99,118); media_engines.py:66-67 raises ProviderError without a bundle; 102-line delegation adapter per smallest-diff rule",
         "interface deviations forced by guards: check_layout bans agent->pipeline imports; test bans lifecycle imports in app/agent; coordinator verified suite 270 passed, 1 skipped at 9774e50",
-        "docs sweep done: README, phases.md, phase3a-architecture.md, uat/phase3-agent.md, handoff; hld-lld + phase3b updated"
+        "docs sweep done: README, phases.md, phase3a-architecture.md, uat/phase3-agent.md, handoff; hld-lld + phase3b updated",
+        "final review follow-up 0a9788b: media_engines.py reduced to pure wiring (concrete Providers, no test hooks/duck typing/cast; ~40 code lines, 70 with formatter-expanded signatures)"
       ],
       "verification": {
         "requiredMode": "real",
