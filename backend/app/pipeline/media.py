@@ -22,7 +22,6 @@ from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import Drop, EDLEntry, Keyframe, PreprocessResult, Proposal, ScriptBlock, Word
 from app.pipeline.segment import segment
 from app.pipeline.timeline import fit_timeline
-from app.pipeline.words import stub_words
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
 from app.shared.config import MAX_RECORDING_SECONDS
@@ -137,6 +136,8 @@ async def probe(path: Path) -> Probe:
 async def preprocess(
     storage: GcsStorage, run: RunRef, raw_uri: str, *, transcribe: Transcriber | None = None
 ) -> PreprocessResult:
+    if transcribe is None:
+        raise ProviderError("transcriber is not configured for media preprocessing", retryable=False)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         raw = work / "raw"
@@ -146,14 +147,11 @@ async def preprocess(
         mezz = work / "mezz.mp4"
         wav = work / "audio.wav"
         await transcode(raw, mezz, wav, info)
-        if transcribe is not None:
-            compressed = work / "audio.mp3"
-            await _ffmpeg("-i", str(wav), "-b:a", "24k", str(compressed))
-            words = await asyncio.to_thread(transcribe, compressed)
-            if not words:
-                raise ProviderError("transcription has no usable word timestamps", retryable=True)
-        else:
-            words = stub_words(info.duration)
+        compressed = work / "audio.mp3"
+        await _ffmpeg("-i", str(wav), "-b:a", "24k", str(compressed))
+        words = await asyncio.to_thread(transcribe, compressed)
+        if not words:
+            raise ProviderError("transcription has no usable word timestamps", retryable=True)
         peaks_uri = storage.peaks_uri(run.id)
         peaks = waveform_peaks(wav)
         samples = await sample_frames(mezz, work / "frames")

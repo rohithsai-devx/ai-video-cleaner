@@ -30,6 +30,7 @@ from app.pipeline.engines import AgentOutput
 from app.pipeline.media import Transcriber
 from app.pipeline.proposal_stub import stub_proposal
 from app.providers.bundle import Call, Clip, Providers
+from app.providers.errors import ProviderError
 from app.runs.chapters import chapters_from_steps
 from app.runs.checks import fix_options_respected
 from app.runs.lifecycle import RunRef
@@ -112,14 +113,23 @@ def _progress(state: dict[str, Any]) -> RunProgressEvent:
 
 
 class MediaEngines:
-    def __init__(self, storage: GcsStorage, bundle: Bundle | Providers | None = None) -> None:
+    def __init__(
+        self,
+        storage: GcsStorage,
+        bundle: Bundle | Providers | None = None,
+        *,
+        transcribe: Transcriber | None = None,
+    ) -> None:
         self._storage = storage
         self._bundle = bundle
+        self._transcribe = transcribe
 
     async def preprocess(self, run: RunRef, raw_uri: str) -> PreprocessResult:
-        bundle = self._bundle
-        transcribe: Transcriber | None = None
-        if bundle is not None:
+        transcribe = self._transcribe
+        if transcribe is None:
+            bundle = self._bundle
+            if bundle is None or not callable(getattr(bundle, "transcribe", None)):
+                raise ProviderError("transcriber is not configured for media preprocessing", retryable=False)
 
             def from_audio(path: Path) -> list[Word]:
                 return bundle.transcribe(

@@ -232,6 +232,22 @@ async def test_over_cap_raises_before_transcode(monkeypatch: pytest.MonkeyPatch)
     assert raised.value.duration == 901
 
 
+async def test_preprocess_requires_a_transcriber() -> None:
+    with pytest.raises(ProviderError, match="transcriber is not configured") as raised:
+        await MediaEngines(_Seed()).preprocess(_RUN, "gs://b/videos/x/raw.webm")
+    assert raised.value.retryable is False
+
+    with pytest.raises(ProviderError, match="transcriber is not configured") as raised:
+        await MediaEngines(_Seed(), bundle=cast(Bundle, object())).preprocess(
+            _RUN, "gs://b/videos/x/raw.webm"
+        )
+    assert raised.value.retryable is False
+
+    with pytest.raises(ProviderError, match="transcriber is not configured") as raised:
+        await media.preprocess(_Seed(), _RUN, "gs://b/videos/x/raw.webm")
+    assert raised.value.retryable is False
+
+
 async def test_duration_at_the_cap_reaches_transcode(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_probe(path: Path) -> Probe:
         del path
@@ -243,7 +259,9 @@ async def test_duration_at_the_cap_reaches_transcode(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(media, "probe", fake_probe)
     monkeypatch.setattr(media, "transcode", fake_transcode)
     with pytest.raises(RuntimeError, match="stop"):
-        await MediaEngines(_Seed()).preprocess(_RUN, "gs://b/videos/x/raw.webm")
+        await MediaEngines(_Seed(), transcribe=lambda _path: [Word(w="hello", start=0, end=0.5)]).preprocess(
+            _RUN, "gs://b/videos/x/raw.webm"
+        )
 
 
 async def test_duration_prefers_the_header_and_never_scans_packets(
@@ -426,13 +444,22 @@ def _size(path: Path) -> int:
     return path.stat().st_size
 
 
+_SCRIPTED_WORDS = [Word(w="first", start=0.19, end=0.44), Word(w="second", start=2.13, end=2.57)]
+
+
+def _scripted_transcribe(path: Path) -> list[Word]:
+    assert path.name == "audio.mp3"
+    assert path.is_file()
+    return _SCRIPTED_WORDS
+
+
 @pytest.fixture
 async def preprocessed(tmp_path: Path) -> tuple[MediaEngines, _Disk, RunRef, PreprocessResult]:
     storage = _Disk(tmp_path / "obj")
     raw = tmp_path / "raw.mp4"
     await _clip(raw)
     await asyncio.to_thread(storage.seed, storage.raw_uri(_RUN.video_id), raw)
-    engines = MediaEngines(storage)
+    engines = MediaEngines(storage, transcribe=_scripted_transcribe)
     pre = await engines.preprocess(_RUN, storage.raw_uri(_RUN.video_id))
     return engines, storage, _RUN, pre
 
@@ -487,7 +514,7 @@ async def test_preprocess_transcodes_frames_and_replaces_the_poster(
     assert pre.duration == pytest.approx(4, abs=0.2)
     assert pre.fps == pytest.approx(10, abs=0.05)
     assert (pre.width, pre.height) == (160, 120)
-    assert pre.words == stub_words(pre.duration)
+    assert pre.words == _SCRIPTED_WORDS
     assert pre.segments[0].start == 0
     assert pre.segments[-1].end == pytest.approx(pre.duration)
     assert max(frame.diff for frame in pre.keyframes) > 0.3
@@ -528,11 +555,18 @@ async def test_preprocess_uploads_peaks_before_returning_the_uri(
     async def sample_frames(_mezz: Path, _dest: Path) -> list[media.Sample]:
         return [media.Sample(frame_id="f1", t=0.0, diff=0.5, path=frame_path)]
 
+    async def compress(*args: str) -> None:
+        await asyncio.to_thread(Path(args[-1]).write_bytes, b"mp3")
+
     monkeypatch.setattr(media, "probe", probe)
     monkeypatch.setattr(media, "transcode", transcode)
     monkeypatch.setattr(media, "sample_frames", sample_frames)
+    monkeypatch.setattr(media, "_ffmpeg", compress)
 
-    pre = await media.preprocess(storage, _RUN, storage.raw_uri(_RUN.video_id))
+    pre = await media.preprocess(
+        storage, _RUN, storage.raw_uri(_RUN.video_id), transcribe=_scripted_transcribe
+    )
+    assert pre.words == _SCRIPTED_WORDS
 
     assert pre.peaks_uri is not None
     assert pre.peaks_uri == storage.peaks_uri(_RUN.id)
