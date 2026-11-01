@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
+import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.agent.state import Bundle
 from app.contracts.pipeline import (
@@ -28,16 +30,18 @@ from app.contracts.pipeline import (
     SegContext,
     Segment,
     TranscriptContext,
+    Word,
 )
 from app.pipeline import media
+from app.pipeline.fixture_engines import FixtureEngines
 from app.pipeline.media import Probe, RecordingTooLong, _duration, _scene_scores, guard_duration, plan_render
 from app.pipeline.media_engines import MediaEngines
 from app.pipeline.proposal_stub import stub_proposal
 from app.pipeline.words import stub_words
-from app.providers.bundle import Clip
+from app.providers.bundle import CallLog, Clip, build
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
-from app.shared.config import MAX_RECORDING_SECONDS
+from app.shared.config import MAX_RECORDING_SECONDS, Settings
 from app.shared.storage import GcsStorage
 
 _FFMPEG_MISSING = shutil.which("ffmpeg") is None
@@ -217,8 +221,14 @@ async def test_over_cap_raises_before_transcode(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(media, "probe", fake_probe)
     monkeypatch.setattr(media, "transcode", fake_transcode)
+
+    def no_http(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"STT requested before duration guard: {request.url}")
+
+    settings = Settings(database_url_api="postgresql://app_api@localhost/avc", jwt_secret=SecretStr("k" * 16))
+    bundle = build(settings, transport=httpx.MockTransport(no_http))
     with pytest.raises(RecordingTooLong) as raised:
-        await MediaEngines(_Seed()).preprocess(_RUN, "gs://b/videos/x/raw.webm")
+        await MediaEngines(_Seed(), bundle).preprocess(_RUN, "gs://b/videos/x/raw.webm")
     assert raised.value.duration == 901
 
 
@@ -425,6 +435,48 @@ async def preprocessed(tmp_path: Path) -> tuple[MediaEngines, _Disk, RunRef, Pre
     engines = MediaEngines(storage)
     pre = await engines.preprocess(_RUN, storage.raw_uri(_RUN.video_id))
     return engines, storage, _RUN, pre
+
+
+@pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")
+async def test_live_preprocess_uses_whisper_words_and_compressed_audio(tmp_path: Path) -> None:
+    storage = _Disk(tmp_path / "objects")
+    raw = tmp_path / "raw.mp4"
+    await _clip(raw)
+    storage.seed(storage.raw_uri(_RUN.video_id), raw)
+    seen: list[httpx.Request] = []
+
+    def recorded(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "words": [
+                    {"word": "first", "start": 0.19, "end": 0.44},
+                    {"word": "second", "start": 2.13, "end": 2.57},
+                ]
+            },
+        )
+
+    settings = Settings(database_url_api="postgresql://app_api@localhost/avc", jwt_secret=SecretStr("k" * 16))
+    rows: list[CallLog] = []
+    bundle = build(settings, transport=httpx.MockTransport(recorded), recorder=rows.append)
+    pre = await MediaEngines(storage, bundle).preprocess(_RUN, storage.raw_uri(_RUN.video_id))
+
+    assert pre.words == [Word(w="first", start=0.19, end=0.44), Word(w="second", start=2.13, end=2.57)]
+    assert pre.duration == pytest.approx(4, abs=0.2)
+    assert len(seen) == 1
+    assert [(row.stage, row.run_id, row.ok) for row in rows] == [("transcribe", str(_RUN.id), True)]
+    assert seen[0].url.path == "/v1/audio/transcriptions"
+    assert b'filename="audio.mp3"' in seen[0].content
+    assert b"Content-Type: audio/mpeg" in seen[0].content
+    assert len(seen[0].content) < 25_000  # 24kbit/s vs the full uncompressed WAV
+    assert storage._local(pre.audio_uri).suffix == ".wav"
+
+
+async def test_fixture_preprocess_keeps_canned_words() -> None:
+    pre = await FixtureEngines(_Seed()).preprocess(_RUN, "gs://b/raw.webm")
+    assert pre.words[0].w != "word"
+    assert pre.words
 
 
 @pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")

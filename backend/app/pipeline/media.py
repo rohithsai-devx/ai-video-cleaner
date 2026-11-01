@@ -1,7 +1,8 @@
 """Probe, transcode, frame, and render a recording with the ffmpeg binaries.
 
-No model calls. AI voice muxes clips from an injected speaker; without one it keeps a silent stub.
-``RecordingTooLong`` is raised from the probed duration before any transcode.
+Transcription uses an injected provider outside stage transactions. AI voice muxes clips from an
+injected speaker; without one it keeps a silent stub. ``RecordingTooLong`` is raised from the
+probed duration before any transcode.
 """
 
 import array
@@ -18,7 +19,7 @@ from typing import Any, TypedDict
 from uuid import UUID
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import Drop, EDLEntry, Keyframe, PreprocessResult, Proposal, ScriptBlock
+from app.contracts.pipeline import Drop, EDLEntry, Keyframe, PreprocessResult, Proposal, ScriptBlock, Word
 from app.pipeline.segment import segment
 from app.pipeline.timeline import fit_timeline
 from app.pipeline.words import stub_words
@@ -30,6 +31,7 @@ from app.shared.storage import GcsStorage
 # Same budget as the graph's RetryPolicy: three attempts, then the error fails the stage.
 _SPEAK_ATTEMPTS = 3
 Speaker = Callable[[str], tuple[bytes, float]]
+Transcriber = Callable[[Path], list[Word]]
 
 # Same epsilon ``segment`` uses. Scene frames above this become segment cuts.
 _SCENE = 0.3
@@ -132,7 +134,9 @@ async def probe(path: Path) -> Probe:
     )
 
 
-async def preprocess(storage: GcsStorage, run: RunRef, raw_uri: str) -> PreprocessResult:
+async def preprocess(
+    storage: GcsStorage, run: RunRef, raw_uri: str, *, transcribe: Transcriber | None = None
+) -> PreprocessResult:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         raw = work / "raw"
@@ -142,6 +146,14 @@ async def preprocess(storage: GcsStorage, run: RunRef, raw_uri: str) -> Preproce
         mezz = work / "mezz.mp4"
         wav = work / "audio.wav"
         await transcode(raw, mezz, wav, info)
+        if transcribe is not None:
+            compressed = work / "audio.mp3"
+            await _ffmpeg("-i", str(wav), "-b:a", "24k", str(compressed))
+            words = await asyncio.to_thread(transcribe, compressed)
+            if not words:
+                raise ProviderError("transcription has no usable word timestamps", retryable=True)
+        else:
+            words = stub_words(info.duration)
         peaks_uri = storage.peaks_uri(run.id)
         peaks = waveform_peaks(wav)
         samples = await sample_frames(mezz, work / "frames")
@@ -165,7 +177,7 @@ async def preprocess(storage: GcsStorage, run: RunRef, raw_uri: str) -> Preproce
             fps=info.fps,
             width=info.width,
             height=info.height,
-            words=stub_words(info.duration),
+            words=words,
             keyframes=keyframes,
             segments=segment(keyframes, end_s=info.duration, epsilon=_SCENE),
         )

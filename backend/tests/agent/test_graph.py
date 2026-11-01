@@ -193,6 +193,9 @@ class Scripted:
             return schema(text="shorten the opening")
         raise AssertionError(schema.__name__)
 
+    def transcribe(self, call: Any, audio_uri: str) -> list[Word]:
+        raise AssertionError("graph nodes must not transcribe")
+
     def yes_no(self, call: Any, question: str, ctx: str) -> Decision:
         self.log.append(f"yes_no:{call.stage}")
         score = self.p_yes[call.stage] if isinstance(self.p_yes, dict) else self.p_yes

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from app.contracts.pipeline import SegContext
+from app.contracts.pipeline import SegContext, Word
 from app.providers import Call
 
 
@@ -28,6 +28,8 @@ class Bundle(Protocol):
     def describe(
         self, call: Call, frame_uris: list[str], transcript: str, hints: dict[str, Any]
     ) -> SegContext: ...
+
+    def transcribe(self, call: Call, audio_uri: str) -> list[Word]: ...
 
     def yes_no(self, call: Call, question: str, ctx: str) -> Decision: ...
 

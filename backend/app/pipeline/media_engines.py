@@ -9,6 +9,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from concurrent.futures import Future
+from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
 
 from app.agent.agent import Draft, build_graph, checkpointer, initial_state, invoke, to_output
@@ -22,9 +23,11 @@ from app.contracts.pipeline import (
     Proposal,
     SegContext,
     TranscriptContext,
+    Word,
 )
 from app.pipeline import media
 from app.pipeline.engines import AgentOutput
+from app.pipeline.media import Transcriber
 from app.pipeline.proposal_stub import stub_proposal
 from app.providers.bundle import Call, Clip, Providers
 from app.runs.chapters import chapters_from_steps
@@ -114,7 +117,17 @@ class MediaEngines:
         self._bundle = bundle
 
     async def preprocess(self, run: RunRef, raw_uri: str) -> PreprocessResult:
-        return await media.preprocess(self._storage, run, raw_uri)
+        bundle = self._bundle
+        transcribe: Transcriber | None = None
+        if bundle is not None:
+
+            def from_audio(path: Path) -> list[Word]:
+                return bundle.transcribe(
+                    make_call(str(run.workspace_id), str(run.id), "transcribe"), str(path)
+                )
+
+            transcribe = from_audio
+        return await media.preprocess(self._storage, run, raw_uri, transcribe=transcribe)
 
     async def propose(
         self,

@@ -1002,11 +1002,11 @@ Each provider adapter declares `Limits(rps, max_concurrency)`. A Redis token buc
 
 One module, `providers/`, owns every model call. The graph and the pipeline see a `Providers` bundle built from env. They never see a vendor SDK. The build split is in [../plan/phase3b.md](../plan/phase3b.md).
 
-Each method names its plugin in env. v1 is OpenAI `gpt-6-luna` for the LLM, a VLM behind an OpenAI-compatible endpoint (`GEMMA_BASE_URL`, `GEMMA_MODEL`, and either `GEMMA_API_KEY` or a separate Modal proxy-token pair), Laya on MLX for `yes_no`, and OpenAI `gpt-4o-mini-tts-2025-12-15` for TTS until an ElevenLabs key exists. OpenAI credentials are never sent to Gemma. Stub words stay for STT until that same ElevenLabs key exists. Jev is a later plugin on `yes_no`. Anthropic is a later plugin on `complete`. The critique prompt is built in the orchestrator; the client does not import `AgentState`.
+Each method names its plugin in env. v1 is OpenAI `gpt-6-luna` for the LLM, a VLM behind an OpenAI-compatible endpoint (`GEMMA_BASE_URL`, `GEMMA_MODEL`, and either `GEMMA_API_KEY` or a separate Modal proxy-token pair), Laya on MLX for `yes_no`, and OpenAI `gpt-4o-mini-tts-2025-12-15` for TTS until an ElevenLabs key exists. OpenAI credentials are never sent to Gemma. STT defaults to OpenAI Whisper word timestamps; fixture workers alone use stub words. Jev is a later plugin on `yes_no`. Anthropic is a later plugin on `complete`. The critique prompt is built in the orchestrator; the client does not import `AgentState`.
 
 Chat plugins share one HTTP implementation. The body is the branch: `openai` (`POST {base_url}/chat/completions`, which also covers Gemma) and `anthropic` (Messages). OpenAI and the VLM use separate bearer credentials; Modal's token ID and secret are joined only for the VLM request. Before a Gemma request, the provider reads each `gs://` keyframe through the storage adapter and embeds the JPEG as a data URL; image bytes stay out of graph state and checkpoints. Laya loads with `laya-mlx` inside the Mac process that runs the agent (`aac6fef/laya-typed-decisions-mlx`). The Docker ffmpeg worker never imports it. A new host that speaks an existing body is config. A new body is a new plugin behind the same method.
 
-Transcribe and TTS are separate methods in the same package, because they move audio rather than chat. `transcribe` must return word timestamps; a text-only server does alignment inside the method. `synthesize` returns audio, duration, and word timings. A second body (for example ElevenLabs) is added inside that method when it is chosen.
+Transcribe and TTS are separate methods in the same package, because they move audio rather than chat. Preprocess compresses its 16 kHz mono WAV to a 24 kbit/s MP3 before calling `transcribe(call, local_mp3_path)`, to stay below OpenAI's 25 MB limit for a 15-minute recording. `TRANSCRIBE_PROVIDER=openai` (default) uses `whisper-1` with `verbose_json` word timestamps; `TRANSCRIBE_PROVIDER=elevenlabs` uses `scribe_v2` with `ELEVENLABS_API_KEY` (5 GB limit). Empty or malformed word results raise retryable `ProviderError`, never silent stub fallback. `synthesize` returns audio and duration; the fixture path alone retains placeholder words.
 
 ```python
 class Limits(BaseModel):
@@ -1019,7 +1019,7 @@ class Providers(Protocol):
     def complete(self, messages: list, schema: type[T]) -> T: ...   # llm plugin
     def describe(self, frame_uris: list[str], transcript: str, hints: dict) -> SegContext: ...
     def yes_no(self, question: str, ctx: str) -> Decision: ...
-    def transcribe(self, audio_uri: str, lang: str | None = None) -> list[Word]: ...
+    def transcribe(self, call: Call, audio_uri: str) -> list[Word]: ...
     def synthesize(self, text: str, voice_id: str) -> Audio: ...
 
 def build(settings) -> Providers: ...   # env: CHAT_WIRE, CHAT_BASE_URL, CHAT_*_MODEL, keys

@@ -12,7 +12,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.contracts.pipeline import SegContext
+from app.contracts.pipeline import SegContext, Word
 from app.providers import Call, CallLog, ProviderError, build
 from app.shared.config import Settings
 
@@ -250,11 +250,103 @@ def test_recorder_gets_one_row_for_a_successful_complete() -> None:
     assert row.latency_ms >= 0
 
 
-def test_transcribe_waits_for_elevenlabs() -> None:
-    providers = build(_settings(), transport=_transport(200, b"")[0])
-    with pytest.raises(ProviderError, match="ElevenLabs") as stt:
-        providers.transcribe(_call(), "gs://bucket/a.wav")
-    assert stt.value.retryable is False
+@pytest.mark.parametrize(
+    ("provider", "payload", "model"),
+    [
+        (
+            "openai",
+            {
+                "words": [
+                    {"word": "Hello", "start": 0.13, "end": 0.52},
+                    {"word": "world", "start": 0.63, "end": 1.19},
+                ]
+            },
+            "whisper-1",
+        ),
+        (
+            "elevenlabs",
+            {
+                "words": [
+                    {"text": "Hello", "start": 0.13, "end": 0.52, "speaker_id": "speaker_0"},
+                    {"text": "world", "start": 0.63, "end": 1.19},
+                ]
+            },
+            "scribe_v2",
+        ),
+    ],
+)
+def test_transcribe_reads_timed_words_from_recorded_http(
+    tmp_path: Path, provider: str, payload: dict[str, Any], model: str
+) -> None:
+    audio = tmp_path / "audio.mp3"
+    audio.write_bytes(b"compressed-audio")
+    transport, seen = _transport(200, json.dumps(payload).encode())
+    rows: list[CallLog] = []
+    result = build(
+        _settings(transcribe_provider=provider, elevenlabs_api_key="test-elevenlabs"),
+        transport=transport,
+        recorder=rows.append,
+    ).transcribe(_call(), str(audio))
+    assert result == [Word(w="Hello", start=0.13, end=0.52), Word(w="world", start=0.63, end=1.19)]
+    assert len(seen) == 1
+    assert seen[0].headers["content-type"].startswith("multipart/form-data;")
+    assert b"compressed-audio" in seen[0].content
+    assert b'filename="audio.mp3"' in seen[0].content
+    if provider == "openai":
+        assert seen[0].url.path == "/v1/audio/transcriptions"
+        assert seen[0].headers["authorization"] == "Bearer test-key"
+        assert b'name="model"\r\n\r\nwhisper-1' in seen[0].content
+        assert b'name="response_format"\r\n\r\nverbose_json' in seen[0].content
+        assert b'name="timestamp_granularities[]"\r\n\r\nword' in seen[0].content
+    else:
+        assert seen[0].url.path == "/v1/speech-to-text"
+        assert seen[0].headers["xi-api-key"] == "test-elevenlabs"
+        assert b'name="model_id"\r\n\r\nscribe_v2' in seen[0].content
+    assert [(row.provider, row.model, row.ok) for row in rows] == [(provider, model, True)]
+
+
+@pytest.mark.parametrize("provider", ["openai", "elevenlabs"])
+@pytest.mark.parametrize("payload", [b"{}", b'{"words": []}', b'{"words": [{"start": 0}]}', b"not json"])
+def test_unusable_transcription_is_retryable(tmp_path: Path, provider: str, payload: bytes) -> None:
+    audio = tmp_path / "audio.mp3"
+    audio.write_bytes(b"audio")
+    transport, seen = _transport(200, payload)
+    rows: list[CallLog] = []
+    with pytest.raises(ProviderError) as exc:
+        build(
+            _settings(transcribe_provider=provider, elevenlabs_api_key="test-elevenlabs"),
+            transport=transport,
+            recorder=rows.append,
+        ).transcribe(_call(), str(audio))
+    assert exc.value.retryable is True
+    assert len(seen) == 1
+    model = "whisper-1" if provider == "openai" else "scribe_v2"
+    assert [(row.provider, row.model, row.ok) for row in rows] == [(provider, model, False)]
+
+
+@pytest.mark.parametrize("status, retryable", [(429, True), (500, True), (401, False)])
+def test_transcribe_http_error_matches_chat_semantics(tmp_path: Path, status: int, retryable: bool) -> None:
+    audio = tmp_path / "audio.mp3"
+    audio.write_bytes(b"audio")
+    transport, seen = _transport(status, b"")
+    with pytest.raises(ProviderError) as exc:
+        build(
+            _settings(transcribe_provider="elevenlabs", elevenlabs_api_key="test-key"), transport=transport
+        ).transcribe(_call(), str(audio))
+    assert exc.value.retryable is retryable
+    assert len(seen) == 1
+
+
+def test_elevenlabs_missing_key_fails_without_http(tmp_path: Path) -> None:
+    audio = tmp_path / "audio.mp3"
+    audio.write_bytes(b"audio")
+    transport, seen = _transport(200, b"{}")
+    with pytest.raises(ProviderError, match="ELEVENLABS_API_KEY") as exc:
+        build(_settings(transcribe_provider="elevenlabs"), transport=transport).transcribe(
+            _call(), str(audio)
+        )
+    assert exc.value.retryable is False
+    assert seen == []
 
 
 def test_providers_do_not_import_pipeline_agent_runs_or_laya() -> None:

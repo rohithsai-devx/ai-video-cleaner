@@ -3,13 +3,15 @@
 import io
 import json
 import wave
+from pathlib import Path
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
-from app.contracts.pipeline import SegContext
+from app.contracts.pipeline import SegContext, Word
 from app.providers.errors import ProviderError
+from app.providers.http import post
 
 
 def open_client(api_key: SecretStr, transport: httpx.BaseTransport | None) -> httpx.Client:
@@ -43,7 +45,7 @@ def chat[T: BaseModel](
         body["reasoning_effort"] = "none" if tools else "low"
     if tools:
         body["tools"] = tools
-    response = _post(client, _join(base_url, "chat/completions"), body)
+    response = post(client, _join(base_url, "chat/completions"), json=body)
     return _parse(response, schema)
 
 
@@ -80,31 +82,37 @@ def synthesize(
     voice: str,
     text: str,
 ) -> tuple[bytes, float]:
-    response = _post(
+    response = post(
         client,
         _join(base_url, "audio/speech"),
-        {"model": model, "voice": voice, "input": text, "response_format": "wav"},
+        json={"model": model, "voice": voice, "input": text, "response_format": "wav"},
     )
     audio = response.content
     return audio, _wav_seconds(audio)
 
 
+def transcribe(client: httpx.Client, *, base_url: str, audio: Path) -> list[Word]:
+    response = post(
+        client,
+        _join(base_url, "audio/transcriptions"),
+        data={
+            "model": "whisper-1",
+            "response_format": "verbose_json",
+            "timestamp_granularities[]": "word",
+        },
+        files={"file": (audio.name, audio.read_bytes(), "audio/mpeg")},
+    )
+    try:
+        words = response.json()["words"]
+        if not isinstance(words, list) or not words:
+            raise ValueError("no timed words")
+        return [Word(w=item["word"], start=item["start"], end=item["end"]) for item in words]
+    except (ValueError, TypeError, KeyError, ValidationError) as exc:
+        raise ProviderError("transcription has no usable word timestamps", retryable=True) from exc
+
+
 def _join(base: str, path: str) -> str:
     return f"{base.rstrip('/')}/{path}"
-
-
-def _post(client: httpx.Client, url: str, body: dict[str, Any]) -> httpx.Response:
-    try:
-        response = client.post(url, json=body)
-    except httpx.TimeoutException as exc:
-        raise ProviderError("provider timed out", retryable=True) from exc
-    except httpx.RequestError as exc:
-        raise ProviderError("provider request failed", retryable=True) from exc
-    if response.status_code == 429 or response.status_code >= 500:
-        raise ProviderError(f"provider returned {response.status_code}", retryable=True)
-    if response.status_code >= 400:
-        raise ProviderError(f"provider returned {response.status_code}", retryable=False)
-    return response
 
 
 def _parse[T: BaseModel](response: httpx.Response, schema: type[T]) -> T:

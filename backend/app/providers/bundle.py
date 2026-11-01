@@ -4,15 +4,19 @@ import logging
 import time
 from base64 import b64encode
 from collections.abc import Callable
-from typing import Any, NoReturn
+from pathlib import Path
+from typing import Any
 
 import httpx
 from pydantic import BaseModel
 
-from app.contracts.pipeline import SegContext
+from app.contracts.pipeline import SegContext, Word
+from app.providers.elevenlabs import client as elevenlabs_client
+from app.providers.elevenlabs import transcribe as elevenlabs_transcribe
 from app.providers.errors import ProviderError
 from app.providers.laya import CHECKPOINT, Decision, decide
 from app.providers.openai import chat, describe, open_client, synthesize
+from app.providers.openai import transcribe as openai_transcribe
 from app.shared.config import Settings
 
 log = logging.getLogger(__name__)
@@ -49,12 +53,14 @@ class Providers:
         settings: Settings,
         openai_http: httpx.Client,
         gemma_http: httpx.Client,
+        elevenlabs_http: httpx.Client,
         frame_reader: FrameReader | None,
         recorder: Recorder,
     ) -> None:
         self._settings = settings
         self._openai_http = openai_http
         self._gemma_http = gemma_http
+        self._elevenlabs_http = elevenlabs_http
         self._frame_reader = frame_reader
         self._recorder = recorder
 
@@ -138,10 +144,24 @@ class Providers:
         finally:
             self._log(call, "openai", model, ok, started)
 
-    def transcribe(self, call: Call, audio_uri: str) -> NoReturn:
-        del audio_uri
-        self._log(call, "elevenlabs", "", False, time.perf_counter())
-        raise ProviderError("speech-to-text waits for ElevenLabs", retryable=False)
+    def transcribe(self, call: Call, audio_uri: str) -> list[Word]:
+        provider = self._settings.transcribe_provider
+        model = "whisper-1" if provider == "openai" else "scribe_v2"
+        started = time.perf_counter()
+        ok = False
+        try:
+            if provider == "openai":
+                result = openai_transcribe(
+                    self._openai_http, base_url=self._settings.openai_base_url, audio=Path(audio_uri)
+                )
+            else:
+                if not self._settings.elevenlabs_api_key.get_secret_value():
+                    raise ProviderError("ELEVENLABS_API_KEY is empty", retryable=False)
+                result = elevenlabs_transcribe(self._elevenlabs_http, audio=Path(audio_uri))
+            ok = True
+            return result
+        finally:
+            self._log(call, provider, model, ok, started)
 
     def yes_no(self, call: Call, question: str, ctx: str) -> Decision:
         started = time.perf_counter()
@@ -181,6 +201,7 @@ def build(
         settings,
         open_client(settings.openai_api_key, transport),
         open_client(settings.gemma_bearer_token, transport),
+        elevenlabs_client(settings.elevenlabs_api_key, transport),
         frame_reader,
         recorder or (lambda _row: None),
     )

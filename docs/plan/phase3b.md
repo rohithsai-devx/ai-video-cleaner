@@ -19,7 +19,7 @@ Each role names its plugin in env. The graph calls the same five methods either 
 | VLM | Gemma 4 behind an OpenAI-compatible endpoint | `POST {base_url}/chat/completions`; configure `GEMMA_BASE_URL`, `GEMMA_MODEL`, and either `GEMMA_API_KEY` or the separate Modal proxy-token pair. |
 | Decider | Laya on MLX, in the Mac app process | Checkpoint `aac6fef/laya-typed-decisions-mlx`. `noul` → `p_yes`. Jev is the same method once a key exists. |
 | TTS | OpenAI `gpt-4o-mini-tts-2025-12-15` until an ElevenLabs key exists | That snapshot is the current speech model (`gpt-4o-mini-tts` is its alias). No word timings; duration comes from ffprobe. [Speech guide](https://developers.openai.com/api/docs/guides/text-to-speech). |
-| STT | Stub words until an ElevenLabs key exists | ElevenLabs transcription replaces the stub. Not OpenAI Whisper. |
+| STT | OpenAI `whisper-1` verbose JSON word timestamps; ElevenLabs `scribe_v2` via `TRANSCRIBE_PROVIDER` | Whisper is the stopgap (deprecated 2027-02-26); `scribe_v2` is the long-term default when a key is available. Only the fixture worker uses stub words. |
 
 Laya loads in the Mac process that runs the agent, through `laya-mlx` 0.4.0 (`import laya_mlx as laya`, then `laya.load("aac6fef/laya-typed-decisions-mlx")`). The dependency is marked `darwin` and `arm64`, so `uv sync` on Linux CI and in the Docker worker does not install it. MLX uses the Mac GPU. The Docker worker keeps ffmpeg (`pre-cpu`, `post-io`) and never imports `laya_mlx`. The import is lazy, inside the Laya plugin. The first `load` downloads the checkpoint into the Hugging Face cache; that download is not part of install or CI. `yes_no` calls `predict` with one `noul` question. Laya does not speak chat completions. The probabilities ship over-confident; `accept_threshold` stays `0.7` and is not treated as calibrated.
 
@@ -56,10 +56,10 @@ The critique prompt is built in the orchestrator from `AgentState`. The client n
 
 Transcribe and TTS are not chat completions. They live in the same package, with their own methods, because the bytes differ:
 
-- `transcribe(audio_uri) -> list[Word]` must return word timestamps. A server that only returns text gets an alignment step inside this method.
-- `synthesize(text, voice_id) -> Audio` returns a clip, its duration, and word timings.
+- `transcribe(call, audio_uri) -> list[Word]` returns real word timestamps. Preprocess first compresses the 16 kHz mono WAV to a 24 kbit/s MP3 (the full 15-minute WAV exceeds Whisper's 25 MB limit), then passes the local MP3 path to the configured STT adapter. Empty or malformed words fail the stage retryably; they never fall back to stubs.
+- `synthesize(text, voice_id) -> Audio` returns a clip and its measured duration; OpenAI speech has no word timings.
 
-TTS v1 calls OpenAI `audio/speech` with the key already on this machine. That clip has no word timings, so duration comes from ffprobe. When an ElevenLabs key exists, `synthesize` and `transcribe` both switch to ElevenLabs: character timings grouped into words, and real words instead of the stub. The stock voice is still an open product choice; the graph does not wait on it.
+TTS v1 calls OpenAI `audio/speech` with the key already on this machine. That clip has no word timings, so duration comes from ffprobe. STT defaults to OpenAI `whisper-1` (`response_format=verbose_json`, `timestamp_granularities[]=word`); `TRANSCRIBE_PROVIDER=elevenlabs` selects `scribe_v2` with `ELEVENLABS_API_KEY`. The stock voice is still an open product choice; the graph does not wait on it.
 
 Tests use a second adapter at the HTTP socket: a scripted transport that returns canned JSON. The graph tests and the client tests share that socket seam. There is no `FakeOpenAI` class for the nodes to import.
 
@@ -141,7 +141,7 @@ Written test-first. Each returns `CheckResult` with the target from the HLD tabl
 
 1. `complete` for the `openai` wire, against recorded HTTP. Schema parse, image parts, retryable vs terminal errors, one `provider_calls` row written in its own tenant-scoped transaction. The Anthropic body is a later plugin, not this slice.
 2. `build(settings)` and the vision and yes/no wrappers. The Laya plugin is a separate module the Mac process loads. Gemma's URL may be empty; a live vision call then fails as configuration.
-3. `synthesize` for `gpt-4o-mini-tts-2025-12-15`. Duration comes from the audio file. Real `transcribe`, pause cuts, and the frontend voice list wait for the ElevenLabs key.
+3. `synthesize` for `gpt-4o-mini-tts-2025-12-15`. Duration comes from the audio file. Real `transcribe` now runs in preprocess via Whisper by default; pause-cut tuning and the frontend voice list remain separate work.
 
 The join is one worker test: scripted HTTP, `propose` saves a proposal that `edl_valid` accepts. A live Gemma or vLLM box is a manual smoke, not a CI dependency.
 

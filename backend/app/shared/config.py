@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,6 +49,8 @@ class Settings(BaseSettings):
     openai_chat_model: str = "gpt-6-luna"
     openai_speech_model: str = "gpt-4o-mini-tts-2025-12-15"
     openai_speech_voice: str = "coral"
+    transcribe_provider: Literal["openai", "elevenlabs"] = "openai"
+    elevenlabs_api_key: SecretStr = SecretStr("")
     gemma_base_url: str = ""
     gemma_api_key: SecretStr = SecretStr("")
     modal_proxy_token_id: str = ""
