@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "source": {
-    "commit": null,
-    "dirty": null,
-    "statusHash": null,
-    "verifiedAt": null
+    "commit": "4ea149ff401dc017603e19612f7c21ef00e0dda6",
+    "dirty": false,
+    "statusHash": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c",
+    "verifiedAt": "2026-11-01T19:29:54.041Z"
   },
   "active": {
     "task": "Real inputs and simplification (DC1-DC5): traces, real STT, chat decider, freeze-surface cut, indirection collapse.",

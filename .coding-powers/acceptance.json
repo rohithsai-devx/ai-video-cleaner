@@ -6,15 +6,21 @@
       "id": "traces-written",
       "behavior": "Every model call writes one provider_calls row (stage, provider, model, run_id, ok, latency_ms) in its own worker transaction; a failed insert never breaks the call.",
       "seam": "backend/app/providers/bundle.py recorder -> provider_calls",
-      "status": "pending",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        "commit f7ea3c4: providers/recorder.py:14-38 own app_worker tx, swallow-on-failure; worker.py:27-32 wires it",
+        "tests/providers/test_recorder.py:39-101 one row per call + failure isolation, 4/4 green"
+      ]
     },
     {
       "id": "real-words",
       "behavior": "With a real bundle, PreprocessResult.words are the STT response's timed words (Whisper verbose_json or ElevenLabs scribe_v2); stub words survive only on the fixture/FAKE_WORKER path.",
       "seam": "backend/app/pipeline/media.py preprocess words seam",
       "status": "pending",
-      "evidence": [],
+      "evidence": [
+        "commit debb920: media.py:144-182 compressed audio -> transcribe seam; fixture path keeps canned words; full pytest 272 passed",
+        "live-mode evidence pending: Whisper smoke (needs OpenAI live call), full live run blocked until A3 (laya_mlx not installed)"
+      ],
       "verification": {
         "requiredMode": "real",
         "actualMode": null,
@@ -25,8 +31,11 @@
       "id": "stt-factory-switch",
       "behavior": "TRANSCRIBE_PROVIDER=openai|elevenlabs selects the adapter behind one transcribe method; both parse their recorded responses into Word.",
       "seam": "backend/app/providers bundle.transcribe",
-      "status": "pending",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        "commit debb920: providers/openai.py:94-111 (whisper verbose_json words), providers/elevenlabs.py:23-36 (scribe_v2), bundle.py:147-164 TRANSCRIBE_PROVIDER switch",
+        "tests/providers/test_bundle.py:253-349 recorded-HTTP both adapters"
+      ]
     },
     {
       "id": "laya-gone",

@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "taskClass": "C2",
   "task": "Real inputs and simplification (DC1-DC5): traces, real STT, chat decider, freeze-surface cut, indirection collapse.",
-  "phase": "implement",
+  "phase": "verify",
   "fixedPoints": {
     "base": "8a54d3f P: record real-inputs decisions (DC1-DC5, STT API facts)",
-    "head": "8a54d3f P: record real-inputs decisions (DC1-DC5, STT API facts)"
+    "head": "df21d9f"
   },
   "artifacts": {
     "context": ".coding-powers/context.json",
@@ -14,7 +14,7 @@
     "acceptance": ".coding-powers/acceptance.json",
     "handoff": null
   },
-  "nextAction": "Dispatch lane A stage A1 (DC3 recorder), then A2 (DC1 STT) sequentially; gate each with ruff+check_layout+pyright. Live-run gate with owner after A2. Wave 2: A3 parallel B1. Wave 3: C1.",
+  "nextAction": "Wave 1 reviewed by fresh reviewer (async 27b1148a). Live Whisper STT smoke next (OPENAI_API_KEY set; GEMMA_BASE_URL set; ELEVENLABS_API_KEY absent; laya_mlx NOT installed so full live run waits for A3). Wave 2: A3 parallel B1 after review verdict. Wave 3: C1.",
   "blockers": [],
-  "updatedAt": "2026-10-29T00:00:00Z"
+  "updatedAt": "2026-10-29T12:00:00Z"
 }
