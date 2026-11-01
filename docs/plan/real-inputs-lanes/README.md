@@ -23,7 +23,7 @@ Wave 2 runs only after the live-run gate clears. C1 runs last because A2/A3/B1 a
 - `backend/scripts/check_layout.py` enforces the package layout; do not fight it.
 - `hld-lld.md` and `phase3b.md` are the source of truth: update the sections your stage changes.
 - Agent decisions over hard-coded rule lists; code enforces only mechanical, global limits.
-- One commit per stage, message prefix `RI:`, e.g. `RI: DC3 wire provider_calls recorder`. Commit only your stage's files.
+- One commit per stage, message prefix `RI:`, e.g. `RI: DC3 wire provider_calls recorder`. Commit only your stage's files. Exception (coordinator-authorized): an unrelated mechanical baseline fix (e.g. a tool-version compatibility flag) lands as its own prep commit, still `RI:`-prefixed, separate from the stage's diff — keep the stage itself reviewable.
 
 ## Validation commands (the gate)
 
