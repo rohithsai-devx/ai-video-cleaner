@@ -16,10 +16,10 @@
       "id": "real-words",
       "behavior": "With a real bundle, PreprocessResult.words are the STT response's timed words (Whisper verbose_json or ElevenLabs scribe_v2); stub words survive only on the fixture/FAKE_WORKER path.",
       "seam": "backend/app/pipeline/media.py preprocess words seam",
-      "status": "pending",
+      "status": "blocked",
       "evidence": [
-        "commit debb920: media.py:144-182 compressed audio -> transcribe seam; fixture path keeps canned words; full pytest 272 passed",
-        "live-mode evidence pending: Whisper smoke (needs OpenAI live call), full live run blocked until A3 (laya_mlx not installed)"
+        "code + recorded-HTTP tests verified (commit debb920, 36e6072); live evidence blocked: backend/.env OPENAI_API_KEY value is empty (line 18)",
+        "smoke ready: backend/tests/providers/test_live_stt.py, RUN_LIVE=1, needs the key"
       ],
       "verification": {
         "requiredMode": "real",
@@ -41,15 +41,21 @@
       "id": "laya-gone",
       "behavior": "No laya import anywhere in backend; yes_no routes through the chat complete() call returning Decision; the Docker worker claims the agent queue (mac_agent.py deleted).",
       "seam": "backend/app/providers + backend/app/pipeline/worker.py",
-      "status": "pending",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        "commit 3590368: yes_no -> complete(Decision) bundle.py:170-171; laya.py/mac_agent.py deleted; worker.py QUEUES includes agent; rg laya backend/ empty",
+        "coordinator verification at 3cd5f70: ruff/layout/pyright clean, pytest 270 passed"
+      ]
     },
     {
       "id": "freeze-surface-cut",
       "behavior": "Agent cannot emit freeze, prompts/checks/change-list/review UI have no hold surface; speed stays; the timeline._fit AI-voice overflow fallback still pads (freeze_s > 0 on narration overflow).",
       "seam": "backend timeline/checks/changes + frontend/src/features/review",
-      "status": "pending",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        "commit 3cd5f70: actions keep|cut|speed contracts/pipeline.py:148,159; _fit narration-only fallback timeline.py:45; change list/undo/player hold surface deleted; openapi regenerated",
+        "coordinator verification at 3cd5f70: backend 270 passed, frontend exit 0 (238 tests); workflow typed-gate failure was a transient concurrent-pytest flake, not a regression"
+      ]
     },
     {
       "id": "indirection-collapsed",
@@ -61,6 +67,18 @@
         "requiredMode": "real",
         "actualMode": null,
         "environment": "compose Postgres up, full backend pytest"
+      }
+    },
+    {
+      "id": "placeholder-eviction",
+      "behavior": "backend/app contains zero stub/fixture/placeholder code: stub helpers and fixture engines live only in the test tree; app/main.py has one mode (real providers); all suites including the 15 frontend e2e specs stay green.",
+      "seam": "backend/app vs backend/tests boundary; frontend e2e launcher",
+      "status": "pending",
+      "evidence": [],
+      "verification": {
+        "requiredMode": "real",
+        "actualMode": null,
+        "environment": "compose Postgres + frontend e2e with the test-entrypoint API"
       }
     }
   ]
