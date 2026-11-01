@@ -148,11 +148,8 @@ export function isReviewable(status: string | undefined): boolean {
 
 /** The machine code of a 409 detail (`version_conflict`, `not_awaiting_review`, ...), or null. */
 export function conflictCode(detail: unknown): string | null {
-  if (detail && typeof detail === "object" && "code" in detail) {
-    const code = (detail as { code: unknown }).code;
-    return typeof code === "string" ? code : null;
-  }
-  return null;
+  if (typeof detail !== "object" || detail === null || !("code" in detail)) return null;
+  return typeof detail.code === "string" ? detail.code : null;
 }
 
 export function entryLength(e: Entry): number {
@@ -190,9 +187,10 @@ export function failingChecks(detail: unknown): string[] {
       typeof d === "object" && d && "msg" in d ? String(d.msg) : String(d),
     );
   }
-  if (detail && typeof detail === "object") {
-    const d = detail as { passed?: boolean; name?: string; message?: string };
-    return [d.message || d.name || "A check failed"];
+  if (typeof detail === "object" && detail !== null) {
+    const message = "message" in detail && typeof detail.message === "string" ? detail.message : "";
+    const name = "name" in detail && typeof detail.name === "string" ? detail.name : "";
+    return [message || name || "A check failed"];
   }
   return ["A check failed"];
 }

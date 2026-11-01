@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from pydantic import BaseModel
+
 from app.contracts.pipeline import SegContext, Word
 from app.providers import Call, Decision
 
@@ -18,9 +20,9 @@ class Ctx:
 
 
 class Bundle(Protocol):
-    def complete(
-        self, call: Call, messages: list[Any], schema: type[Any], tools: list[dict[str, Any]] | None = None
-    ) -> Any: ...
+    def complete[T: BaseModel](
+        self, call: Call, messages: list[Any], schema: type[T], tools: list[dict[str, Any]] | None = None
+    ) -> T: ...
 
     def describe(
         self, call: Call, frame_uris: list[str], transcript: str, hints: dict[str, Any]

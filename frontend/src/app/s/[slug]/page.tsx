@@ -7,13 +7,25 @@ import { upstreamFetch } from "@/lib/server/upstream";
 
 type SharePublic = components["schemas"]["SharePublic"];
 
+/** The public share body, or null when it does not have the SharePublic shape. */
+function readShare(body: unknown): SharePublic | null {
+  if (typeof body !== "object" || body === null) return null;
+  if (!("title" in body) || typeof body.title !== "string") return null;
+  if (!("playback_url" in body) || typeof body.playback_url !== "string") return null;
+  const poster = "poster_url" in body ? body.poster_url : null;
+  if (poster !== null && poster !== undefined && typeof poster !== "string") return null;
+  return { title: body.title, playback_url: body.playback_url, poster_url: poster ?? null };
+}
+
 const loadShare = cache(async (slug: string): Promise<SharePublic | null> => {
   const res = await upstreamFetch(`/s/${encodeURIComponent(slug)}`, {
     headers: { accept: "application/json" },
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`share lookup failed: ${res.status}`);
-  return (await res.json()) as SharePublic;
+  const share = readShare(await res.json());
+  if (!share) throw new Error("share lookup returned an unexpected body");
+  return share;
 });
 
 export async function generateMetadata({

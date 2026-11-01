@@ -78,6 +78,7 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock("@/api/client", () => ({
+  asSchema: (_name: string, data: unknown) => data,
   $api: {
     queryOptions: vi.fn((_method: string, path: string) => ({ queryKey: [path] })),
     useQuery: vi.fn((_method: string, path: string) => {

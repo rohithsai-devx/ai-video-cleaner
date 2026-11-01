@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useReducer, useRef, useState } from "react";
-import { $api, fetchClient } from "@/api/client";
+import { $api, asSchema, fetchClient } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { fetchWaveformPeaks } from "@/api/waveform";
 import { formatClock } from "@/lib/clock";
@@ -40,8 +40,6 @@ import { initialUndoState, undoReducer } from "./undo-model";
 import { buildReviewTracks, playerSegmentsFromEntries } from "./review-track-model";
 import { NeedsYouPanel } from "./needs-you-panel";
 import { getPlaybackContext, usePlaybackFollow, type FollowTarget } from "./use-playback-follow";
-
-type ProposalChange = components["schemas"]["Change"];
 
 /** "AI voice (Coral)", or plain "AI voice" until the voice list loads. */
 function voiceLabel(name: string | undefined): string {
@@ -105,9 +103,12 @@ export function ReviewScreen({ id }: { id: string }) {
     },
   });
 
-  // The generated response type loosens tuples to number[]; the shapes are identical.
-  const proposal = view.data?.proposal as ProposalDoc | undefined;
-  const changes = (view.data?.changes ?? []) as unknown as ProposalChange[];
+  const viewData = useMemo(
+    () => (view.data ? asSchema("ProposalView", view.data) : undefined),
+    [view.data],
+  );
+  const proposal: ProposalDoc | undefined = viewData?.proposal;
+  const changes = viewData?.changes ?? [];
   const dirty = proposal ? isDirty(proposal, draft) : false;
   const entries = proposal ? effectiveEntries(proposal, draft) : [];
   const texts = proposal ? effectiveTexts(proposal, draft) : {};
@@ -125,15 +126,9 @@ export function ReviewScreen({ id }: { id: string }) {
     run.data?.voice === "ai"
       ? voiceLabel(voices.data?.voices.find((voice) => voice.id === run.data?.voice_id)?.label)
       : "my voice";
-  const chapters = (view.data?.chapters ?? []) as unknown as components["schemas"]["Chapter"][];
-  const spots = useMemo(
-    () => (view.data?.spots ?? []) as unknown as components["schemas"]["Spot"][],
-    [view.data?.spots],
-  );
-  const scriptLines = useMemo(
-    () => (view.data?.script_lines ?? []) as unknown as components["schemas"]["ScriptLine"][],
-    [view.data?.script_lines],
-  );
+  const chapters = viewData?.chapters ?? [];
+  const spots = useMemo(() => viewData?.spots ?? [], [viewData]);
+  const scriptLines = useMemo(() => viewData?.script_lines ?? [], [viewData]);
   const segments = playerSegmentsFromEntries(entries, changes);
   const tracks = buildReviewTracks({
     duration,
@@ -297,7 +292,7 @@ export function ReviewScreen({ id }: { id: string }) {
     setFailures([]);
     const r = await save.mutateAsync(toUpdate(proposal, draft)).catch(() => null);
     if (r?.data) {
-      queryClient.setQueryData(proposalKey, r.data as unknown as typeof view.data);
+      queryClient.setQueryData(proposalKey, r.data);
       setDraft(emptyDraft);
       dispatchUndo({ type: "reset" });
       setNotice(`Saved as version ${r.data.proposal.version}.`);

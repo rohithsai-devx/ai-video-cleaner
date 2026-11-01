@@ -126,7 +126,8 @@ async def _still(conn: Conn, task: Task, busy: RunStatus) -> RunRef | None:
 
 
 # a failed stage rolled back to the status it started from; failed is reachable from all but approved
-_VIA = {"approved": "postprocessing"}
+# A failed render passes through postprocessing: run_transitions has no approved -> failed.
+_VIA: dict[RunStatus, RunStatus] = {"approved": "postprocessing"}
 
 
 async def _fail(task: Task, exc: Exception) -> list[Event]:
@@ -160,8 +161,8 @@ async def _fail(task: Task, exc: Exception) -> list[Event]:
                 return []
             events: list[Event] = []
             if run.status in _VIA:
-                events += await lifecycle.advance(conn, run, _VIA[run.status])  # type: ignore[arg-type]
-                run = dataclasses.replace(run, status=_VIA[run.status])  # type: ignore[arg-type]
+                events += await lifecycle.advance(conn, run, _VIA[run.status])
+                run = dataclasses.replace(run, status=_VIA[run.status])
             events += await lifecycle.advance(conn, run, "failed", stage=run.stage, error=err)
             return [*events, ("run.failed", err)]
     except Lost:

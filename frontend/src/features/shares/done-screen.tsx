@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { $api } from "@/api/client";
+import { $api, asSchema } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { formatShorter } from "@/lib/clock";
 import { outputLength, segmentsFromChanges, toOutputTime, toSourceTime } from "@/lib/cut-map";
@@ -41,7 +41,7 @@ export function DoneScreen({
   const createRaw = $api.useMutation("post", "/videos/{video_id}/shares");
   const shareQueryKey = $api.queryOptions("get", "/videos/{video_id}/shares", shareParams).queryKey;
 
-  const changes = (proposal.data?.changes ?? []) as unknown as components["schemas"]["Change"][];
+  const changes = proposal.data ? asSchema("ProposalView", proposal.data).changes : [];
   const segments = segmentsFromChanges(changes);
   const originalDuration = video.duration_s ?? 0;
   const cleanedDuration = outputLength(originalDuration, segments);

@@ -17,6 +17,14 @@ const NAMES: RunEvent["type"][] = [
   "run.failed",
 ];
 
+/** Checks the envelope of one SSE payload; null when it is not a JSON object. */
+function toRunEvent(type: RunEvent["type"], data: unknown): RunEvent | null {
+  if (typeof data !== "object" || data === null) return null;
+  // SAFETY: the server serializes each named event from the schema model of the same name
+  // (backend/app/contracts/events.py), which is what the generated types describe.
+  return { type, data } as RunEvent;
+}
+
 type Handlers = {
   onEvent: (event: RunEvent) => void;
   /**
@@ -38,16 +46,17 @@ export function openRunEvents(runId: string, { onEvent, onError }: Handlers): ()
   for (const type of NAMES) {
     source.addEventListener(type, (message) => {
       if (!open) return;
-      let data: unknown;
+      if (typeof message.data !== "string") return;
+      let event: RunEvent | null;
       try {
-        data = JSON.parse((message as MessageEvent<string>).data);
+        event = toRunEvent(type, JSON.parse(message.data));
       } catch {
         return;
       }
-      onEvent({ type, data } as RunEvent);
-      const cancelled =
-        type === "run.status" && (data as { status?: string }).status === "cancelled";
-      if (type === "run.done" || type === "run.failed" || cancelled) close();
+      if (!event) return;
+      onEvent(event);
+      const cancelled = event.type === "run.status" && event.data.status === "cancelled";
+      if (event.type === "run.done" || event.type === "run.failed" || cancelled) close();
     });
   }
   source.onerror = () => {
