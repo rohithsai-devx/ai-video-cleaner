@@ -7,12 +7,25 @@
     "verifiedAt": null
   },
   "active": {
-    "task": null,
-    "spec": null,
-    "decisions": [],
+    "task": "Real inputs and simplification (DC1-DC5): traces, real STT, chat decider, freeze-surface cut, indirection collapse.",
+    "spec": "docs/plan/real-inputs-and-simplification.md",
+    "decisions": [
+      "DC1 STT factory (Whisper now, ElevenLabs wired)",
+      "DC2 Laya deleted, chat decider",
+      "DC3 provider_calls recorder",
+      "DC4 speed kept, freeze surface cut, _fit fallback kept",
+      "DC5 MediaEngines collapsed to agent/run.py"
+    ],
     "blockers": [],
-    "nextAction": "Set the task and choose the first workflow stage.",
-    "paths": [],
+    "nextAction": "Dispatch lane A stage A1 (DC3 recorder), then A2 (DC1 STT) sequentially; gate each with ruff+check_layout+pyright. Live-run gate with owner after A2. Wave 2: A3 parallel B1. Wave 3: C1.",
+    "paths": [
+      "backend/app/providers",
+      "backend/app/pipeline",
+      "backend/app/agent",
+      "backend/app/runs",
+      "frontend/src/features/review",
+      "docs/plan/real-inputs-lanes"
+    ],
     "nodeIds": [],
     "edgeIds": [],
     "factIds": [],

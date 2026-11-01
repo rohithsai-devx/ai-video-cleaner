@@ -1,20 +1,20 @@
 {
   "schemaVersion": 2,
-  "taskClass": null,
-  "phase": "ready",
-  "task": null,
+  "taskClass": "C2",
+  "task": "Real inputs and simplification (DC1-DC5): traces, real STT, chat decider, freeze-surface cut, indirection collapse.",
+  "phase": "implement",
   "fixedPoints": {
-    "base": null,
-    "head": null
+    "base": "8a54d3f P: record real-inputs decisions (DC1-DC5, STT API facts)",
+    "head": "8a54d3f P: record real-inputs decisions (DC1-DC5, STT API facts)"
   },
   "artifacts": {
     "context": ".coding-powers/context.json",
+    "specs": "docs/plan/real-inputs-and-simplification.md",
+    "results": "docs/plan/real-inputs-lanes/ (per-stage receipts in commits prefixed RI:)",
     "acceptance": ".coding-powers/acceptance.json",
-    "specs": ".coding-powers/specs",
-    "results": ".coding-powers/results",
     "handoff": null
   },
-  "nextAction": "Set the task and choose the first workflow stage.",
+  "nextAction": "Dispatch lane A stage A1 (DC3 recorder), then A2 (DC1 STT) sequentially; gate each with ruff+check_layout+pyright. Live-run gate with owner after A2. Wave 2: A3 parallel B1. Wave 3: C1.",
   "blockers": [],
-  "updatedAt": null
+  "updatedAt": "2026-10-29T00:00:00Z"
 }

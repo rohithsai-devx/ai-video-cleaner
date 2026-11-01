@@ -1,5 +1,58 @@
 {
   "schemaVersion": 1,
-  "task": null,
-  "cases": []
+  "task": "Real inputs and simplification (DC1-DC5): traces, real STT, chat decider, freeze-surface cut, indirection collapse.",
+  "cases": [
+    {
+      "id": "traces-written",
+      "behavior": "Every model call writes one provider_calls row (stage, provider, model, run_id, ok, latency_ms) in its own worker transaction; a failed insert never breaks the call.",
+      "seam": "backend/app/providers/bundle.py recorder -> provider_calls",
+      "status": "pending",
+      "evidence": []
+    },
+    {
+      "id": "real-words",
+      "behavior": "With a real bundle, PreprocessResult.words are the STT response's timed words (Whisper verbose_json or ElevenLabs scribe_v2); stub words survive only on the fixture/FAKE_WORKER path.",
+      "seam": "backend/app/pipeline/media.py preprocess words seam",
+      "status": "pending",
+      "evidence": [],
+      "verification": {
+        "requiredMode": "real",
+        "actualMode": null,
+        "environment": "compose Postgres + recorded-HTTP pytest; live OpenAI call at the live-run gate"
+      }
+    },
+    {
+      "id": "stt-factory-switch",
+      "behavior": "TRANSCRIBE_PROVIDER=openai|elevenlabs selects the adapter behind one transcribe method; both parse their recorded responses into Word.",
+      "seam": "backend/app/providers bundle.transcribe",
+      "status": "pending",
+      "evidence": []
+    },
+    {
+      "id": "laya-gone",
+      "behavior": "No laya import anywhere in backend; yes_no routes through the chat complete() call returning Decision; the Docker worker claims the agent queue (mac_agent.py deleted).",
+      "seam": "backend/app/providers + backend/app/pipeline/worker.py",
+      "status": "pending",
+      "evidence": []
+    },
+    {
+      "id": "freeze-surface-cut",
+      "behavior": "Agent cannot emit freeze, prompts/checks/change-list/review UI have no hold surface; speed stays; the timeline._fit AI-voice overflow fallback still pads (freeze_s > 0 on narration overflow).",
+      "seam": "backend timeline/checks/changes + frontend/src/features/review",
+      "status": "pending",
+      "evidence": []
+    },
+    {
+      "id": "indirection-collapsed",
+      "behavior": "Agent invocation lives in agent/run.py; stages call media/agent/media directly; MediaEngines gone or thin wiring; Engines Protocol + FixtureEngines unchanged; full pytest green.",
+      "seam": "backend/app/pipeline/stages.py + backend/app/agent/run.py",
+      "status": "pending",
+      "evidence": [],
+      "verification": {
+        "requiredMode": "real",
+        "actualMode": null,
+        "environment": "compose Postgres up, full backend pytest"
+      }
+    }
+  ]
 }
