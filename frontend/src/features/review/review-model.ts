@@ -70,7 +70,6 @@ function sameEntry(left: Entry, right: Entry): boolean {
     left.seg_id === right.seg_id &&
     left.action === right.action &&
     left.speed === right.speed &&
-    left.freeze_s === right.freeze_s &&
     left.src[0] === right.src[0] &&
     left.src[1] === right.src[1]
   );
@@ -113,7 +112,7 @@ export function effectiveEntries(base: ProposalDoc, draft: Draft): Entry[] {
     const edited: Entry =
       override ??
       (entry.action === "cut" && draft.kept[entry.seg_id]
-        ? { ...entry, action: "keep", speed: 1, freeze_s: 0 }
+        ? { ...entry, action: "keep", speed: 1 }
         : entry);
     const patch = patches.get(entry.seg_id);
     return patch
@@ -121,7 +120,6 @@ export function effectiveEntries(base: ProposalDoc, draft: Draft): Entry[] {
           ...edited,
           action: patch.action,
           speed: patch.speed ?? 1,
-          freeze_s: patch.freeze_s ?? 0,
         }
       : edited;
   });
@@ -161,12 +159,12 @@ export function entryLength(e: Entry): number {
   return Math.max(0, e.src[1] - e.src[0]);
 }
 
-/** Same rule as the backend's timeline_duration: the span at its speed, plus any held frame. */
+/** Same rule as the backend's timeline_duration: the span at its speed. */
 export function outputLength(entries: Entry[]): number {
   return entries.reduce((sum, e) => {
     if (e.action === "cut") return sum;
     const speed = e.action === "speed" ? e.speed || 1 : 1;
-    return sum + entryLength(e) / speed + Math.max(0, e.freeze_s);
+    return sum + entryLength(e) / speed;
   }, 0);
 }
 
@@ -176,14 +174,11 @@ export function formatClock(seconds: number): string {
 }
 
 export function spanLabel(e: Entry): string {
-  return e.action === "freeze"
-    ? formatClock(e.src[0])
-    : `${formatClock(e.src[0])} to ${formatClock(e.src[1])}`;
+  return `${formatClock(e.src[0])} to ${formatClock(e.src[1])}`;
 }
 
 export function actionLabel(e: Entry): string {
   if (e.action === "speed") return `Speed ${e.speed}x`;
-  if (e.action === "freeze") return `Hold ${e.freeze_s} s`;
   return e.action === "cut" ? "Cut" : "Keep";
 }
 

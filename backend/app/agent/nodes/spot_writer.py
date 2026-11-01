@@ -36,7 +36,7 @@ class SpotIdeas(BaseModel):
 
 
 def _valid_entry(entry: EDLEntryPatch, known: set[str]) -> bool:
-    return entry.seg_id in known and 0 < entry.speed <= MAX_SPEED and entry.freeze_s >= 0
+    return entry.seg_id in known and 0 < entry.speed <= MAX_SPEED
 
 
 def _valid_block(block: BlockPatch, known: set[str]) -> bool:

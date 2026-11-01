@@ -16,7 +16,7 @@ Span = tuple[float, float]  # (start_s, end_s) on the source timeline
 
 
 def timeline_duration(span: Span, speed: float, freeze_s: float = 0.0) -> float:
-    """Kept screen duration after speed and hold."""
+    """Kept screen duration after speed, plus any held frame the renderer adds."""
     if speed <= 0:
         return 0.0
     return (span[1] - span[0]) / speed + freeze_s
@@ -109,7 +109,7 @@ class ScriptLine(BaseModel):
     overflow_s: float
 
 
-ChangeKind = Literal["pause", "filler", "retake", "cut", "speed", "hold"]
+ChangeKind = Literal["pause", "filler", "retake", "cut", "speed"]
 
 
 class Change(BaseModel):
@@ -117,7 +117,6 @@ class Change(BaseModel):
     kind: ChangeKind
     span: Span
     speed: float | None = None
-    hold_s: float | None = None
     reason: str
     undone: bool
 
@@ -146,8 +145,10 @@ class Script(BaseModel):
 class EDLEntry(BaseModel):
     seg_id: str
     src: Span
-    action: Literal["keep", "cut", "speed", "freeze"]
+    action: Literal["keep", "cut", "speed"]
     speed: float = 1.0
+    # Held-frame seconds are computed at render time, never authored: _fit pads the picture when
+    # AI narration overflows it, so the audio is never silently truncated.
     freeze_s: float = 0.0
     block_id: str | None = None
     reasoning: str
@@ -155,9 +156,8 @@ class EDLEntry(BaseModel):
 
 class EDLEntryPatch(BaseModel):
     seg_id: str
-    action: Literal["keep", "cut", "speed", "freeze"]
+    action: Literal["keep", "cut", "speed"]
     speed: float = 1.0
-    freeze_s: float = 0.0
 
 
 class BlockPatch(BaseModel):

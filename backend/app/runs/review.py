@@ -146,14 +146,14 @@ def _keyed_diff[T: BaseModel](
 
 
 def _check_trust(old: Proposal, new: ProposalUpdate) -> None:
-    """A user may change only script block text, EDL action/speed/freeze_s and must_keep; ids must match."""
+    """A user may change only script block text, EDL action/speed and must_keep; ids must match."""
     bad = _keyed_diff("script.blocks", old.script.blocks, new.script.blocks, lambda b: b.block_id, {"text"})
     bad += _keyed_diff(
         "edit_plan.entries",
         old.edit_plan.entries,
         new.edit_plan.entries,
         lambda e: e.seg_id,
-        {"action", "speed", "freeze_s"},
+        {"action", "speed"},
     )
     bad += _keyed_diff("seg_contexts", old.seg_contexts, new.seg_contexts, lambda s: s.seg_id, {"must_keep"})
     if old.script.model_dump(mode="json", exclude={"blocks"}) != new.script.model_dump(
@@ -407,7 +407,6 @@ def _apply_default_fixes(proposal: Proposal, spots: list[Spot]) -> tuple[Script,
                 update={
                     "action": patch.entry.action,
                     "speed": patch.entry.speed,
-                    "freeze_s": patch.entry.freeze_s,
                 }
             )
     return (

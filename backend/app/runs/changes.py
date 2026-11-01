@@ -9,7 +9,6 @@ _FALLBACK = {
     "retake": "A retake was removed.",
     "cut": "This part was cut.",
     "speed": "A slow part was sped up.",
-    "hold": "The last frame was held.",
 }
 
 
@@ -19,7 +18,7 @@ def changes(agent_v1: Proposal, latest: Proposal) -> list[Change]:
     result: list[Change] = []
 
     for entry in agent_v1.edit_plan.entries:
-        if entry.action == "keep" and entry.freeze_s <= 0:
+        if entry.action == "keep":
             continue
         overlapping_drop = next(
             (
@@ -31,9 +30,7 @@ def changes(agent_v1: Proposal, latest: Proposal) -> list[Change]:
         )
         if entry.action == "speed":
             kind = "speed"
-        elif entry.freeze_s > 0:
-            kind = "hold"
-        elif entry.action == "cut":
+        else:  # keep entries were filtered above, so the only other action is cut
             if overlapping_drop is not None and overlapping_drop.kind == "filler":
                 kind = "filler"
             elif overlapping_drop is not None and overlapping_drop.kind in ("false_start", "retake"):
@@ -42,8 +39,6 @@ def changes(agent_v1: Proposal, latest: Proposal) -> list[Change]:
                 kind = "pause"
             else:
                 kind = "cut"
-        else:
-            continue
 
         current = latest_entries.get(entry.seg_id)
         result.append(
@@ -52,12 +47,11 @@ def changes(agent_v1: Proposal, latest: Proposal) -> list[Change]:
                 kind=kind,
                 span=entry.src,
                 speed=entry.speed if kind == "speed" else None,
-                hold_s=entry.freeze_s if kind == "hold" else None,
                 reason=plain_copy(
                     overlapping_drop.reason if overlapping_drop is not None else entry.reasoning,
                     _FALLBACK[kind],
                 ),
-                undone=current is not None and current.action == "keep" and current.freeze_s == 0,
+                undone=current is not None and current.action == "keep",
             )
         )
     return result

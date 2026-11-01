@@ -110,15 +110,8 @@ describe("MediaPlayer", () => {
     expect(video.currentTime).toBe(30);
   });
 
-  it("shows removed-span shading and hold guidance in file mode without skipping", () => {
-    render(
-      <MediaPlayer
-        src="/recording.mp4"
-        duration={60}
-        mode="file"
-        segments={[segments[0], { start: 40, end: 40, kind: "hold", label: "Hold last frame" }]}
-      />,
-    );
+  it("shows removed-span shading in file mode without skipping", () => {
+    render(<MediaPlayer src="/recording.mp4" duration={60} mode="file" segments={segments} />);
     const video = screen.getByLabelText("Video player") as HTMLVideoElement;
     const removed = screen.getByLabelText("Removed in the cleaned version · long pause removed");
     setCurrentTime(video, 15);
@@ -126,7 +119,6 @@ describe("MediaPlayer", () => {
 
     expect(removed).toBeInTheDocument();
     expect(video.currentTime).toBe(15);
-    expect(screen.getByText("Hold applied when rendered")).toBeInTheDocument();
   });
 
   it("seeks again when the same time is requested twice", () => {

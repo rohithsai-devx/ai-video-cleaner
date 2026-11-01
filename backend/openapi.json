@@ -43,25 +43,13 @@
             "title": "Change Id",
             "type": "string"
           },
-          "hold_s": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hold S"
-          },
           "kind": {
             "enum": [
               "pause",
               "filler",
               "retake",
               "cut",
-              "speed",
-              "hold"
+              "speed"
             ],
             "title": "Kind",
             "type": "string"
@@ -222,8 +210,7 @@
             "enum": [
               "keep",
               "cut",
-              "speed",
-              "freeze"
+              "speed"
             ],
             "title": "Action",
             "type": "string"
@@ -287,16 +274,10 @@
             "enum": [
               "keep",
               "cut",
-              "speed",
-              "freeze"
+              "speed"
             ],
             "title": "Action",
             "type": "string"
-          },
-          "freeze_s": {
-            "default": 0.0,
-            "title": "Freeze S",
-            "type": "number"
           },
           "seg_id": {
             "title": "Seg Id",

@@ -24,19 +24,9 @@ function restoreChange(change: Change, current: Entry): Entry {
       src: sourceSpan,
       action: "speed",
       speed: change.speed ?? 1,
-      freeze_s: 0,
     };
   }
-  if (change.kind === "hold") {
-    return {
-      ...current,
-      src: sourceSpan,
-      action: "freeze",
-      speed: 1,
-      freeze_s: change.hold_s ?? 0,
-    };
-  }
-  return { ...current, src: sourceSpan, action: "cut", speed: 1, freeze_s: 0 };
+  return { ...current, src: sourceSpan, action: "cut", speed: 1 };
 }
 
 export function undoReducer(state: UndoState, action: UndoAction): UndoState {
@@ -52,7 +42,7 @@ export function undoReducer(state: UndoState, action: UndoAction): UndoState {
     return {
       entries: {
         ...state.entries,
-        [id]: { ...action.current, action: "keep", speed: 1, freeze_s: 0 },
+        [id]: { ...action.current, action: "keep", speed: 1 },
       },
       redoEntries: { ...state.redoEntries, [id]: action.current },
     };

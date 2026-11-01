@@ -43,7 +43,6 @@ const ITEM_TONE: Record<string, string> = {
   "needs-you": "border-flag bg-flag-soft text-ink",
   spot: "border-flag bg-flag-soft text-ink",
   frame: "border-transparent bg-transparent text-ink",
-  hold: "border-accent-strong bg-accent-soft text-ink",
   "voice-line": "border-accent-strong bg-accent-soft text-ink",
   overflow: "border-danger bg-danger text-white",
   faded: "border-0 bg-surface/70 text-muted opacity-35",

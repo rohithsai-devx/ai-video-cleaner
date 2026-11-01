@@ -87,7 +87,7 @@ describe("review model", () => {
 
   it("recomputes output length from an explicit undo entry and persists that entry", () => {
     const original = base.edit_plan.entries[0];
-    const undone = { ...original, action: "keep" as const, speed: 1, freeze_s: 0 };
+    const undone = { ...original, action: "keep" as const, speed: 1 };
     const draft = { texts: {}, kept: {}, entryOverrides: { [original.seg_id]: undone } };
 
     expect(outputLength(effectiveEntries(base, draft))).toBe(41);
@@ -113,9 +113,8 @@ describe("review model", () => {
 
     const entryDraft = applyFixToDraft(emptyDraft, proposal, narrationSpot, entryFix);
     expect(screen42(proposal, entryDraft)).toMatchObject({
-      action: "freeze",
-      speed: 1,
-      freeze_s: 4,
+      action: "speed",
+      speed: 0.7,
     });
     expect(entryDraft.chosenFixes?.[narrationSpot.spot_id]).toBe(entryFix.fix_id);
   });
@@ -123,34 +122,31 @@ describe("review model", () => {
   it("keeps a chosen fix when an unrelated change is undone", () => {
     const proposal = demoView.proposal as unknown as ProposalDoc;
     const spot = demoView.spots[0]!;
-    const hold = applyFixToDraft(emptyDraft, proposal, spot, spot.fixes[1]!);
+    const slowed = applyFixToDraft(emptyDraft, proposal, spot, spot.fixes[1]!);
     const other = proposal.edit_plan.entries.find((e) => e.action === "cut")!;
     // what the screen does on undo: replace the undo map with the reducer's entries
     const undone = {
-      ...withoutFixesOn(hold, proposal, other.seg_id),
+      ...withoutFixesOn(slowed, proposal, other.seg_id),
       entryOverrides: { [other.seg_id]: { ...other, action: "keep" as const } },
     };
-    expect(screen42(proposal, undone)?.action).toBe("freeze");
-    expect(toUpdate(proposal, undone).chosen_fixes).toEqual({ [spot.spot_id]: "hold" });
+    expect(screen42(proposal, undone)?.action).toBe("speed");
+    expect(toUpdate(proposal, undone).chosen_fixes).toEqual({ [spot.spot_id]: "slow" });
   });
 
   it("replaces the earlier patch when a different fix is chosen", () => {
     const proposal = demoView.proposal as unknown as ProposalDoc;
     const spot = demoView.spots[0]!;
-    const hold = applyFixToDraft(emptyDraft, proposal, spot, spot.fixes[1]!);
-    const shorten = applyFixToDraft(hold, proposal, spot, spot.fixes[0]!);
-    expect(screen42(proposal, shorten)?.action).toBe("keep");
-    expect(effectiveTexts(proposal, shorten)["block-create"]).toBe("Create the project.");
-    const slow = applyFixToDraft(shorten, proposal, spot, spot.fixes[2]!);
-    expect(screen42(proposal, slow)).toMatchObject({ action: "speed", speed: 0.7 });
-    expect(effectiveTexts(proposal, slow)["block-create"]).not.toBe("Create the project.");
+    const shortened = applyFixToDraft(emptyDraft, proposal, spot, spot.fixes[0]!);
+    const slowed = applyFixToDraft(shortened, proposal, spot, spot.fixes[1]!);
+    expect(screen42(proposal, slowed)).toMatchObject({ action: "speed", speed: 0.7 });
+    expect(effectiveTexts(proposal, slowed)["block-create"]).not.toBe("Create the project.");
   });
 
   it("drops a draft fix when the user undoes the change on its segment", () => {
     const proposal = demoView.proposal as unknown as ProposalDoc;
     const spot = demoView.spots[0]!;
-    const hold = applyFixToDraft(emptyDraft, proposal, spot, spot.fixes[1]!);
-    expect(withoutFixesOn(hold, proposal, "screen-42").chosenFixes).toEqual({});
+    const slowed = applyFixToDraft(emptyDraft, proposal, spot, spot.fixes[1]!);
+    expect(withoutFixesOn(slowed, proposal, "screen-42").chosenFixes).toEqual({});
   });
 
   it("sends the version the edit was made on as base_version", () => {
@@ -174,7 +170,6 @@ describe("review model", () => {
 
   it("computes the output length", () => {
     expect(outputLength(base.edit_plan.entries)).toBe(22 + 10);
-    expect(outputLength([entry("h", "freeze", [0, 2], { freeze_s: 4 })])).toBe(6);
     expect(outputLength(effectiveEntries(base, { texts: {}, kept: { s1: true } }))).toBe(41);
   });
 

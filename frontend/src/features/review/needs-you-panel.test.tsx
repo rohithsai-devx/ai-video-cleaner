@@ -56,11 +56,10 @@ describe("NeedsYouPanel", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Playing")).toBeInTheDocument();
     const fixes = screen.getAllByRole("button", {
-      name: /Shorten the narration|Hold the last frame|Slow the screen/,
+      name: /Shorten the narration|Slow the screen/,
     });
     expect(fixes.map((button) => button.textContent)).toEqual([
       "Shorten the narration",
-      "Hold the last frame 4 s",
       "Slow the screen to 0.7×",
     ]);
     expect(fixes[0]).toHaveClass("bg-ink");
@@ -76,17 +75,16 @@ describe("NeedsYouPanel", () => {
       <NeedsYouPanel
         spots={fixture.spots}
         chapters={fixture.chapters}
-        chosenFixes={{ "spot-narration": "hold" }}
+        chosenFixes={{ "spot-narration": "slow" }}
         editable
         playhead={0}
         onChooseFix={vi.fn()}
       />,
     );
 
-    expect(screen.getByText("You chose: Hold the last frame 4 s")).toBeInTheDocument();
+    expect(screen.getByText("You chose: Slow the screen to 0.7×")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     expect(screen.getByRole("button", { name: "Shorten the narration" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Hold the last frame 4 s" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Slow the screen to 0.7×" })).toBeInTheDocument();
   });
 

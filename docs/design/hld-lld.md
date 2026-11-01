@@ -207,8 +207,8 @@ Both pipelines are plain Python workers with no agent decisions. Preprocessing t
 | Step | AI voice mode | Original-audio mode |
 | --- | --- | --- |
 | `voice` | TTS for each block in parallel; measure real duration and keep alignment data | Cut the original WAV by the approved `drops`; no TTS |
-| `fit_timeline` | Solver: real audio duration vs each segment's `min_dur`/`max_dur`/`must_keep`. Order: trim cuttable frames, then speed up (≤ `max_speed`), then freeze the last frame. Narration is never sped up | Same solver; the audio is already the target length |
-| `render` | ffmpeg: trim and `setpts` per EDL entry, `tpad` for freezes, concat, mux the narration; produce the MP4 + a poster frame | Same |
+| `fit_timeline` | Solver: real audio duration vs each segment's `min_dur`/`max_dur`/`must_keep`. Order: trim cuttable frames, then speed up (≤ `max_speed`). Narration is never sped up; narration longer than the picture holds the last frame for the difference (the render-time `freeze_s` fallback, so the audio is never truncated). "freeze" is no longer an agent action or an editable entry (DC4) | Same solver; the audio is already the target length and never holds a frame |
+| `render` | ffmpeg: trim and `setpts` per EDL entry, `tpad` only for the narration-overflow fallback, concat, mux the narration; produce the MP4 + a poster frame | Same |
 | `publish` | Write `output_uri`, mark the video `ready`, emit `run.done` | Same |
 
 `fit_timeline` is a pure function with unit tests. It is the last line of defence when real TTS durations differ from the script's estimates.
@@ -841,8 +841,8 @@ class Script(BaseModel):
 
 class EDLEntry(BaseModel):
     seg_id: str; src: Span
-    action: Literal["keep", "cut", "speed", "freeze"]
-    speed: float = 1.0; freeze_s: float = 0.0
+    action: Literal["keep", "cut", "speed"]
+    speed: float = 1.0; freeze_s: float = 0.0   # render-time only: the narration-overflow fallback
     block_id: str | None = None
     reasoning: str
 class EditPlan(BaseModel):                       # video_editor
@@ -911,7 +911,7 @@ The FastAPI service never handles media bytes. Uploads and playback go directly 
 | `GET` | `/runs/{id}` | Status, stage, flags, error | `run` |
 | `GET` | `/runs/{id}/events` | SSE stream for one run | event stream |
 | `GET` | `/runs/{id}/proposal` | Latest proposal + keyframe thumbnail URLs | `ProposalView {proposal, keyframes[]}` |
-| `PUT` | `/runs/{id}/proposal` | User edits, with `base_version` (the version the user edited; `409 version_conflict` if someone saved since). Only block text, cut/speed/freeze and `must_keep` may change (otherwise `422`). Re-runs the EDL check against the stored segments and saves a new version + `review_edits` | `ProposalView` with fresh `checks` |
+| `PUT` | `/runs/{id}/proposal` | User edits, with `base_version` (the version the user edited; `409 version_conflict` if someone saved since). Only block text, cut/speed and `must_keep` may change (otherwise `422`). Re-runs the EDL check against the stored segments and saves a new version + `review_edits` | `ProposalView` with fresh `checks` |
 | `POST` | `/runs/{id}/approve` | Optional body `{base_version}`: approves the latest saved version, refused with `409 version_conflict` if it is not the one the user saw. Compare-and-set `awaiting_review` to `approved`; enqueues postprocessing | `202` |
 | `POST` | `/runs/{id}/cancel` | Marks the run `cancelled`; workers stop at the next stage boundary | `202` |
 | `POST` | `/videos/{id}/shares` | Body `{kind?, visibility, expires_at?}`; returns a live link of the same kind when one exists (`200`), otherwise creates it (`201`) | `{slug, url, kind}` |
@@ -948,7 +948,7 @@ The code follows the seams below (`backend/app/`), so phase 3 adds adapters inst
 | Module | Owns | Seam for later phases |
 | --- | --- | --- |
 | `runs/lifecycle.py` | The only writer of `runs.status`. One compare-and-set per move, plus what entering each status implies: the matching `videos.status`, `started_at`/`finished_at`/`error`/`output_uri`, and the next outbox task | Used unchanged by the API and every worker |
-| `runs/review.py` | Proposal versions, `review_edits`, approval. The edit rule: users change only block text, cut/speed/freeze and `must_keep`, and the EDL check always uses the stored segment contexts | — |
+| `runs/review.py` | Proposal versions, `review_edits`, approval. The edit rule: users change only block text, cut/speed and `must_keep`, and the EDL check always uses the stored segment contexts | — |
 | `pipeline/stages.py` | `handle(task)`: one `app_worker` transaction per stage. A stage that raises is rolled back and the run moves to `failed` (retryable). A failed render goes `approved → postprocessing → failed`, because `run_transitions` has no `approved → failed` | Cloud Tasks HTTP handlers call `handle` |
 | `pipeline/relay.py` | Delivery: claims outbox rows as `app_relay`. `run_in_process` is the local stand-in for Cloud Tasks | Replaced by the outbox relay plus Cloud Tasks |
 | `pipeline/engines.py` | The `Engines` port (`preprocess`, `propose`, `render`). `FixtureEngines` is the only fake in the backend | The real ffmpeg, LangGraph and render engines, built on the provider factory |

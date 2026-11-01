@@ -30,18 +30,15 @@ export function playerSegmentsFromEntries(entries: Entry[], changes: Change[]): 
     const kind: Change["kind"] =
       entry.action === "speed"
         ? "speed"
-        : entry.action === "freeze"
-          ? "hold"
-          : original && original.kind !== "speed" && original.kind !== "hold"
-            ? original.kind
-            : "cut";
+        : original && original.kind !== "speed"
+          ? original.kind
+          : "cut";
     return [
       {
         change_id: entry.seg_id,
         kind,
         span: [entry.src[0], entry.src[1]],
         speed: entry.action === "speed" ? entry.speed : null,
-        hold_s: entry.action === "freeze" ? entry.freeze_s : null,
         reason: original?.reason ?? entry.reasoning,
         undone: false,
       },
@@ -56,11 +53,9 @@ function labelForEntry(entry: Entry, change: Change | undefined): string {
     if (change.kind === "filler") return "Filler word removed";
     if (change.kind === "retake") return "Retake removed";
     if (change.kind === "speed") return `Sped up ${formatRate(entry.speed)}×`;
-    if (change.kind === "hold") return `Held last frame ${formatSeconds(change.hold_s ?? 0)} s`;
     return "Cut";
   }
   if (entry.action === "speed") return `Sped up ${formatRate(entry.speed)}×`;
-  if (entry.action === "freeze") return `Held last frame ${formatSeconds(entry.freeze_s)} s`;
   return "Removed in the cleaned version";
 }
 
@@ -90,13 +85,8 @@ function screenItems(
     if (entry.action === "keep") continue;
     const change = changeById.get(entry.seg_id);
     const label = labelForEntry(entry, change);
-    const kind = entry.action === "cut" ? "removed" : entry.action === "speed" ? "speed" : "hold";
-    const text =
-      entry.action === "speed"
-        ? `${formatRate(entry.speed)}×`
-        : entry.action === "freeze"
-          ? `Hold ${entry.freeze_s} s`
-          : "Removed";
+    const kind = entry.action === "cut" ? "removed" : "speed";
+    const text = entry.action === "speed" ? `${formatRate(entry.speed)}×` : "Removed";
     items.push({
       id: `change-${entry.seg_id}`,
       start: entry.src[0],

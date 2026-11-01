@@ -145,6 +145,10 @@ def _entry_src(b: dict[str, Any]) -> None:
     b["edit_plan"]["entries"][0]["src"] = [src[0], src[1] + 0.5]
 
 
+def _entry_freeze(b: dict[str, Any]) -> None:
+    b["edit_plan"]["entries"][0]["freeze_s"] = 1.0
+
+
 def _entry_block_id(b: dict[str, Any]) -> None:
     b["edit_plan"]["entries"][0]["block_id"] = "b-hijacked"
 
@@ -163,6 +167,7 @@ REJECTED: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("script-block-timing", _block_timing, "target_max"),
     ("edit-entry-removed", _entry_removed, "edit_plan.entries ids"),
     ("edit-entry-src", _entry_src, ".src"),
+    ("edit-entry-freeze", _entry_freeze, ".freeze_s"),
     ("edit-entry-block-id", _entry_block_id, ".block_id"),
     ("seg-context-label", _context_label, ".label"),
     ("seg-context-removed", _context_removed, "seg_contexts ids"),
@@ -187,7 +192,7 @@ async def test_editable_fields_save_as_version_two(api: httpx.AsyncClient, stora
     h, uid, run_id = await _review_run(api, storage)
     body = _body()
     body["script"]["blocks"][0]["text"] = "Edited opening line."
-    body["edit_plan"]["entries"][0].update(action="speed", speed=1.5, freeze_s=0.5)
+    body["edit_plan"]["entries"][0].update(action="speed", speed=1.5)
     body["seg_contexts"][0]["must_keep"] = [[0.0, 1.0]]
 
     saved = await _save(uid, run_id, body)

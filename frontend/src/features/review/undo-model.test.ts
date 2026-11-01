@@ -21,7 +21,6 @@ const change: Change = {
   kind: "pause",
   span: [12, 20],
   speed: null,
-  hold_s: null,
   reason: "The pause made the walkthrough harder to follow.",
   undone: false,
 };
@@ -34,7 +33,6 @@ describe("undo model", () => {
       ...original,
       action: "keep",
       speed: 1,
-      freeze_s: 0,
     });
 
     const redone = undoReducer(undone, {
@@ -46,7 +44,7 @@ describe("undo model", () => {
     expect(redone.redoEntries).toEqual({});
   });
 
-  it("reconstructs a saved undone speed or hold change when no session snapshot exists", () => {
+  it("reconstructs a saved undone speed change when no session snapshot exists", () => {
     const savedUndone = {
       ...initialUndoState,
       entries: { "speed-segment": entry("speed-segment", "keep") },
@@ -64,14 +62,6 @@ describe("undo model", () => {
       current: savedUndone.entries["speed-segment"]!,
     });
     expect(speed.entries["speed-segment"]).toMatchObject({ action: "speed", speed: 2 });
-
-    const holdChange = { ...change, kind: "hold" as const, hold_s: 4 };
-    const hold = undoReducer(initialUndoState, {
-      type: "redo",
-      change: { ...holdChange, change_id: "hold-segment", undone: true },
-      current: entry("hold-segment", "keep"),
-    });
-    expect(hold.entries["hold-segment"]).toMatchObject({ action: "freeze", freeze_s: 4 });
   });
 
   it("keeps changes to different entries independent", () => {

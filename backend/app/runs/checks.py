@@ -63,6 +63,8 @@ def edl_valid(plan: EditPlan, seg_contexts: list[SegContext], duration_s: float 
         if e.action != "cut":
             if not 0 < e.speed <= MAX_SPEED:
                 bad.append(f"speed {e.speed} outside (0, {MAX_SPEED}]")
+            elif e.freeze_s < 0:
+                bad.append("freeze_s is negative")
             elif (end - start) / e.speed + e.freeze_s < MIN_DUR:
                 bad.append(f"edited duration below {MIN_DUR}s")
         if bad:

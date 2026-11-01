@@ -303,13 +303,11 @@ export interface components {
         Change: {
             /** Change Id */
             change_id: string;
-            /** Hold S */
-            hold_s?: number | null;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "pause" | "filler" | "retake" | "cut" | "speed" | "hold";
+            kind: "pause" | "filler" | "retake" | "cut" | "speed";
             /** Reason */
             reason: string;
             /** Span */
@@ -371,7 +369,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "keep" | "cut" | "speed" | "freeze";
+            action: "keep" | "cut" | "speed";
             /** Block Id */
             block_id?: string | null;
             /**
@@ -400,12 +398,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "keep" | "cut" | "speed" | "freeze";
-            /**
-             * Freeze S
-             * @default 0
-             */
-            freeze_s: number;
+            action: "keep" | "cut" | "speed";
             /** Seg Id */
             seg_id: string;
             /**

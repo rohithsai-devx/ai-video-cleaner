@@ -188,6 +188,16 @@ def test_ai_voice_fits_the_spoken_duration() -> None:
     assert plan.entries[0].speed == 1
 
 
+def test_ai_voice_overflow_holds_the_last_frame() -> None:
+    """Narration longer than the picture pads with a held frame, never silent truncation (DC4)."""
+    proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=6)
+    plan = plan_render(proposal, voice="ai")
+    assert plan.narration is True
+    assert plan.audio_seconds == 6
+    assert plan.entries[0].action == "keep"
+    assert plan.entries[0].freeze_s == 2
+
+
 def test_original_voice_speeds_when_the_span_cannot_be_cut() -> None:
     proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=4, drops=[(2.0, 4.0)])
     plan = plan_render(proposal, voice="original")

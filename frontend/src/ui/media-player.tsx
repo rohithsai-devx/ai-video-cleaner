@@ -65,7 +65,6 @@ export function MediaPlayer({
   const displayTime = isCleanedPreview ? toOutputTime(sourceTime, segments) : sourceTime;
   const activeSpeed = isCleanedPreview ? speedAt(sourceTime, segments) : undefined;
   const activeRemoved = mode === "file" ? removedAt(sourceTime, segments) : undefined;
-  const hasHold = segments.some((segment) => segment.kind === "hold");
 
   function seekSource(time: number) {
     const video = videoRef.current;
@@ -210,8 +209,6 @@ export function MediaPlayer({
           </span>
         ) : null}
       </div>
-
-      {hasHold ? <p className="m-0 text-xs text-muted">Hold applied when rendered</p> : null}
 
       <div className="flex flex-wrap items-center gap-3">
         <Button

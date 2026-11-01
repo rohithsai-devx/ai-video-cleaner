@@ -40,13 +40,10 @@ def _fit(
             speed = capped
 
     played = timeline_duration((start, end), speed)
-    freeze = target - played if played < target else 0.0
-    if speed != 1.0:
-        action = "speed"
-    elif freeze > 0:
-        action = "freeze"
-    else:
-        action = "keep"
+    # Only AI narration can overflow the picture: the renderer holds the last frame for the rest of
+    # the clip instead of silently truncating the narration (-t out_seconds).
+    freeze = target - played if narration and played < target else 0.0
+    action = "speed" if speed != 1.0 else "keep"
     return entry.model_copy(
         update={"src": (start, end), "speed": speed, "freeze_s": freeze, "action": action}
     )

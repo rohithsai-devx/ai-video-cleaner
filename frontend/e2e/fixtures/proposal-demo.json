@@ -305,26 +305,13 @@
             }
           },
           {
-            "fix_id": "hold",
-            "label": "Hold the last frame 4 s",
-            "patch": {
-              "entry": {
-                "seg_id": "screen-42",
-                "action": "freeze",
-                "speed": 1,
-                "freeze_s": 4
-              }
-            }
-          },
-          {
             "fix_id": "slow",
             "label": "Slow the screen to 0.7\u00d7",
             "patch": {
               "entry": {
                 "seg_id": "screen-42",
                 "action": "speed",
-                "speed": 0.7,
-                "freeze_s": 0
+                "speed": 0.7
               }
             }
           }
@@ -354,8 +341,7 @@
               "entry": {
                 "seg_id": "screen-billing",
                 "action": "speed",
-                "speed": 2,
-                "freeze_s": 0
+                "speed": 2
               }
             }
           },
@@ -366,8 +352,7 @@
               "entry": {
                 "seg_id": "screen-billing",
                 "action": "cut",
-                "speed": 1,
-                "freeze_s": 0
+                "speed": 1
               }
             }
           }
@@ -454,7 +439,6 @@
       "kind": "pause",
       "span": [10, 30],
       "speed": null,
-      "hold_s": null,
       "reason": "A long pause added no new information.",
       "undone": false
     },
@@ -463,7 +447,6 @@
       "kind": "filler",
       "span": [36, 38],
       "speed": null,
-      "hold_s": null,
       "reason": "A filler word interrupted the explanation.",
       "undone": false
     },
@@ -472,7 +455,6 @@
       "kind": "speed",
       "span": [80, 100],
       "speed": 2,
-      "hold_s": null,
       "reason": "The settings wait is clearer at twice the speed.",
       "undone": false
     },
@@ -481,7 +463,6 @@
       "kind": "retake",
       "span": [100, 115],
       "speed": null,
-      "hold_s": null,
       "reason": "The first attempt was replaced by a retake.",
       "undone": false
     },
@@ -490,7 +471,6 @@
       "kind": "pause",
       "span": [140, 160],
       "speed": null,
-      "hold_s": null,
       "reason": "A pause interrupted the billing walkthrough.",
       "undone": false
     },
@@ -499,7 +479,6 @@
       "kind": "speed",
       "span": [170, 190],
       "speed": 2,
-      "hold_s": null,
       "reason": "The second wait is clearer at twice the speed.",
       "undone": false
     },
@@ -508,7 +487,6 @@
       "kind": "retake",
       "span": [220, 237],
       "speed": null,
-      "hold_s": null,
       "reason": "The repeated step was removed.",
       "undone": false
     },
@@ -517,7 +495,6 @@
       "kind": "cut",
       "span": [327, 360],
       "speed": null,
-      "hold_s": null,
       "reason": "The recording continued after the walkthrough ended.",
       "undone": false
     }
@@ -539,26 +516,13 @@
           }
         },
         {
-          "fix_id": "hold",
-          "label": "Hold the last frame 4 s",
-          "patch": {
-            "entry": {
-              "seg_id": "screen-42",
-              "action": "freeze",
-              "speed": 1,
-              "freeze_s": 4
-            }
-          }
-        },
-        {
           "fix_id": "slow",
           "label": "Slow the screen to 0.7\u00d7",
           "patch": {
             "entry": {
               "seg_id": "screen-42",
               "action": "speed",
-              "speed": 0.7,
-              "freeze_s": 0
+              "speed": 0.7
             }
           }
         }
@@ -588,8 +552,7 @@
             "entry": {
               "seg_id": "screen-billing",
               "action": "speed",
-              "speed": 2,
-              "freeze_s": 0
+              "speed": 2
             }
           }
         },
@@ -600,8 +563,7 @@
             "entry": {
               "seg_id": "screen-billing",
               "action": "cut",
-              "speed": 1,
-              "freeze_s": 0
+              "speed": 1
             }
           }
         }

@@ -101,7 +101,7 @@ def test_spots_default_empty_and_fix_patch_requires_one_target() -> None:
         FixPatch()
     with pytest.raises(ValidationError):
         FixPatch(
-            entry=EDLEntryPatch(seg_id="s1", action="cut", speed=1.0, freeze_s=0.0),
+            entry=EDLEntryPatch(seg_id="s1", action="cut", speed=1.0),
             block=BlockPatch(block_id="b1", text="Updated."),
         )
     assert Spot.model_fields["chosen_fix_id"].default is None

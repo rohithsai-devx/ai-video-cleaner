@@ -19,7 +19,9 @@ from app.shared.storage import GcsStorage
 # span, min, cuttable, audio, narration, src end, speed, freeze
 _FIT = [
     (10, 2, True, 4, False, 4, 1, 0),
-    (4, 2, True, 7, False, 4, 1, 3),
+    # Only AI-voice overflow holds the last frame; the original voice never holds (DC4).
+    (4, 2, True, 7, False, 4, 1, 0),
+    (4, 2, True, 7, True, 4, 1, 3),
     (10, 6, True, 4, False, 6, 1.5, 0),
     (4, 4, False, 1, False, 4, 2, 0),
     (10, 6, True, 4, True, 6, 1, 0),

@@ -3,10 +3,8 @@ import type { components } from "@/api/generated/schema";
 export type PlayerSegment = {
   start: number;
   end: number;
-  kind: "removed" | "speed" | "hold";
+  kind: "removed" | "speed";
   speed?: number;
-  /** Seconds the last frame of a hold is shown after the span plays. */
-  holdS?: number;
   label: string;
 };
 
@@ -22,10 +20,6 @@ function ordered(segs: PlayerSegment[]): PlayerSegment[] {
     )
     .slice()
     .sort((a, b) => a.start - b.start || a.end - b.end);
-}
-
-function holdOf(segment: PlayerSegment): number {
-  return segment.holdS && Number.isFinite(segment.holdS) && segment.holdS > 0 ? segment.holdS : 0;
 }
 
 function rateOf(segment: PlayerSegment): number {
@@ -49,17 +43,9 @@ export function toOutputTime(t: number, segs: PlayerSegment[]): number {
       continue;
     }
 
-    if (segment.kind === "speed") {
-      const rate = rateOf(segment);
-      if (sourceTime < end) return outputCursor + (sourceTime - start) / rate;
-      outputCursor += (end - start) / rate;
-      sourceCursor = end;
-      continue;
-    }
-
-    // A hold plays its span, then shows the last frame for holdS more seconds.
-    if (sourceTime < end) return outputCursor + sourceTime - start;
-    outputCursor += end - start + holdOf(segment);
+    const rate = rateOf(segment);
+    if (sourceTime < end) return outputCursor + (sourceTime - start) / rate;
+    outputCursor += (end - start) / rate;
     sourceCursor = end;
   }
 
@@ -87,25 +73,12 @@ export function toSourceTime(t: number, segs: PlayerSegment[]): number {
       continue;
     }
 
-    if (segment.kind === "speed") {
-      const rate = rateOf(segment);
-      const outputLength = (end - start) / rate;
-      if (outputTime < outputCursor + outputLength) {
-        return start + (outputTime - outputCursor) * rate;
-      }
-      outputCursor += outputLength;
-      sourceCursor = end;
-      continue;
+    const rate = rateOf(segment);
+    const outputLength = (end - start) / rate;
+    if (outputTime < outputCursor + outputLength) {
+      return start + (outputTime - outputCursor) * rate;
     }
-
-    const spanLength = end - start;
-    if (outputTime < outputCursor + spanLength) {
-      return start + outputTime - outputCursor;
-    }
-    const holdLength = holdOf(segment);
-    // The held frame is the end of the span.
-    if (outputTime < outputCursor + spanLength + holdLength) return end;
-    outputCursor += spanLength + holdLength;
+    outputCursor += outputLength;
     sourceCursor = end;
   }
 
@@ -121,10 +94,9 @@ export function segmentsFromChanges(changes: Change[]): PlayerSegment[] {
     .filter((change) => !change.undone)
     .map((change) => {
       const [start, end] = change.span;
-      const kind = change.kind === "speed" ? "speed" : change.kind === "hold" ? "hold" : "removed";
+      const kind = change.kind === "speed" ? "speed" : "removed";
       const segment: PlayerSegment = { start, end, kind, label: change.reason };
       if (kind === "speed" && change.speed != null) segment.speed = change.speed;
-      if (kind === "hold" && change.hold_s != null) segment.holdS = change.hold_s;
       return segment;
     });
 }
