@@ -102,3 +102,9 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Root cause:** Playwright loads e2e specs through Node's ESM loader, which does not use the frontend bundler's JSON import behavior.
 - **Fix:** read the fixture with `readFileSync(new URL(..., import.meta.url), "utf8")` and parse it.
 - **Takeaway:** use Node file APIs for JSON fixture imports in e2e specs.
+
+### Intermittent teardown error in test_record_review_approve_done (2026-11-02)
+- **Symptom:** full-suite pytest ends with "ERROR at teardown ... RuntimeError: Event loop is closed" on the e2e record-review-approve test; reruns pass.
+- **Root cause:** transient async teardown of the in-test uvicorn event loop; appears under concurrent/parallel suite runs, never in isolation. First seen during the wave-2 gate (two workers' gates/pytest overlapping).
+- **Fix:** rerun the suite; treat a single teardown ERROR with a passing rerun as a flake, not a regression — but never ignore two in a row.
+- **Takeaway:** gate commands that run pytest concurrently against the shared compose DB can surface this; sequence heavyweight verifications when possible.
