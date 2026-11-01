@@ -654,10 +654,11 @@ async def test_render_original_speeds_when_audio_is_shorter(
 async def test_render_ai_voice_does_not_speed_the_picture(
     preprocessed: tuple[MediaEngines, _Disk, RunRef, PreprocessResult],
 ) -> None:
-    engines, storage, run, pre = preprocessed
+    _engines_stub, storage, run, pre = preprocessed
     proposal = _blocks(duration=pre.duration, cuttable=False, min_dur=pre.duration, est_dur=pre.duration / 2)
+    speech = _Clips({"word": (_tone(pre.duration / 2), pre.duration / 2)})
     uri = storage.output_uri(run.id, proposal.version)
-    await engines.render(run, proposal, uri, voice="ai")
+    await _engines(storage, speech).render(run, proposal, uri, voice="ai")
     info = await media.probe(storage._local(uri))
     assert info.duration == pytest.approx(pre.duration, abs=0.45)
     assert await _level(storage._local(uri), info.duration * 0.8) > 180
@@ -832,6 +833,17 @@ class _Fails:
 
 def _engines(storage: GcsStorage, bundle: object) -> MediaEngines:
     return MediaEngines(storage, bundle=cast(Bundle, bundle))
+
+
+async def test_ai_render_without_a_speaker_is_a_terminal_error() -> None:
+    """No speech provider means a loud terminal error, never a silent narration track."""
+    storage = _Mem()
+    proposal = _two_blocks()
+    uri = storage.output_uri(_RUN.id, proposal.version)
+    with pytest.raises(ProviderError, match="speaker is not configured") as raised:
+        await MediaEngines(storage).render(_RUN, proposal, uri, voice="ai")
+    assert raised.value.retryable is False
+    assert uri not in storage.objects
 
 
 async def test_ai_render_speaks_in_the_runs_chosen_voice(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,8 +1,8 @@
 """Probe, transcode, frame, and render a recording with the ffmpeg binaries.
 
 Transcription uses an injected provider outside stage transactions. AI voice muxes clips from an
-injected speaker; without one it keeps a silent stub. ``RecordingTooLong`` is raised from the
-probed duration before any transcode.
+injected speaker; without one it raises a terminal ``ProviderError``, never a silent track.
+``RecordingTooLong`` is raised from the probed duration before any transcode.
 """
 
 import array
@@ -19,7 +19,7 @@ from typing import Any, TypedDict
 from uuid import UUID
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import Drop, EDLEntry, Keyframe, PreprocessResult, Proposal, ScriptBlock, Word
+from app.contracts.pipeline import Drop, EDLEntry, Keyframe, PreprocessResult, Proposal, Word
 from app.pipeline.segment import segment
 from app.pipeline.timeline import fit_timeline
 from app.providers.errors import ProviderError
@@ -208,8 +208,10 @@ async def render(
     voice: VoiceMode,
     speaker: Speaker | None = None,
 ) -> None:
+    if voice == "ai" and speaker is None:
+        raise ProviderError("speaker is not configured for the AI voice render", retryable=False)
     clips: list[tuple[str, bytes, float]] | None = None
-    if voice == "ai" and speaker is not None:
+    if speaker is not None and voice == "ai":
         clips = []
         for block in proposal.script.blocks:
             wav, duration = await _speak(speaker, block.text)
@@ -232,8 +234,6 @@ async def render(
                 )
                 paths.append(path)
             await _concat_wavs(paths, timeline)
-        elif voice == "ai":
-            await voice_stub(timeline, proposal.script.blocks)
         else:
             source = work / "audio.wav"
             await storage.download_to(storage.audio_uri(run.id), source)
@@ -307,11 +307,6 @@ async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
         await _ffmpeg("-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav))
     else:
         await _silence(wav, info.duration)
-
-
-async def voice_stub(path: Path, blocks: Sequence[ScriptBlock]) -> None:
-    """Silent stand-in for TTS: the clip lasts the sum of the blocks' est_dur."""
-    await _silence(path, sum(block.est_dur for block in blocks))
 
 
 async def cut_drops(src: Path, dst: Path, drops: Sequence[Drop]) -> None:

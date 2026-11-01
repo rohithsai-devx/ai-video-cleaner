@@ -152,7 +152,7 @@ The join is one worker test: scripted HTTP, `propose` saves a proposal that `edl
 - `_postprocess` reads the same column and passes it to `render`
 - `Engines.render` grows that keyword, and `FixtureEngines` accepts it with default `"original"`
 
-Until step 4 of track P, AI voice keeps the silent stub clip, and the stage still has to pass `voice` for that clip to be the one that is rendered.
+Until step 4 of track P, AI voice keeps the silent stub clip, and the stage still has to pass `voice` for that clip to be the one that is rendered. (Now: the silent stub is gone; an AI-voice render without a configured speaker raises a terminal `ProviderError`.)
 
 `video_editor` binds the `compare_frames` tool. On `gpt-6-luna`, Chat Completions accepts function calling only when `reasoning_effort` is `none`. The other three calls (transcript, script, critique) send `reasoning_effort: "low"`. A later move to the Responses API would allow reasoning and tools together.
 
