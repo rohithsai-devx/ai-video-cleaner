@@ -101,7 +101,8 @@ docker compose up -d                     # Postgres, Redis, fake GCS
 docker compose --profile media up -d     # ffmpeg + agent worker (all three queues)
 cd backend && uv sync
 uv run python scripts/migrate.py --dev-passwords
-uv run uvicorn app.main:app --reload --port 8000   # API (FAKE_WORKER=true keeps the fixture engines)
+uv run uvicorn app.main:app --reload --port 8000   # API (real providers only)
+# UI demo / Playwright: uv run uvicorn tests.e2e.app:app --port 8000 (tests-only fixture engines)
 cd frontend && npm install && npm run dev           # UI on :3000
 ```
 

@@ -14,9 +14,7 @@ from app.shared.config import get_settings
 pytestmark = [
     pytest.mark.live,
     pytest.mark.skipif(not os.environ.get("RUN_LIVE"), reason="live smoke; set RUN_LIVE=1"),
-    pytest.mark.skipif(
-        not get_settings().openai_api_key.get_secret_value(), reason="needs OPENAI_API_KEY"
-    ),
+    pytest.mark.skipif(not get_settings().openai_api_key.get_secret_value(), reason="needs OPENAI_API_KEY"),
 ]
 
 

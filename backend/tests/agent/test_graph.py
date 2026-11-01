@@ -592,7 +592,7 @@ def test_compare_frames_returns_stored_diff_scores() -> None:
 
 
 def test_fixture_json_loads_with_accepted_true() -> None:
-    raw = json.loads((_BACKEND / "app" / "pipeline" / "fixtures" / "proposal.json").read_text())
+    raw = json.loads((_BACKEND / "tests" / "fixtures" / "proposal.json").read_text())
     assert "accepted" not in raw
     assert AgentOutput.model_validate(raw).accepted is True
 

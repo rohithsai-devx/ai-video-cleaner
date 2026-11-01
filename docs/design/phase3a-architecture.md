@@ -34,7 +34,7 @@ Every status that has follow-up work inserts an `outbox` row in the same transac
 3. After `handle` returns, it sets `sent_at` and unlocks.
 4. If the process dies first, the lock drops and `sent_at` stays null, so the next poll runs the same row again. `handle` continues only when the run is still at that stage's start status or its in-progress status.
 
-`run_in_process` is the local stand-in. Pass `queues` when one process must not take every note. The compose service `worker` (profile `media`) runs `uv run python -m app.pipeline.worker` and claims only `pre-cpu` and `post-io` (ffmpeg). The agent queue is `uv run python -m app.pipeline.mac_agent` on the Mac, because Laya loads there. Plain `docker compose up` starts neither, so they do not race the API's `FAKE_WORKER` path. `FAKE_WORKER` still uses `FixtureEngines` and claims every queue. (Now: the decider is a chat call, `mac_agent` is deleted, and the one worker claims `pre-cpu`, `post-io` and `agent`; see `phase3b.md`.)
+`run_in_process` is the local stand-in. Pass `queues` when one process must not take every note. The compose service `worker` (profile `media`) runs `uv run python -m app.pipeline.worker` and claims only `pre-cpu` and `post-io` (ffmpeg). The agent queue is `uv run python -m app.pipeline.mac_agent` on the Mac, because Laya loads there. Plain `docker compose up` starts neither, so they do not race the API's `FAKE_WORKER` path. `FAKE_WORKER` still uses `FixtureEngines` and claims every queue. (Now: the decider is a chat call, `mac_agent` is deleted, and the one worker claims `pre-cpu`, `post-io` and `agent`; see `phase3b.md`. After D1, `FAKE_WORKER` is gone: the fixture path is the tests-only entrypoint `tests.e2e.app:app`.)
 
 Phase 4 keeps this file and changes step 2. The relay will call Cloud Tasks `create_task` with `name = task_id`, then set `sent_at`. Cloud Tasks, which is Google's HTTP task queue, stores the request and POSTs it to a worker. A repeated name is rejected, so a crash between create and commit does not run the stage twice. The worker's HTTP handler calls the same `stages.handle`. That client and that handler are not in this repo yet. See [Cloud Tasks](https://cloud.google.com/tasks/docs) and the "Outbox relay" section of [hld-lld.md](hld-lld.md).
 
@@ -71,7 +71,7 @@ Original-audio mode cuts the real WAV. AI-voice mode has a silent clip of the es
 | `pipeline/media.py` | The only module that execs ffmpeg. |
 | `pipeline/media_engines.py` | The production engines: preprocess/render wiring plus the agent call (now through `agent/run.py`; in 3a `propose` was `stub_proposal`). |
 | `pipeline/timeline.py`, `segment.py`, `words.py`, `proposal_stub.py` | Pure functions. |
-| `pipeline/fixture_engines.py` | Tests and `FAKE_WORKER`. |
+| `tests/fixtures/engines.py` (was `pipeline/fixture_engines.py`) | Tests and the tests-only e2e entrypoint. |
 | `runs/lifecycle.py` | Compare-and-set, and the outbox row for the next status. |
 | `runs/checks.py` | `edl_valid`. The review API and, in 3b, the orchestrator. |
 

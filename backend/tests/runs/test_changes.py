@@ -7,7 +7,7 @@ from app.contracts.pipeline import AgentState, BlockPatch, Fix, FixPatch, Prepro
 from app.runs.changes import changes
 from app.runs.checks import reasons_plain
 
-_FIXTURE = Path(__file__).resolve().parents[2] / "app" / "pipeline" / "fixtures" / "proposal.json"
+_FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "proposal.json"
 
 
 def _proposal() -> Proposal:
@@ -29,9 +29,7 @@ def test_changes_cover_each_kind_and_detect_an_undo() -> None:
             "edit_plan": agent.edit_plan.model_copy(
                 update={
                     "entries": [
-                        entry.model_copy(update={"action": "keep"})
-                        if entry.seg_id == "seg_02"
-                        else entry
+                        entry.model_copy(update={"action": "keep"}) if entry.seg_id == "seg_02" else entry
                         for entry in agent.edit_plan.entries
                     ]
                 }

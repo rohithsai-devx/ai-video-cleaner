@@ -77,11 +77,17 @@
       "id": "placeholder-eviction",
       "behavior": "backend/app contains zero stub/fixture/placeholder code: stub helpers and fixture engines live only in the test tree; app/main.py has one mode (real providers); all suites including the 15 frontend e2e specs stay green.",
       "seam": "backend/app vs backend/tests boundary; frontend e2e launcher",
-      "status": "pending",
-      "evidence": [],
+      "status": "pass",
+      "evidence": [
+        "stubs moved to backend/tests/fixtures/stubs.py; fixture engines + proposal.json to backend/tests/fixtures/; app/main.py single mode (real providers); fake_worker setting removed",
+        "rg 'stub_words|stub_proposal|fixture_engines|FAKE_WORKER' backend/app -> no matches; tests/test_layout.py guards app against importing the test tree",
+        "backend gate: ruff, format, pyright 0 errors, check_layout ok, pytest 271 passed 1 skipped",
+        "frontend e2e 15/15 against tests-only entrypoint `uv run uvicorn tests.e2e.app:app --port 8000` (compose Postgres/Redis/fake GCS)",
+        "worker crashed before commit; coordinator finished: fixed tests/factories.py fixture path, docstring path, docs sweep (README, handoff, phase3b, phase3a-architecture, .env.example)"
+      ],
       "verification": {
         "requiredMode": "real",
-        "actualMode": null,
+        "actualMode": "real",
         "environment": "compose Postgres + frontend e2e with the test-entrypoint API"
       }
     }

@@ -23,7 +23,6 @@ from google.api_core.exceptions import Conflict
 from app.auth.router import router as auth_router
 from app.contracts.events import RunFailedEvent
 from app.pipeline import relay, stages
-from app.pipeline.fixture_engines import FixtureEngines
 from app.pipeline.media import RecordingTooLong
 from app.pipeline.relay import Task
 from app.providers.errors import ProviderError
@@ -31,6 +30,7 @@ from app.runs import lifecycle
 from app.shared import db
 from app.shared.config import get_settings
 from app.shared.storage import GcsStorage, get_storage
+from tests.fixtures.engines import FixtureEngines
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 

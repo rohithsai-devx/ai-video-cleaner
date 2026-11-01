@@ -1,6 +1,6 @@
-"""FixtureEngines: the only fake engine. Canned agent output, and a render that copies the raw object.
+"""FixtureEngines: the tests' only fake engine. Canned agent output, and a render that copies the raw
 
-The proposal lives in ``app/pipeline/fixtures/proposal.json``. Preprocessing reports fixed media facts.
+The proposal lives in ``tests/fixtures/proposal.json``. Preprocessing reports fixed media facts.
 """
 
 import json
@@ -14,7 +14,7 @@ from app.runs.checks import FIX_OPTIONS_RESPECTED
 from app.runs.lifecycle import RunRef
 from app.shared.storage import GcsStorage
 
-_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "proposal.json"
+_FIXTURE = Path(__file__).resolve().parent / "proposal.json"
 _DURATION_S = 60.0
 
 

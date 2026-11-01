@@ -76,7 +76,7 @@ Package `backend/app/agent/`, which `check_layout.py` already requires: `agent.p
 
 `MediaEngines.propose` compiles nothing itself. It calls `agent.run(run, pre, bundle)` (DC5: the seam is `agent/run.py`), which invokes the graph with `thread_id = run_id:attempt` and `durability="sync"`; a missing bundle raises a terminal `ProviderError`, the same rule as a missing transcriber in preprocess. A redelivered task invokes with no new input so LangGraph resumes from the last checkpoint. The checkpointer is `PostgresSaver` in schema `lg`, on a pool built with `prepare_threshold=None`. After the graph ends, `agent.run` maps the state to a `Draft` and `MediaEngines` maps that to `AgentOutput`; the existing agent transaction saves proposal v1. The graph does not write `runs.status`.
 
-`FixtureEngines` and `FAKE_WORKER` stay on the stub and claim every queue. The graph runs in the Docker media worker, which claims `pre-cpu`, `post-io`, and `agent`; there is no Mac-only process. Speech runs in the same container, because every model call is an HTTP call.
+`FixtureEngines` lives in the test tree (`tests/fixtures/engines.py`); the Playwright suite and UI demos run it through the tests-only entrypoint `tests.e2e.app:app`, which claims every queue in-process. `app.main` has one mode, real providers. The graph runs in the Docker media worker, which claims `pre-cpu`, `post-io`, and `agent`; there is no Mac-only process. Speech runs in the same container, because every model call is an HTTP call.
 
 ### What is a node, and what is a function
 

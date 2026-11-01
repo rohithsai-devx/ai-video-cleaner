@@ -1,4 +1,7 @@
-"""Code-only proposal: one block over the scene segments, each kept at normal speed."""
+"""Tests-only stubs: timed placeholder words and the code-only proposal built over preprocess facts.
+
+The app package fabricates nothing; these helpers build the deterministic inputs the tests need.
+"""
 
 from app.contracts.pipeline import (
     EditPlan,
@@ -9,6 +12,7 @@ from app.contracts.pipeline import (
     SegContext,
     Segment,
     TranscriptContext,
+    Word,
 )
 from app.pipeline.engines import AgentOutput
 from app.runs.checks import MAX_SPEED, MIN_DUR, edl_valid
@@ -16,6 +20,12 @@ from app.runs.lifecycle import RunRef
 
 _BLOCK = "b1"
 _MIN_CAP = 2.0
+
+
+def stub_words(duration: float) -> list[Word]:
+    if duration < 1:
+        return [Word(w="word", start=0.0, end=duration)]
+    return [Word(w="word", start=float(i), end=i + 0.5) for i in range(int(duration))]
 
 
 def stub_proposal(run: RunRef, pre: PreprocessResult) -> AgentOutput:

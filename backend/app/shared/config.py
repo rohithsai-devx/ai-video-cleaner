@@ -32,10 +32,9 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = Field(min_length=16)  # use 32+ bytes outside local dev
     jwt_ttl_seconds: int = Field(default=1800, ge=60)
 
-    # Local fake worker only (phase 1): the outbox relay and the worker each use their own role.
+    # The outbox relay and the worker each use their own role (the API connects as app_api).
     database_url_worker: str | None = None
     database_url_relay: str | None = None
-    fake_worker: bool = False
 
     redis_url: str = "redis://localhost:6379/0"
     storage_emulator_host: str | None = None

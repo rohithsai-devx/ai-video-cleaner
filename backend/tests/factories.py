@@ -22,9 +22,7 @@ from app.shared.storage import get_storage
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
-FIXTURE = json.loads(
-    (Path(__file__).resolve().parents[1] / "app" / "pipeline" / "fixtures" / "proposal.json").read_text()
-)
+FIXTURE = json.loads((Path(__file__).resolve().parent / "fixtures" / "proposal.json").read_text())
 
 
 def _align_estimates(fixture: dict[str, Any]) -> None:

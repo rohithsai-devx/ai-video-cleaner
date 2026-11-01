@@ -1,7 +1,5 @@
 """FastAPI application."""
 
-import asyncio
-import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -15,33 +13,6 @@ from app.shares.router import router as shares_router
 from app.videos.router import router as videos_router
 
 
-@asynccontextmanager
-async def _fake_worker() -> AsyncIterator[None]:
-    """Local dev only: the in-process relay and stages, with fixture engines (FAKE_WORKER=true)."""
-    from app.pipeline.fixture_engines import FixtureEngines
-    from app.pipeline.relay import run_in_process
-    from app.shared.storage import get_storage  # imported lazily: never loaded in production
-
-    s = get_settings()
-    if not s.database_url_worker:
-        raise RuntimeError("FAKE_WORKER needs DATABASE_URL_WORKER")
-    storage = get_storage()
-    await db.open_worker_pool(s.database_url_worker)
-    stop = asyncio.Event()
-    task = asyncio.create_task(run_in_process(stop, FixtureEngines(storage), storage))
-    try:
-        yield
-    finally:
-        stop.set()
-        try:
-            await asyncio.wait_for(task, timeout=10)
-        except TimeoutError:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-        await db.close_worker_pool()
-
-
 def create_app(*, manage_pool: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -51,10 +22,7 @@ def create_app(*, manage_pool: bool = True) -> FastAPI:
         s = get_settings()
         await db.open_pool(s.database_url_api, min_size=s.db_pool_min_size, max_size=s.db_pool_max_size)
         try:
-            async with contextlib.AsyncExitStack() as stack:
-                if s.fake_worker:
-                    await stack.enter_async_context(_fake_worker())
-                yield
+            yield
         finally:
             await events.close_redis()
             await db.close_pool()

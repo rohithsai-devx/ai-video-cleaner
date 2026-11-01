@@ -18,12 +18,12 @@ import uvicorn
 from google.api_core.exceptions import Conflict
 
 from app.main import create_app
-from app.pipeline.fixture_engines import FixtureEngines
 from app.pipeline.relay import run_in_process
 from app.shared import db
 from app.shared.config import get_settings
 from app.shared.events import close_redis
 from app.shared.storage import get_storage
+from tests.fixtures.engines import FixtureEngines
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 

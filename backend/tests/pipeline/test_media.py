@@ -33,15 +33,15 @@ from app.contracts.pipeline import (
     Word,
 )
 from app.pipeline import media
-from app.pipeline.fixture_engines import FixtureEngines
 from app.pipeline.media import Probe, RecordingTooLong, _duration, _scene_scores, guard_duration, plan_render
 from app.pipeline.media_engines import MediaEngines
-from app.pipeline.words import stub_words
 from app.providers.bundle import CallLog, Clip, build
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
 from app.shared.config import MAX_RECORDING_SECONDS, Settings
 from app.shared.storage import GcsStorage
+from tests.fixtures.engines import FixtureEngines
+from tests.fixtures.stubs import stub_words
 
 _FFMPEG_MISSING = shutil.which("ffmpeg") is None
 _RUN = RunRef(

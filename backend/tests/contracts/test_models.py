@@ -33,7 +33,7 @@ from app.videos.schemas import Page, Video
 REPO = Path(__file__).resolve().parents[3]
 SQL_DIR = REPO / "docs" / "design" / "sql"
 MODELS_DIR = Path(__file__).resolve().parents[2] / "app" / "contracts"
-FIXTURE = Path(__file__).resolve().parents[2] / "app" / "pipeline" / "fixtures" / "proposal.json"
+FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "proposal.json"
 
 # SQL enum name -> the Python Literal alias that must carry the same labels in the same order.
 PAIRS: dict[str, Any] = {

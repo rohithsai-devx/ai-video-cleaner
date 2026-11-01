@@ -6,7 +6,7 @@ from pathlib import Path
 from app.contracts.pipeline import Proposal, Step
 from app.runs.chapters import chapters
 
-_FIXTURE = Path(__file__).resolve().parents[2] / "app" / "pipeline" / "fixtures" / "proposal.json"
+_FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "proposal.json"
 
 
 def _proposal(steps: list[Step]) -> Proposal:

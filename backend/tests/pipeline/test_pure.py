@@ -7,14 +7,13 @@ Expected numbers are the table and the segment example in
 from uuid import UUID
 
 from app.contracts.pipeline import EDLEntry, FixOptions, Keyframe, PreprocessResult, SegContext, Segment
-from app.pipeline.fixture_engines import FixtureEngines
-from app.pipeline.proposal_stub import stub_proposal
 from app.pipeline.segment import segment
 from app.pipeline.timeline import fit_timeline
-from app.pipeline.words import stub_words
 from app.runs.checks import edl_valid
 from app.runs.lifecycle import RunRef
 from app.shared.storage import GcsStorage
+from tests.fixtures.engines import FixtureEngines
+from tests.fixtures.stubs import stub_proposal, stub_words
 
 # span, min, cuttable, audio, narration, src end, speed, freeze
 _FIT = [
