@@ -48,7 +48,7 @@ Chat plugins share one HTTP implementation. The body is the only branch:
 
 `complete` raises `ProviderError(retryable=True)` on 429, 5xx, and timeouts, and `retryable=False` when the body is not the schema. It does not retry and it does not sleep for rate limits. LangGraph `RetryPolicy` retries the node. With one worker, a semaphore inside the client honours `Limits`. The Redis token bucket in the HLD is the multi-worker version, and it stays phase 4.
 
-Every call inserts one `provider_calls` row in its own autocommit: `stage` is the node name, `provider` is the plugin name, `model` is the model id.
+The worker passes a recorder into `build(settings)`. Every model call inserts one `provider_calls` row in its own short `app_worker` transaction scoped to the call's `workspace_id`, outside the stage transaction: `stage` is the node name, `provider` is the plugin name, `model` is the model id. A failed insert is logged and cannot fail the model call. `units` and `cost_usd` remain null until usage accounting is added.
 
 The critique prompt is built in the orchestrator from `AgentState`. The client never imports the graph. `describe` downloads the JPEGs and attaches them. `yes_no` on Laya sends the summarised state as the `noul` question's state.
 

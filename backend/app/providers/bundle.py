@@ -1,5 +1,6 @@
 """The bundle the rest of the app calls. Plugins own the HTTP."""
 
+import logging
 import time
 from base64 import b64encode
 from collections.abc import Callable
@@ -13,6 +14,8 @@ from app.providers.errors import ProviderError
 from app.providers.laya import CHECKPOINT, Decision, decide
 from app.providers.openai import chat, describe, open_client, synthesize
 from app.shared.config import Settings
+
+log = logging.getLogger(__name__)
 
 
 class Call(BaseModel):
@@ -151,17 +154,20 @@ class Providers:
             self._log(call, "laya", CHECKPOINT, ok, started)
 
     def _log(self, call: Call, provider: str, model: str, ok: bool, started: float) -> None:
-        self._recorder(
-            CallLog(
-                provider=provider,
-                model=model,
-                stage=call.stage,
-                workspace_id=call.workspace_id,
-                run_id=call.run_id,
-                ok=ok,
-                latency_ms=int((time.perf_counter() - started) * 1000),
+        try:
+            self._recorder(
+                CallLog(
+                    provider=provider,
+                    model=model,
+                    stage=call.stage,
+                    workspace_id=call.workspace_id,
+                    run_id=call.run_id,
+                    ok=ok,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                )
             )
-        )
+        except Exception:
+            log.warning("could not record provider call for run %s", call.run_id, exc_info=True)
 
 
 def build(

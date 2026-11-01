@@ -3,6 +3,7 @@ import asyncio
 from app.pipeline.media_engines import MediaEngines
 from app.pipeline.relay import run_in_process
 from app.providers.bundle import build
+from app.providers.recorder import recorder
 from app.shared import db
 from app.shared.config import get_settings
 from app.shared.storage import get_storage
@@ -24,7 +25,10 @@ async def serve(queues: tuple[str, ...]) -> None:
         # The bundle is HTTP for chat, vision, and speech. Laya imports only when yes_no runs,
         # which is the agent queue, and this default process does not claim that queue.
         await run_in_process(
-            stop, MediaEngines(storage, build(settings, frame_reader=storage.download_bytes)), storage, queues
+            stop,
+            MediaEngines(storage, build(settings, frame_reader=storage.download_bytes, recorder=recorder())),
+            storage,
+            queues,
         )
     finally:
         await db.close_worker_pool()

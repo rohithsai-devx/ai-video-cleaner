@@ -1028,7 +1028,7 @@ def build(settings) -> Providers: ...   # env: CHAT_WIRE, CHAT_BASE_URL, CHAT_*_
 **Rules:**
 
 - A server that cannot meet the method's return value is not pluggable until the gap is filled inside the method.
-- Every call logs itself to `provider_calls` (units, cost, latency, ok). `provider` is the wire name; `model` is the model id.
+- The worker passes a recorder to `build(settings)`; each model call writes a `provider_calls` row in its own short `app_worker` transaction scoped to the call's workspace, outside the stage transaction. A failed insert is logged and swallowed so tracing cannot break the call. `provider` is the wire name; `model` is the model id. `latency_ms` and `ok` are recorded now; `units` and `cost_usd` remain null until usage accounting is added.
 - The client never retries and never rate-limits. One worker honours `Limits` with a semaphore. The Redis token bucket is the multi-worker version (phase 4). `RetryPolicy` on the node handles `ProviderError(retryable=True)` (429, 5xx, timeout).
 
 ## Open questions and next steps
