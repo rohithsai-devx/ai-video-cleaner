@@ -61,8 +61,12 @@
       "id": "indirection-collapsed",
       "behavior": "Agent invocation lives in agent/run.py; stages call media/agent/media directly; MediaEngines gone or thin wiring; Engines Protocol + FixtureEngines unchanged; full pytest green.",
       "seam": "backend/app/pipeline/stages.py + backend/app/agent/run.py",
-      "status": "pending",
-      "evidence": [],
+      "status": "pass",
+      "evidence": [
+        "commit 9774e50: agent/run.py owns invocation (run.py:52,99,118); media_engines.py:66-67 raises ProviderError without a bundle; 102-line delegation adapter per smallest-diff rule",
+        "interface deviations forced by guards: check_layout bans agent->pipeline imports; test bans lifecycle imports in app/agent; coordinator verified suite 270 passed, 1 skipped at 9774e50",
+        "docs sweep done: README, phases.md, phase3a-architecture.md, uat/phase3-agent.md, handoff; hld-lld + phase3b updated"
+      ],
       "verification": {
         "requiredMode": "real",
         "actualMode": null,

@@ -5,7 +5,7 @@
   "phase": "implement",
   "fixedPoints": {
     "base": "8a54d3f P: record real-inputs decisions (DC1-DC5, STT API facts)",
-    "head": "36e6072 RI: DC1 no stub-words fallback outside fixtures"
+    "head": "9774e50 RI: DC5 collapse the media engines pass-through"
   },
   "artifacts": {
     "context": ".coding-powers/context.json",
@@ -14,7 +14,7 @@
     "acceptance": ".coding-powers/acceptance.json",
     "handoff": null
   },
-  "nextAction": "Wave 2 running (workflow 3b5dc618): A3 Laya-removal parallel B1 freeze-cut, both glm-5.3, gated. P1 corrective fix landed and verified (36e6072, 273 passed). After wave 2: verify + review verdict, live Whisper smoke, wave 3 (C1).",
+  "nextAction": "D1 placeholder eviction running (worker 01943f57, glm-5.3). Remaining acceptance: real-words (live, blocked on OPENAI key in backend/.env), placeholder-eviction (in flight). After D1: final review + audit, live e2e run once the key lands.",
   "blockers": [],
   "updatedAt": "2026-11-02T00:00:00Z"
 }
