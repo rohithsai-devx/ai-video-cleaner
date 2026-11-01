@@ -316,7 +316,7 @@ async def cut_drops(src: Path, dst: Path, drops: Sequence[Drop]) -> None:
 
 async def sample_frames(mezz: Path, dest: Path) -> list[Sample]:
     await asyncio.to_thread(_mkdir, dest)
-    await _ffmpeg("-i", str(mezz), "-vf", _frame_filter(), "-vsync", "vfr", "f%04d.jpg", cwd=dest)
+    await _ffmpeg("-i", str(mezz), "-vf", _frame_filter(), "-fps_mode", "vfr", "f%04d.jpg", cwd=dest)
     return await asyncio.to_thread(_read_frames, dest)
 
 
