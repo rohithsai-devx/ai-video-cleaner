@@ -155,7 +155,7 @@ class MediaEngines:
                 update={"transcript_ctx": output.transcript_ctx, "edit_plan": output.edit_plan}
             )
             return output.model_copy(update={"checks": [*output.checks, fix_options_respected(state)]})
-        # Laya's decision and the graph's Decision are different classes; both expose p_yes.
+        # The chat decider's Decision and the graph's Decision are different classes; both expose p_yes.
         loop = asyncio.get_running_loop()
         pending: list[Future[None]] = []
         progress_state: dict[str, Any] = {}

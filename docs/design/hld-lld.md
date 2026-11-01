@@ -21,7 +21,7 @@ v1 records a screen in the browser. An agent then proposes a cleaned narration s
 | 5 | Graph scope | LangGraph holds only the agent part; preprocessing and postprocessing are plain code |
 | 6 | Agent pattern | Orchestrator + subagents (vlm\_context, transcript\_context, script\_writer, video\_editor), routing via `Command` |
 | 7 | Orchestrator role | Fixed first pass; it reviews each output and decides accept, redo (with feedback) or end; retries are capped |
-| 8 | How the orchestrator reviews | Code checks first, then a decision model (Jev/Laya/OpenAI Decisions) gives the verdict, and an LLM writes feedback only on a "redo" |
+| 8 | How the orchestrator reviews | Code checks first, then a decision model (a chat call) gives the verdict, and an LLM writes feedback only on a "redo" |
 | 9 | Retries exhausted | The run goes to the review screen with the failing blocks highlighted |
 | 10 | Where review lives | Outside the graph: the graph writes a proposal and ends; review, approval and postprocessing are app features |
 | 11 | Segment labels | Free-text label + reasoning from the VLM; fixed numeric output shape; global hard limits in code; static segments labelled `idle` by code |
@@ -102,7 +102,7 @@ The graph turns a preprocessed recording into a **proposal** (script blocks + an
 ```mermaid
 flowchart TB
   S([START]) --> O
-  O["orchestrator<br/>1 · code checks (exact, free)<br/>2 · decider verdict (Jev / Laya / OpenAI)<br/>3 · LLM feedback, only on redo"]
+  O["orchestrator<br/>1 · code checks (exact, free)<br/>2 · decider verdict (chat model)<br/>3 · LLM feedback, only on redo"]
   O -->|accept or cap| E([END])
   O <-->|goto ↓ · return ↑| V["vlm_context<br/>per active segment<br/>label · limits · keeps"]
   O <--> T["transcript_context<br/>steps · key terms<br/>drops: filler, retakes"]
@@ -1002,9 +1002,9 @@ Each provider adapter declares `Limits(rps, max_concurrency)`. A Redis token buc
 
 One module, `providers/`, owns every model call. The graph and the pipeline see a `Providers` bundle built from env. They never see a vendor SDK. The build split is in [../plan/phase3b.md](../plan/phase3b.md).
 
-Each method names its plugin in env. v1 is OpenAI `gpt-6-luna` for the LLM, a VLM behind an OpenAI-compatible endpoint (`GEMMA_BASE_URL`, `GEMMA_MODEL`, and either `GEMMA_API_KEY` or a separate Modal proxy-token pair), Laya on MLX for `yes_no`, and OpenAI `gpt-4o-mini-tts-2025-12-15` for TTS until an ElevenLabs key exists. OpenAI credentials are never sent to Gemma. STT defaults to OpenAI Whisper word timestamps; fixture workers alone use stub words. Jev is a later plugin on `yes_no`. Anthropic is a later plugin on `complete`. The critique prompt is built in the orchestrator; the client does not import `AgentState`.
+Each method names its plugin in env. v1 is OpenAI `gpt-6-luna` for the LLM, a VLM behind an OpenAI-compatible endpoint (`GEMMA_BASE_URL`, `GEMMA_MODEL`, and either `GEMMA_API_KEY` or a separate Modal proxy-token pair), the same OpenAI chat wire for `yes_no`, and OpenAI `gpt-4o-mini-tts-2025-12-15` for TTS until an ElevenLabs key exists. OpenAI credentials are never sent to Gemma. STT defaults to OpenAI Whisper word timestamps; fixture workers alone use stub words. Jev is a later plugin on `yes_no`. Anthropic is a later plugin on `complete`. The critique prompt is built in the orchestrator; the client does not import `AgentState`.
 
-Chat plugins share one HTTP implementation. The body is the branch: `openai` (`POST {base_url}/chat/completions`, which also covers Gemma) and `anthropic` (Messages). OpenAI and the VLM use separate bearer credentials; Modal's token ID and secret are joined only for the VLM request. Before a Gemma request, the provider reads each `gs://` keyframe through the storage adapter and embeds the JPEG as a data URL; image bytes stay out of graph state and checkpoints. Laya loads with `laya-mlx` inside the Mac process that runs the agent (`aac6fef/laya-typed-decisions-mlx`). The Docker ffmpeg worker never imports it. A new host that speaks an existing body is config. A new body is a new plugin behind the same method.
+Chat plugins share one HTTP implementation. The body is the branch: `openai` (`POST {base_url}/chat/completions`, which also covers Gemma) and `anthropic` (Messages). OpenAI and the VLM use separate bearer credentials; Modal's token ID and secret are joined only for the VLM request. Before a Gemma request, the provider reads each `gs://` keyframe through the storage adapter and embeds the JPEG as a data URL; image bytes stay out of graph state and checkpoints. `yes_no` is a chat call on the OpenAI wire — one user message `f"{question}\n\n{ctx}"` parsed as `Decision(p_yes)` — so the Docker worker claims the `agent` queue beside `pre-cpu` and `post-io`; there is no Mac-only process. A new host that speaks an existing body is config. A new body is a new plugin behind the same method.
 
 Transcribe and TTS are separate methods in the same package, because they move audio rather than chat. Preprocess compresses its 16 kHz mono WAV to a 24 kbit/s MP3 before calling `transcribe(call, local_mp3_path)`, to stay below OpenAI's 25 MB limit for a 15-minute recording. `TRANSCRIBE_PROVIDER=openai` (default) uses `whisper-1` with `verbose_json` word timestamps; `TRANSCRIBE_PROVIDER=elevenlabs` uses `scribe_v2` with `ELEVENLABS_API_KEY` (5 GB limit). Empty or malformed word results raise retryable `ProviderError`, never silent stub fallback. `synthesize` returns audio and duration; the fixture path alone retains placeholder words.
 
@@ -1012,7 +1012,7 @@ Transcribe and TTS are separate methods in the same package, because they move a
 class Limits(BaseModel):
     rps: float; max_concurrency: int; max_input: int | None = None
 
-class Decision(BaseModel):  p_yes: float; raw: dict = {}
+class Decision(BaseModel):  p_yes: float
 class Audio(BaseModel):     uri: str; dur: float; alignment_uri: str | None
 
 class Providers(Protocol):
@@ -1046,7 +1046,7 @@ Twelve facts were checked against primary docs, and four of them also by running
 | ElevenLabs alignment | Corrected | Character-level only: `alignment.characters` with start and end seconds, on [with-timestamps](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps) and its [streaming](https://elevenlabs.io/docs/api-reference/text-to-speech/stream-with-timestamps) variant. Pronunciation dictionaries via `pronunciation_dictionary_locators`. [Models](https://elevenlabs.io/docs/models): `eleven_v4` or `eleven_multilingual_v2` for narration; Turbo deprecated | TTS adapter groups characters into word timings |
 | Gemma 4 multi-frame input | Confirmed | Sizes E2B, E4B, 12B, 26B A4B, 31B; 128K or 256K context; images mixed freely in one prompt; video as frames, up to 60 s at 1 fps; Apache 2.0 ([model card](https://ai.google.dev/gemma/docs/core/model_card_4)); on Vertex Model Garden ([blog](https://cloud.google.com/blog/products/ai-machine-learning/gemma-4-available-on-google-cloud)) | `vlm_context` sends each segment's keyframes as images |
 | Jev | Confirmed | Early access; `POST https://api.typesafe.ai/v1/systemone` with `noul`, `choice` and `score` questions returning probabilities and confidence; $42 per billion input tokens ([docs](https://docs.typesafe.ai/api)). No open weights found | Decider maps `yes_no` to a `noul` question |
-| Laya | Corrected | Apache-2.0, 421M params, ModernBERT-large, about 33 ms on a T4. The 0.766 is the `laya-typed-decisions` checkpoint only (base: 0.362), against Jev's self-published 0.727. Ships over-confident; temperature refit takes ECE from 0.466 to 0.081 ([model card](https://huggingface.co/convaiinnovations/laya)) | Calibrate on our own review data before trusting the accept threshold |
+| Laya | Corrected | Apache-2.0, 421M params, ModernBERT-large, about 33 ms on a T4. The 0.766 is the `laya-typed-decisions` checkpoint only (base: 0.362), against Jev's self-published 0.727. Ships over-confident; temperature refit takes ECE from 0.466 to 0.081 ([model card](https://huggingface.co/convaiinnovations/laya)) | Dropped: DC2 made the decider a chat call; Laya is no longer wired in |
 | OpenAI Decisions API | Confirmed | Beta since 2026-10-06; `POST /v1/decisions`; `gpt-6-luna` only; `predicate`, `choice` and `score` answers; $0.10 per 1M input tokens, output free; images only as base64 ([guide](https://developers.openai.com/api/docs/guides/decisions), [changelog](https://developers.openai.com/api/docs/changelog)) | Third Decider adapter, as planned |
 | Chrome capture audio and chunked upload | Partly confirmed | Tab audio shares by default; window and screen audio need "Also share system audio" (`windowAudio` since Chrome 141, [notes](https://developer.chrome.com/release-notes/141)). The stream can lack an audio track even when asked ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)). MP4 recording since Chrome 126. `timeslice` chunks are not playable alone but concatenate into a playable file ([spec](https://w3c.github.io/mediacapture-record/)) | Recorder warns when no audio track arrives; upload during recording is feasible in 256 KiB multiples to one [resumable session](https://docs.cloud.google.com/storage/docs/performing-resumable-uploads) |
 | Cloud Tasks and Cloud Run timeouts | Confirmed | HTTP task deadline 15 s to 30 min; Cloud Run request up to 60 min | Long renders run as Cloud Run Jobs |

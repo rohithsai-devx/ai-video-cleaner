@@ -14,7 +14,6 @@ from app.contracts.pipeline import SegContext, Word
 from app.providers.elevenlabs import client as elevenlabs_client
 from app.providers.elevenlabs import transcribe as elevenlabs_transcribe
 from app.providers.errors import ProviderError
-from app.providers.laya import CHECKPOINT, Decision, decide
 from app.providers.openai import chat, describe, open_client, synthesize
 from app.providers.openai import transcribe as openai_transcribe
 from app.shared.config import Settings
@@ -36,6 +35,10 @@ class CallLog(BaseModel):
     run_id: str
     ok: bool
     latency_ms: int
+
+
+class Decision(BaseModel):
+    p_yes: float
 
 
 class Clip(BaseModel):
@@ -164,14 +167,7 @@ class Providers:
             self._log(call, provider, model, ok, started)
 
     def yes_no(self, call: Call, question: str, ctx: str) -> Decision:
-        started = time.perf_counter()
-        ok = False
-        try:
-            decision = decide(question, ctx)
-            ok = True
-            return decision
-        finally:
-            self._log(call, "laya", CHECKPOINT, ok, started)
+        return self.complete(call, [{"role": "user", "content": f"{question}\n\n{ctx}"}], Decision)
 
     def _log(self, call: Call, provider: str, model: str, ok: bool, started: float) -> None:
         try:

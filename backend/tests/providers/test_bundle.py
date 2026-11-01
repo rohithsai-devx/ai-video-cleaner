@@ -13,7 +13,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.contracts.pipeline import SegContext, Word
-from app.providers import Call, CallLog, ProviderError, build
+from app.providers import Call, CallLog, Decision, ProviderError, build
 from app.shared.config import Settings
 
 APP = Path(__file__).resolve().parents[2] / "app"
@@ -250,6 +250,36 @@ def test_recorder_gets_one_row_for_a_successful_complete() -> None:
     assert row.latency_ms >= 0
 
 
+def test_yes_no_is_one_chat_call_with_the_question_and_ctx() -> None:
+    rows: list[CallLog] = []
+    transport, seen = _transport(200, _chat({"p_yes": 0.81}))
+    got = build(_settings(), transport=transport, recorder=rows.append).yes_no(
+        _call(), "is this done?", "the state"
+    )
+    assert got == Decision(p_yes=0.81)
+    assert len(seen) == 1
+    assert seen[0].url.path == "/v1/chat/completions"
+    body = json.loads(seen[0].content)
+    assert body["model"] == "gpt-6-luna"
+    assert body["messages"] == [{"role": "user", "content": "is this done?\n\nthe state"}]
+    assert body["response_format"]["json_schema"]["name"] == "Decision"
+    assert len(rows) == 1
+    assert rows[0].provider == "openai"
+    assert rows[0].model == "gpt-6-luna"
+    assert rows[0].ok is True
+    assert rows[0].stage == "script_writer"
+
+
+def test_yes_no_failure_keeps_chat_error_semantics() -> None:
+    rows: list[CallLog] = []
+    transport, seen = _transport(500, b"")
+    with pytest.raises(ProviderError) as exc:
+        build(_settings(), transport=transport, recorder=rows.append).yes_no(_call(), "q", "state")
+    assert exc.value.retryable is True
+    assert len(seen) == 1
+    assert rows[0].ok is False
+
+
 @pytest.mark.parametrize(
     ("provider", "payload", "model"),
     [
@@ -349,8 +379,8 @@ def test_elevenlabs_missing_key_fails_without_http(tmp_path: Path) -> None:
     assert seen == []
 
 
-def test_providers_do_not_import_pipeline_agent_runs_or_laya() -> None:
-    banned_roots = {"laya", "laya_mlx", "mlx", "psycopg"}
+def test_providers_do_not_import_pipeline_agent_runs_or_psycopg() -> None:
+    banned_roots = {"mlx", "psycopg"}
     for path in (APP / "providers").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             modules: list[str] = []

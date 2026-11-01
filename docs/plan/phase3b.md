@@ -11,17 +11,17 @@ Two tracks can be built at the same time. They meet in `MediaEngines.propose`.
 
 ## v1 assignment
 
-Each role names its plugin in env. The graph calls the same five methods either way. Swapping OpenAI for Anthropic, or Laya for Jev, is a new plugin behind that method plus a config value. Nodes do not change.
+Each role names its plugin in env. The graph calls the same five methods either way. Swapping OpenAI for Anthropic, or the chat decider for Jev, is a new plugin behind that method plus a config value. Nodes do not change.
 
 | Role | v1 plugin | Why |
 | --- | --- | --- |
 | LLM (transcript, script, editor, critique) | OpenAI `gpt-6-luna` | The lunar chat model. Text and image in, text out. [Model card](https://developers.openai.com/api/docs/models/gpt-6-luna). |
 | VLM | Gemma 4 behind an OpenAI-compatible endpoint | `POST {base_url}/chat/completions`; configure `GEMMA_BASE_URL`, `GEMMA_MODEL`, and either `GEMMA_API_KEY` or the separate Modal proxy-token pair. |
-| Decider | Laya on MLX, in the Mac app process | Checkpoint `aac6fef/laya-typed-decisions-mlx`. `noul` → `p_yes`. Jev is the same method once a key exists. |
+| Decider | OpenAI chat call on `gpt-6-luna` (the same `complete` wire) | One decision model, one process. `yes_no` sends `f"{question}\n\n{ctx}"` as one user message and parses `Decision(p_yes)` through the same structured-output path as `complete`. Jev is the same method once a key exists. |
 | TTS | OpenAI `gpt-4o-mini-tts-2025-12-15` until an ElevenLabs key exists | That snapshot is the current speech model (`gpt-4o-mini-tts` is its alias). No word timings; duration comes from ffprobe. [Speech guide](https://developers.openai.com/api/docs/guides/text-to-speech). |
 | STT | OpenAI `whisper-1` verbose JSON word timestamps; ElevenLabs `scribe_v2` via `TRANSCRIBE_PROVIDER` | Whisper is the stopgap (deprecated 2027-02-26); `scribe_v2` is the long-term default when a key is available. Only the fixture worker uses stub words. |
 
-Laya loads in the Mac process that runs the agent, through `laya-mlx` 0.4.0 (`import laya_mlx as laya`, then `laya.load("aac6fef/laya-typed-decisions-mlx")`). The dependency is marked `darwin` and `arm64`, so `uv sync` on Linux CI and in the Docker worker does not install it. MLX uses the Mac GPU. The Docker worker keeps ffmpeg (`pre-cpu`, `post-io`) and never imports `laya_mlx`. The import is lazy, inside the Laya plugin. The first `load` downloads the checkpoint into the Hugging Face cache; that download is not part of install or CI. `yes_no` calls `predict` with one `noul` question. Laya does not speak chat completions. The probabilities ship over-confident; `accept_threshold` stays `0.7` and is not treated as calibrated.
+The decider is a chat call, not a local model. `yes_no` sends the question and the summarised state as one user message on the OpenAI wire and parses `Decision(p_yes)` through the same structured-output path as `complete`. There is no Mac-only dependency, no Mac process, and no queue split: the Docker worker claims `agent` beside `pre-cpu` and `post-io`. `accept_threshold` stays `0.7` and is not treated as calibrated.
 
 ## The model module
 
@@ -41,16 +41,15 @@ Chat plugins share one HTTP implementation. The body is the only branch:
 
 | Plugin | Speaks | Covers |
 | --- | --- | --- |
-| `openai` | `POST {base_url}/chat/completions` | OpenAI GPT. Also Gemma 4, if it is served by vLLM or any other OpenAI-compatible host. |
+| `openai` | `POST {base_url}/chat/completions` | OpenAI GPT: chat, critique, and the `yes_no` decider. Also Gemma 4, if it is served by vLLM or any other OpenAI-compatible host. |
 | `anthropic` | Anthropic Messages | Claude, when you add that key. Not built until then. |
-| `laya` | `laya-mlx` inside the Mac app process | The decider. Loaded once, then `predict`. The Docker ffmpeg worker does not import it. |
 | `jev` | TypeSafe HTTP | Later. Same `yes_no` method. No key, so no code yet. |
 
 `complete` raises `ProviderError(retryable=True)` on 429, 5xx, and timeouts, and `retryable=False` when the body is not the schema. It does not retry and it does not sleep for rate limits. LangGraph `RetryPolicy` retries the node. With one worker, a semaphore inside the client honours `Limits`. The Redis token bucket in the HLD is the multi-worker version, and it stays phase 4.
 
 The worker passes a recorder into `build(settings)`. Every model call inserts one `provider_calls` row in its own short `app_worker` transaction scoped to the call's `workspace_id`, outside the stage transaction: `stage` is the node name, `provider` is the plugin name, `model` is the model id. A failed insert is logged and cannot fail the model call. `units` and `cost_usd` remain null until usage accounting is added.
 
-The critique prompt is built in the orchestrator from `AgentState`. The client never imports the graph. `describe` downloads the JPEGs and attaches them. `yes_no` on Laya sends the summarised state as the `noul` question's state.
+The critique prompt is built in the orchestrator from `AgentState`. The client never imports the graph. `describe` downloads the JPEGs and attaches them. `yes_no` sends the question and the summarised state as one user message and parses `Decision(p_yes)`.
 
 ### Speech is a different job
 
@@ -77,7 +76,7 @@ Package `backend/app/agent/`, which `check_layout.py` already requires: `agent.p
 
 `MediaEngines.propose` compiles nothing itself. It calls `agent.run(run, pre, providers)`, which invokes the graph with `thread_id = run_id` and `durability="sync"`. A redelivered task invokes with no new input so LangGraph resumes from the last checkpoint. The checkpointer is `PostgresSaver` in schema `lg`, on a pool built with `prepare_threshold=None`. After the graph ends, the worker maps the state to `AgentOutput` and the existing agent transaction saves proposal v1. The graph does not write `runs.status`.
 
-`FixtureEngines` and `FAKE_WORKER` stay on the stub and claim every queue. The graph runs in `python -m app.pipeline.mac_agent` on the Mac (`agent` only). The Docker media worker claims `pre-cpu` and `post-io` only, so it never imports Laya. Speech still runs in that container, because it is an HTTP call.
+`FixtureEngines` and `FAKE_WORKER` stay on the stub and claim every queue. The graph runs in the Docker media worker, which claims `pre-cpu`, `post-io`, and `agent`; there is no Mac-only process. Speech runs in the same container, because every model call is an HTTP call.
 
 ### What is a node, and what is a function
 
@@ -140,7 +139,7 @@ Written test-first. Each returns `CheckResult` with the target from the HLD tabl
 ## Track P sequence
 
 1. `complete` for the `openai` wire, against recorded HTTP. Schema parse, image parts, retryable vs terminal errors, one `provider_calls` row written in its own tenant-scoped transaction. The Anthropic body is a later plugin, not this slice.
-2. `build(settings)` and the vision and yes/no wrappers. The Laya plugin is a separate module the Mac process loads. Gemma's URL may be empty; a live vision call then fails as configuration.
+2. `build(settings)` and the vision and yes/no wrappers. `yes_no` is the same OpenAI chat wire with the `Decision` schema. Gemma's URL may be empty; a live vision call then fails as configuration.
 3. `synthesize` for `gpt-4o-mini-tts-2025-12-15`. Duration comes from the audio file. Real `transcribe` now runs in preprocess via Whisper by default; pause-cut tuning and the frontend voice list remain separate work.
 
 The join is one worker test: scripted HTTP, `propose` saves a proposal that `edl_valid` accepts. A live Gemma or vLLM box is a manual smoke, not a CI dependency.
