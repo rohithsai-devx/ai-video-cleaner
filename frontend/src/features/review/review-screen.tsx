@@ -4,7 +4,7 @@ import { CaretLeft, WarningCircle } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { $api, asSchema, fetchClient } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { fetchWaveformPeaks } from "@/api/waveform";
@@ -14,10 +14,12 @@ import { Button } from "@/ui/button";
 import { ConfirmDialog } from "@/ui/confirm-dialog";
 import { Skeleton } from "@/ui/skeleton";
 import { Tabs, type TabsProps } from "@/ui/tabs";
-import { MediaPlayer } from "@/ui/media-player";
+import { MediaPlayer, type PlayerVoice } from "@/ui/media-player";
 import { Timeline } from "@/ui/timeline";
 import { SegmentedControl } from "@/ui/segmented-control";
 import { DoneByAiPanel } from "./done-by-ai-panel";
+import { blockingCount, blockingMessage, fixOutcome } from "./issue-model";
+import { IssuesPanel } from "./issues-panel";
 import {
   conflictCode,
   applyFixToDraft,
@@ -25,7 +27,6 @@ import {
   effectiveEntries,
   effectiveTexts,
   failedProposalChecks,
-  failingChecks,
   flaggedRefIds,
   isDirty,
   isReviewable,
@@ -37,7 +38,12 @@ import {
 } from "./review-model";
 import { ScriptPanel } from "./script-panel";
 import { initialUndoState, undoReducer } from "./undo-model";
-import { buildReviewTracks, playerSegmentsFromEntries } from "./review-track-model";
+import {
+  buildReviewTracks,
+  playerSegmentsFromEntries,
+  voiceBadge,
+  type VoiceChoice,
+} from "./review-track-model";
 import { NeedsYouPanel } from "./needs-you-panel";
 import { getPlaybackContext, usePlaybackFollow, type FollowTarget } from "./use-playback-follow";
 
@@ -46,12 +52,52 @@ function voiceLabel(name: string | undefined): string {
   return name ? `AI voice (${name})` : "AI voice";
 }
 
+/** Signing a URL again must not reload the same clip; a new content path must. */
+function voiceKey(voice: PlayerVoice | undefined): string {
+  if (!voice) return "none";
+  if (voice.kind === "original") return `original:${voice.url ? "ready" : "none"}`;
+  const clips = Object.entries(voice.clips)
+    .map(([blockId, clip]) => `${blockId}=${clip ? clip.url.split("?")[0] : "-"}`)
+    .sort();
+  return `ai:${clips.join(",")}`;
+}
+
+function useStableVoice(voice: PlayerVoice | undefined): PlayerVoice | undefined {
+  const key = voiceKey(voice);
+  // Deliberately keyed on the clip identity only: a re-signed URL for the same clip keeps the object.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => voice, [key]);
+}
+
 export function ReviewScreen({ id }: { id: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const params = { params: { path: { run_id: id } } };
-  const view = $api.useQuery("get", "/runs/{run_id}/proposal", params);
-  const run = $api.useQuery("get", "/runs/{run_id}", params);
+  const [voiceRetries, setVoiceRetries] = useState<{
+    version: number;
+    counts: Record<string, number>;
+  } | null>(null);
+  // Poll while voice clips are still being made, so they are picked up as they land.
+  const view = $api.useQuery("get", "/runs/{run_id}/proposal", params, {
+    refetchInterval: (query) => {
+      const preview = query.state.data?.preview;
+      const failed = new Set(preview?.failed_blocks ?? []);
+      // Failed clips stay null until Retry; polling for them would never end.
+      const waiting = Object.entries(preview?.clips ?? {}).some(
+        ([blockId, clip]) =>
+          clip == null &&
+          (!failed.has(blockId) ||
+            (voiceRetries !== null &&
+              voiceRetries.version === query.state.data?.proposal.version &&
+              voiceRetries.counts[blockId] !== undefined &&
+              (preview?.failure_counts?.[blockId] ?? 0) <= voiceRetries.counts[blockId]!)),
+      );
+      return waiting ? 2000 : false;
+    },
+  });
+  const run = $api.useQuery("get", "/runs/{run_id}", params, {
+    refetchInterval: (query) => (query.state.data?.status === "fixing" ? 1500 : false),
+  });
   const video = $api.useQuery(
     "get",
     "/videos/{video_id}",
@@ -73,11 +119,15 @@ export function ReviewScreen({ id }: { id: string }) {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [undoState, dispatchUndo] = useReducer(undoReducer, initialUndoState);
   const [notice, setNotice] = useState<string | null>(null);
-  const [failures, setFailures] = useState<string[]>([]);
+  const [failures, setFailures] = useState<string | null>(null);
+  // A running Fix with AI (its base version), and the version to go back to after one lands.
+  const [fixBase, setFixBase] = useState<{ base: number; previous: ProposalDoc } | null>(null);
+  const [undoFix, setUndoFix] = useState<ProposalDoc | null>(null);
   const [activeTab, setActiveTab] = useState("needs-you");
   const [playhead, setPlayhead] = useState(0);
   const [seekTo, setSeekTo] = useState<{ time: number }>();
   const [playerMode, setPlayerMode] = useState<"cleaned-preview" | "file">("cleaned-preview");
+  const [voiceChoice, setVoiceChoice] = useState<VoiceChoice>("ai");
   const [selectedTimelineId, setSelectedTimelineId] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement>(null);
 
@@ -130,9 +180,71 @@ export function ReviewScreen({ id }: { id: string }) {
   const spots = useMemo(() => viewData?.spots ?? [], [viewData]);
   const scriptLines = useMemo(() => viewData?.script_lines ?? [], [viewData]);
   const segments = playerSegmentsFromEntries(entries, changes);
+  const runVoice = run.data?.voice ?? "original";
+  const preview = viewData?.preview ?? null;
+  const freshVoice = useMemo((): PlayerVoice | undefined => {
+    if (!preview) return undefined;
+    // Full recording and "My voice" both play the user's own audio; AI only on the cleaned picture.
+    if (playerMode === "cleaned-preview" && preview.voice === "ai" && voiceChoice === "ai") {
+      return { kind: "ai", clips: preview.clips ?? {} };
+    }
+    return { kind: "original", url: preview.original_audio_url ?? null };
+  }, [preview, playerMode, voiceChoice]);
+  // Each poll re-signs every URL. Keep the same voice object while the clips themselves are unchanged,
+  // so the player does not re-seek and re-cue every 2 s.
+  const playerVoice = useStableVoice(freshVoice);
+  // Unsaved edits are previewed with a dry-run plan (no save, no new voice).
+  const draftBody = proposal && dirty ? toUpdate(proposal, draft) : null;
+  const draftPlan = useQuery({
+    queryKey: ["review-draft-plan", id, draftBody],
+    queryFn: async () => {
+      if (!draftBody) return null;
+      const r = await fetchClient.POST("/runs/{run_id}/preview", {
+        ...params,
+        body: {
+          script: draftBody.script,
+          edit_plan: draftBody.edit_plan,
+          seg_contexts: draftBody.seg_contexts ?? [],
+        },
+      });
+      return r.data ?? null;
+    },
+    enabled: Boolean(draftBody && preview),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const plan = (dirty ? draftPlan.data : null) ?? preview?.units;
+  const changedBlocks = proposal
+    ? proposal.script.blocks
+        .filter(
+          (block) => texts[block.block_id] !== undefined && texts[block.block_id] !== block.text,
+        )
+        .map((block) => block.block_id)
+    : [];
+  const retryingVoice =
+    voiceRetries?.version === proposal?.version &&
+    Object.entries(voiceRetries?.counts ?? {}).some(
+      ([blockId, count]) =>
+        preview?.clips?.[blockId] == null && (preview?.failure_counts?.[blockId] ?? 0) <= count,
+    );
+  const failedBlocks = (preview?.failed_blocks ?? []).filter(
+    (blockId) =>
+      !(
+        voiceRetries?.version === proposal?.version &&
+        voiceRetries?.counts[blockId] !== undefined &&
+        (preview?.failure_counts?.[blockId] ?? 0) <= voiceRetries.counts[blockId]!
+      ),
+  );
+  const issues = proposal?.issues ?? [];
+  const blocking = blockingCount(issues);
+  const fixing = run.data?.status === "fixing" || fixBase !== null;
   const tracks = buildReviewTracks({
     duration,
-    voice: run.data?.voice ?? "original",
+    voice: runVoice,
+    voiceChoice,
+    clips: preview?.clips,
+    failedBlocks,
+    changedBlocks,
     entries,
     changes,
     spots,
@@ -233,10 +345,149 @@ export function ReviewScreen({ id }: { id: string }) {
       entryOverrides: next.entries,
     }));
   };
+  async function onSave() {
+    if (!proposal) return;
+    setNotice(null);
+    setFailures(null);
+    const r = await save.mutateAsync(toUpdate(proposal, draft)).catch(() => null);
+    if (r?.data) {
+      queryClient.setQueryData(proposalKey, r.data);
+      setDraft(emptyDraft);
+      dispatchUndo({ type: "reset" });
+      setNotice(`Saved as version ${r.data.proposal.version}.`);
+    } else if (r?.status === 409 && conflictCode(r.error?.detail) === "version_conflict") {
+      setDraft(emptyDraft);
+      dispatchUndo({ type: "reset" });
+      setNotice(NEWER_VERSION);
+      await queryClient.invalidateQueries({ queryKey: proposalKey });
+    } else if (r?.status === 409 && conflictCode(r.error?.detail) === "not_awaiting_review") {
+      // keep the draft; the refreshed run status makes the screen read-only
+      setNotice("This run is no longer waiting for review. Your edits were not saved.");
+      await queryClient.invalidateQueries({ queryKey: runKey });
+    } else {
+      setFailures(r ? blockedText(r.status) : "Could not save. Try again.");
+    }
+  }
+
+  async function onApprove() {
+    setNotice(null);
+    setFailures(null);
+    if (!proposal) return;
+    const r = await approve.mutateAsync(proposal.version).catch(() => null);
+    const code = r?.status === 409 ? conflictCode(r.error?.detail) : null;
+    if (r && r.status === 202) router.push(`/runs/${id}`);
+    else if (code === "version_conflict") {
+      setDraft(emptyDraft);
+      dispatchUndo({ type: "reset" });
+      setNotice(NEWER_VERSION);
+      await queryClient.invalidateQueries({ queryKey: proposalKey });
+    } else if (code === "not_awaiting_review") {
+      setNotice("This run is no longer waiting for review.");
+      router.push(`/runs/${id}`);
+    } else setFailures(r ? blockedText(r.status) : "Could not approve. Try again.");
+  }
+
+  /** A refused save or render never shows raw check text: how many problems, and where. */
+  function blockedText(status: number): string {
+    if (status !== 422) return "Something went wrong. Try again.";
+    return blocking > 0
+      ? `${blockingMessage(blocking)}. See the cards under Needs you.`
+      : "Some problems block this. See the cards under Needs you.";
+  }
+
+  async function onFix(issueIds: string[], instruction: string) {
+    if (!proposal) return;
+    setNotice(null);
+    setFailures(null);
+    setUndoFix(null);
+    const r = await fetchClient
+      .POST("/runs/{run_id}/fix", {
+        ...params,
+        body: {
+          base_version: proposal.version,
+          issue_ids: issueIds,
+          instruction: instruction || null,
+        },
+      })
+      .catch(() => null);
+    if (r?.response.status === 202) {
+      setFixBase({ base: proposal.version, previous: proposal });
+      queryClient.setQueryData(runKey, (current: typeof run.data) =>
+        current ? { ...current, status: "fixing" as const } : current,
+      );
+    } else {
+      setFailures("Fix with AI could not start. Your version is unchanged.");
+      await queryClient.invalidateQueries({ queryKey: runKey });
+    }
+  }
+
+  // When the run leaves `fixing`, land on the new version (with Undo) or say it failed.
+  const runStatus = run.data?.status;
+  useEffect(() => {
+    if (!fixBase || runStatus === undefined || runStatus === "fixing") return;
+    let cancelled = false;
+    void view.refetch().then((result) => {
+      if (cancelled) return;
+      const version = result.data?.proposal.version;
+      const outcome = fixOutcome({ base: fixBase.base, status: runStatus, version });
+      setFixBase(null);
+      if (outcome === "landed") {
+        setDraft(emptyDraft);
+        dispatchUndo({ type: "reset" });
+        // One message for the landed fix: the Undo bar says what happened (no separate notice).
+        setUndoFix(fixBase.previous);
+      } else {
+        setFailures("Fix with AI could not fix this. Your version is unchanged.");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // view.refetch is stable enough; re-run only on a status change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fixBase, runStatus]);
+
+  async function onUndoFix() {
+    if (!proposal || !undoFix) return;
+    setNotice(null);
+    setFailures(null);
+    // Restore the earlier version server-side: a fix changes fields a hand edit may not (ids, estimates).
+    const r = await fetchClient
+      .POST("/runs/{run_id}/proposal/restore", {
+        ...params,
+        body: { base_version: proposal.version, version: undoFix.version },
+      })
+      .catch(() => null);
+    if (r?.data) {
+      queryClient.setQueryData(proposalKey, r.data);
+      setUndoFix(null);
+      setNotice(`Went back. Saved as version ${r.data.proposal.version}.`);
+    } else {
+      setFailures("Could not undo the fix. Try again.");
+    }
+  }
+
+  async function retryVoice() {
+    if (!proposal || retryingVoice) return;
+    const retry = {
+      version: proposal.version,
+      counts: Object.fromEntries(
+        failedBlocks.map((blockId) => [blockId, preview?.failure_counts?.[blockId] ?? 0]),
+      ),
+    };
+    const r = await fetchClient
+      .POST("/runs/{run_id}/voice/retry", { ...params, body: { block_ids: failedBlocks } })
+      .catch(() => null);
+    if (r && r.response.ok) {
+      setVoiceRetries(retry);
+      await queryClient.invalidateQueries({ queryKey: proposalKey });
+    } else setFailures("Could not retry the voice. Try again.");
+  }
+
   const tabs: TabsProps = {
     label: "Review sections",
     tabs: [
-      { id: "needs-you", label: "Needs you", count: openSpotCount },
+      { id: "needs-you", label: "Needs you", count: openSpotCount + issues.length },
       { id: "done-by-ai", label: "Done by AI", count: changes.length },
       { id: "script", label: "Script" },
     ],
@@ -244,16 +495,31 @@ export function ReviewScreen({ id }: { id: string }) {
     onChange: setActiveTab,
     children: {
       "needs-you": (
-        <NeedsYouPanel
-          spots={spots}
-          chapters={chapters}
-          chosenFixes={draft.chosenFixes ?? {}}
-          editable={editable}
-          playhead={playhead}
-          onChooseFix={chooseFix}
-          activeId={activeFollowId}
-          onSelect={(spotId, start) => selectAndSeek(`spot-${spotId}`, start, "needs-you")}
-        />
+        <>
+          {issues.length > 0 || editable || fixing ? (
+            <IssuesPanel
+              issues={issues}
+              chapters={chapters}
+              voice={runVoice}
+              canFix={editable && !dirty && !save.isPending && !approve.isPending && !fixing}
+              onSeek={(time) => {
+                setPlayhead(time);
+                setSeekTo({ time });
+              }}
+              onFix={(issueIds, instruction) => void onFix(issueIds, instruction)}
+            />
+          ) : null}
+          <NeedsYouPanel
+            spots={spots}
+            chapters={chapters}
+            chosenFixes={draft.chosenFixes ?? {}}
+            editable={editable}
+            playhead={playhead}
+            onChooseFix={chooseFix}
+            activeId={activeFollowId}
+            onSelect={(spotId, start) => selectAndSeek(`spot-${spotId}`, start, "needs-you")}
+          />
+        </>
       ),
       "done-by-ai": (
         <DoneByAiPanel
@@ -286,48 +552,6 @@ export function ReviewScreen({ id }: { id: string }) {
     },
   };
 
-  async function onSave() {
-    if (!proposal) return;
-    setNotice(null);
-    setFailures([]);
-    const r = await save.mutateAsync(toUpdate(proposal, draft)).catch(() => null);
-    if (r?.data) {
-      queryClient.setQueryData(proposalKey, r.data);
-      setDraft(emptyDraft);
-      dispatchUndo({ type: "reset" });
-      setNotice(`Saved as version ${r.data.proposal.version}.`);
-    } else if (r?.status === 409 && conflictCode(r.error?.detail) === "version_conflict") {
-      setDraft(emptyDraft);
-      dispatchUndo({ type: "reset" });
-      setNotice(NEWER_VERSION);
-      await queryClient.invalidateQueries({ queryKey: proposalKey });
-    } else if (r?.status === 409 && conflictCode(r.error?.detail) === "not_awaiting_review") {
-      // keep the draft; the refreshed run status makes the screen read-only
-      setNotice("This run is no longer waiting for review. Your edits were not saved.");
-      await queryClient.invalidateQueries({ queryKey: runKey });
-    } else {
-      setFailures(r ? failingChecks(r.error?.detail) : ["Could not save. Try again."]);
-    }
-  }
-
-  async function onApprove() {
-    setNotice(null);
-    setFailures([]);
-    if (!proposal) return;
-    const r = await approve.mutateAsync(proposal.version).catch(() => null);
-    const code = r?.status === 409 ? conflictCode(r.error?.detail) : null;
-    if (r && r.status === 202) router.push(`/runs/${id}`);
-    else if (code === "version_conflict") {
-      setDraft(emptyDraft);
-      dispatchUndo({ type: "reset" });
-      setNotice(NEWER_VERSION);
-      await queryClient.invalidateQueries({ queryKey: proposalKey });
-    } else if (code === "not_awaiting_review") {
-      setNotice("This run is no longer waiting for review.");
-      router.push(`/runs/${id}`);
-    } else setFailures(r ? failingChecks(r.error?.detail) : ["Could not approve. Try again."]);
-  }
-
   const busy = save.isPending || approve.isPending;
   const [confirmApprove, setConfirmApprove] = useState(false);
 
@@ -354,7 +578,7 @@ export function ReviewScreen({ id }: { id: string }) {
           legend="Preview version"
           options={[
             { value: "cleaned-preview", label: "Cleaned" },
-            { value: "file", label: "Original" },
+            { value: "file", label: "Full recording" },
           ]}
           value={playerMode}
           onChange={(value) => setPlayerMode(value === "file" ? "file" : "cleaned-preview")}
@@ -365,12 +589,12 @@ export function ReviewScreen({ id }: { id: string }) {
             {formatClock(duration)} → {formatClock(outputDuration)}
           </span>
         )}
-        <Badge tone={openSpotCount > 0 ? "warning" : "success"}>
-          {openSpotCount === 0
+        <Badge tone={openSpotCount + issues.length > 0 ? "warning" : "success"}>
+          {openSpotCount + issues.length === 0
             ? "All decided"
-            : openSpotCount === 1
+            : openSpotCount + issues.length === 1
               ? "1 needs you"
-              : `${openSpotCount} need you`}
+              : `${openSpotCount + issues.length} need you`}
         </Badge>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {editable && (
@@ -378,7 +602,10 @@ export function ReviewScreen({ id }: { id: string }) {
               <Button variant="secondary" disabled={!dirty || busy} onClick={onSave}>
                 Save edits
               </Button>
-              <Button disabled={!proposal || dirty || busy} onClick={() => setConfirmApprove(true)}>
+              <Button
+                disabled={!proposal || dirty || busy || blocking > 0}
+                onClick={() => setConfirmApprove(true)}
+              >
                 Render video
               </Button>
             </>
@@ -403,17 +630,34 @@ export function ReviewScreen({ id }: { id: string }) {
         className="mx-auto flex max-w-[1600px] flex-col gap-2 px-3 pt-3 sm:px-6"
       >
         {notice && <p className="m-0 rounded-xl bg-sunken px-4 py-3 text-sm">{notice}</p>}
-        {failures.length > 0 && (
-          <div className="rounded-xl border border-danger px-4 py-3 text-sm text-danger">
-            <p className="m-0 font-medium">This cannot be completed yet. Failing checks:</p>
-            <ul className="m-0 mt-1 list-disc pl-5">
-              {failures.map((failure) => (
-                <li key={failure}>{failure}</li>
-              ))}
-            </ul>
+        {undoFix && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-sunken px-4 py-2 text-sm">
+            <span>Fixed by AI as version {proposal?.version}.</span>
+            <Button variant="secondary" disabled={busy || fixing} onClick={() => void onUndoFix()}>
+              Undo
+            </Button>
           </div>
         )}
-        {run.data && !editable && (
+        {failures && (
+          <p
+            role="alert"
+            className="m-0 rounded-xl border border-danger px-4 py-3 text-sm text-danger"
+          >
+            {failures}
+          </p>
+        )}
+        {editable && blocking > 0 && (
+          <p className="m-0 text-sm text-muted">
+            {blockingMessage(blocking)}. Fix them from the cards under Needs you.
+          </p>
+        )}
+        {fixing && (
+          <p role="status" className="m-0 rounded-xl bg-accent-soft px-4 py-3 text-sm font-medium">
+            Fixing… The preview keeps playing this version. Editing and rendering wait until the fix
+            lands.
+          </p>
+        )}
+        {run.data && !editable && !fixing && (
           <p className="m-0 rounded-xl bg-sunken px-4 py-3 text-sm">
             This proposal can no longer be edited.
           </p>
@@ -433,24 +677,18 @@ export function ReviewScreen({ id }: { id: string }) {
         <Skeleton className="mx-3 mt-3 h-64 w-auto sm:mx-6" />
       ) : (
         <main className="mx-auto grid max-w-[1600px] grid-cols-1 gap-3 px-3 py-3 sm:px-6 lg:grid-cols-[minmax(340px,420px)_minmax(560px,1fr)]">
-          {flagged.length > 0 || proposal.flags.length > 0 ? (
+          {issues.length > 0 || flagged.length > 0 || proposal.flags.length > 0 ? (
             <section
               role="status"
               className="flex gap-3 rounded-2xl border border-warning/30 bg-warning-soft p-4 text-sm lg:col-span-2"
             >
               <WarningCircle size={20} aria-hidden="true" />
-              <div>
-                <p className="m-0 font-medium">Check the script and cuts before you render.</p>
-                {flagged.length > 0 ? (
-                  <ul className="m-0 mt-1 list-disc pl-5">
-                    {flagged.map((check, index) => (
-                      <li key={`${check.name}-${index}`}>
-                        {check.message || "Review this change."}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
+              <p className="m-0 font-medium">
+                Check the script and cuts before you render.
+                {issues.length > 0
+                  ? ` ${issues.length === 1 ? "1 problem is" : `${issues.length} problems are`} listed under Needs you.`
+                  : ""}
+              </p>
             </section>
           ) : null}
 
@@ -462,7 +700,9 @@ export function ReviewScreen({ id }: { id: string }) {
                 mode={playerMode}
                 segments={segments}
                 chapters={chapters}
-                badge={`${playerMode === "file" ? "Original" : "Cleaned"} · ${run.data?.voice === "ai" ? "AI voice" : "my voice"}`}
+                badge={voiceBadge(playerMode, runVoice, voiceChoice)}
+                voice={playerVoice}
+                plan={plan}
                 onTime={handlePlayerTime}
                 seekTo={seekTo}
               />
@@ -492,6 +732,36 @@ export function ReviewScreen({ id }: { id: string }) {
           </section>
 
           <section className="lg:col-span-2">
+            {runVoice === "ai" ? (
+              <div className="mb-2 flex items-center gap-2">
+                <SegmentedControl
+                  name="review-voice"
+                  legend="Voice"
+                  options={[
+                    { value: "ai", label: "AI voice" },
+                    { value: "mine", label: "My voice" },
+                  ]}
+                  value={voiceChoice}
+                  onChange={(value) => setVoiceChoice(value === "mine" ? "mine" : "ai")}
+                  size="sm"
+                />
+                {failedBlocks.length > 0 ? (
+                  <span className="flex items-center gap-2 text-sm">
+                    Voice failed
+                    <Button
+                      variant="secondary"
+                      disabled={retryingVoice}
+                      onClick={() => void retryVoice()}
+                    >
+                      Retry
+                    </Button>
+                  </span>
+                ) : null}
+                {changedBlocks.length > 0 ? (
+                  <span className="text-sm text-muted">Save to hear the new line.</span>
+                ) : null}
+              </div>
+            ) : null}
             <Timeline
               duration={duration}
               playhead={playhead}
@@ -535,7 +805,7 @@ export function ReviewScreen({ id }: { id: string }) {
             <p className="m-0 mt-3 text-xs text-muted">
               {playerMode === "file"
                 ? "Original: plays everything, removed parts are shaded."
-                : "Cleaned: playback jumps over removed parts."}{" "}
+                : "Cleaned: plays the video as it will render."}{" "}
               Click anything on the timeline to jump there.
             </p>
           </section>

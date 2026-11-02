@@ -1,96 +1,230 @@
 {
-  "schemaVersion": 1,
-  "task": "Real inputs and simplification (DC1-DC5): traces, real STT, chat decider, freeze-surface cut, indirection collapse.",
-  "cases": [
-    {
-      "id": "traces-written",
-      "behavior": "Every model call writes one provider_calls row (stage, provider, model, run_id, ok, latency_ms) in its own worker transaction; a failed insert never breaks the call.",
-      "seam": "backend/app/providers/bundle.py recorder -> provider_calls",
-      "status": "pass",
-      "evidence": [
-        "commit f7ea3c4: providers/recorder.py:14-38 own app_worker tx, swallow-on-failure; worker.py:27-32 wires it",
-        "tests/providers/test_recorder.py:39-101 one row per call + failure isolation, 4/4 green"
-      ]
-    },
-    {
-      "id": "real-words",
-      "behavior": "With a real bundle, PreprocessResult.words are the STT response's timed words (Whisper verbose_json or ElevenLabs scribe_v2); stub words survive only on the fixture/FAKE_WORKER path.",
-      "seam": "backend/app/pipeline/media.py preprocess words seam",
-      "status": "blocked",
-      "evidence": [
-        "code + recorded-HTTP tests verified (commit debb920, 36e6072); live evidence blocked: backend/.env OPENAI_API_KEY value is empty (line 18)",
-        "smoke ready: backend/tests/providers/test_live_stt.py, RUN_LIVE=1, needs the key"
-      ],
-      "verification": {
-        "requiredMode": "real",
-        "actualMode": null,
-        "environment": "compose Postgres + recorded-HTTP pytest; live OpenAI call at the live-run gate"
-      }
-    },
-    {
-      "id": "stt-factory-switch",
-      "behavior": "TRANSCRIBE_PROVIDER=openai|elevenlabs selects the adapter behind one transcribe method; both parse their recorded responses into Word.",
-      "seam": "backend/app/providers bundle.transcribe",
-      "status": "pass",
-      "evidence": [
-        "commit debb920: providers/openai.py:94-111 (whisper verbose_json words), providers/elevenlabs.py:23-36 (scribe_v2), bundle.py:147-164 TRANSCRIBE_PROVIDER switch",
-        "tests/providers/test_bundle.py:253-349 recorded-HTTP both adapters"
-      ]
-    },
-    {
-      "id": "laya-gone",
-      "behavior": "No laya import anywhere in backend; yes_no routes through the chat complete() call returning Decision; the Docker worker claims the agent queue (mac_agent.py deleted).",
-      "seam": "backend/app/providers + backend/app/pipeline/worker.py",
-      "status": "pass",
-      "evidence": [
-        "commit 3590368: yes_no -> complete(Decision) bundle.py:170-171; laya.py/mac_agent.py deleted; worker.py QUEUES includes agent; rg laya backend/ empty",
-        "coordinator verification at 3cd5f70: ruff/layout/pyright clean, pytest 270 passed"
-      ]
-    },
-    {
-      "id": "freeze-surface-cut",
-      "behavior": "Agent cannot emit freeze, prompts/checks/change-list/review UI have no hold surface; speed stays; the timeline._fit AI-voice overflow fallback still pads (freeze_s > 0 on narration overflow).",
-      "seam": "backend timeline/checks/changes + frontend/src/features/review",
-      "status": "pass",
-      "evidence": [
-        "commit 3cd5f70: actions keep|cut|speed contracts/pipeline.py:148,159; _fit narration-only fallback timeline.py:45; change list/undo/player hold surface deleted; openapi regenerated",
-        "coordinator verification at 3cd5f70: backend 270 passed, frontend exit 0 (238 tests); workflow typed-gate failure was a transient concurrent-pytest flake, not a regression"
-      ]
-    },
-    {
-      "id": "indirection-collapsed",
-      "behavior": "Agent invocation lives in agent/run.py; stages call media/agent/media directly; MediaEngines gone or thin wiring; Engines Protocol + FixtureEngines unchanged; full pytest green.",
-      "seam": "backend/app/pipeline/stages.py + backend/app/agent/run.py",
-      "status": "pass",
-      "evidence": [
-        "commit 9774e50: agent/run.py owns invocation (run.py:52,99,118); media_engines.py:66-67 raises ProviderError without a bundle; 102-line delegation adapter per smallest-diff rule",
-        "interface deviations forced by guards: check_layout bans agent->pipeline imports; test bans lifecycle imports in app/agent; coordinator verified suite 270 passed, 1 skipped at 9774e50",
-        "docs sweep done: README, phases.md, phase3a-architecture.md, uat/phase3-agent.md, handoff; hld-lld + phase3b updated",
-        "final review follow-up 0a9788b: media_engines.py reduced to pure wiring (concrete Providers, no test hooks/duck typing/cast; ~40 code lines, 70 with formatter-expanded signatures)"
-      ],
-      "verification": {
-        "requiredMode": "real",
-        "actualMode": null,
-        "environment": "compose Postgres up, full backend pytest"
-      }
-    },
-    {
-      "id": "placeholder-eviction",
-      "behavior": "backend/app contains zero stub/fixture/placeholder code: stub helpers and fixture engines live only in the test tree; app/main.py has one mode (real providers); all suites including the 15 frontend e2e specs stay green.",
-      "seam": "backend/app vs backend/tests boundary; frontend e2e launcher",
-      "status": "pass",
-      "evidence": [
-        "stubs moved to backend/tests/fixtures/stubs.py; fixture engines + proposal.json to backend/tests/fixtures/; app/main.py single mode (real providers); fake_worker setting removed",
-        "rg 'stub_words|stub_proposal|fixture_engines|FAKE_WORKER' backend/app -> no matches; tests/test_layout.py guards app against importing the test tree",
-        "backend gate: ruff, format, pyright 0 errors, check_layout ok, pytest 271 passed 1 skipped",
-        "frontend e2e 15/15 against tests-only entrypoint `uv run uvicorn tests.e2e.app:app --port 8000` (compose Postgres/Redis/fake GCS)",
-        "worker crashed before commit; coordinator finished: fixed tests/factories.py fixture path, docstring path, docs sweep (README, handoff, phase3b, phase3a-architecture, .env.example)"
-      ],
-      "verification": {
-        "requiredMode": "real",
-        "actualMode": "real",
-        "environment": "compose Postgres + frontend e2e with the test-entrypoint API"
-      }
-    }
-  ]
+ "schemaVersion": 1,
+ "task": "Post-upload quality series specs 1-3 (scene packet, revise loop + Fix with AI, review voice preview)",
+ "cases": [
+  {
+   "id": "s1-packet",
+   "spec": ".coding-powers/specs/script-writer-context.md",
+   "behavior": "build_packet returns per-scene speech/removed/step/new_text (boundary word by start, chrome dropped); render_scenes matches golden",
+   "seam": "backend/app/runs/packet.py",
+   "verifier": "tests/runs/test_packet.py",
+   "status": "pass",
+   "evidence": [
+    "W0: tests/runs/test_packet.py 3/3 green"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s1-consumers",
+   "spec": ".coding-powers/specs/script-writer-context.md",
+   "behavior": "script_writer, video_editor, reviewer calls and spot_writer send packet scenes in their user message",
+   "seam": "backend/app/agent/nodes",
+   "verifier": "tests/agent (fake bundle captured messages)",
+   "status": "pass",
+   "evidence": [
+    "tests/agent/test_scene_context.py::test_writer_editor_reviewer_and_spot_writer_send_the_scene_packet (captured fake-bundle messages)"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s1-voice-prompt-checks",
+   "spec": ".coding-powers/specs/script-writer-context.md",
+   "behavior": "writer system prompt differs by voice and forbids summary-speak/padding; length_fit bands from scenes, no_repetition fails repeated 5-word phrase, nothing_invented uses packet vocabulary",
+   "seam": "backend/app/agent/prompts.py + app/runs/checks.py",
+   "verifier": "tests/agent + tests/runs/test_checks.py",
+   "status": "pass",
+   "evidence": [
+    "tests/agent/test_scene_context.py writer prompt by voice; tests/runs/test_checks.py length_fit scene bands, no_repetition, nothing_invented packet vocabulary"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s1-live",
+   "spec": ".coding-powers/specs/script-writer-context.md",
+   "behavior": "live AI-voice walkthrough: no 'Introduces'/'Comments that', no repeated phrase, block 1 narrates landing page",
+   "seam": "owner live stack",
+   "verifier": "owner",
+   "status": "blocked",
+   "evidence": [
+    "owner live check: needs uvicorn app.main:app + worker + next dev with OpenAI/Qwen keys"
+   ],
+   "verification": {
+    "requiredMode": "real",
+    "actualMode": null,
+    "environment": "owner live stack: uvicorn app.main:app + worker + next dev, real OpenAI/Qwen"
+   }
+  },
+  {
+   "id": "s2-runner",
+   "spec": ".coding-powers/specs/revise-loop-and-fix-with-ai.md",
+   "behavior": "run_node sends [system,task] then [system,task,one retry] with full draft + exactly open issues; omitted block byte-identical after merge",
+   "seam": "backend/app/agent/revise.py",
+   "verifier": "tests/agent/test_revise.py",
+   "status": "pass",
+   "evidence": [
+    "tests/agent/test_revise.py; verifier graph probe: [system,user] then [system,user,user], full draft + only open issues"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s2-best-and-reviewer",
+   "spec": ".coding-powers/specs/revise-loop-and-fix-with-ai.md",
+   "behavior": "after 3 failed attempts best-scoring attempt ships; reviewer called with REVIEWER_MODEL (default gpt-6-sol), no authorship wording",
+   "seam": "backend/app/agent/nodes/orchestrator.py",
+   "verifier": "tests/agent",
+   "status": "pass",
+   "evidence": [
+    "verifier probe scores [0.75,0.875,0.75] -> best shipped; reviewer test: separate bundle, no authorship wording, reviewer_model default gpt-6-sol"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s2-fix-api",
+   "spec": ".coding-powers/specs/revise-loop-and-fix-with-ai.md",
+   "behavior": "POST /runs/{id}/fix writes outbox row (stage fix:v{n}), run goes fixing; worker makes version n+1 passing checks or leaves n on failure; approve/edit 409 while fixing",
+   "seam": "backend/app/runs/router.py + pipeline/stages.py",
+   "verifier": "tests/runs + tests/pipeline",
+   "status": "pass",
+   "evidence": [
+    "tests/runs/test_fix.py (outbox row, fixing, 409s, v2 on success, v1 kept on failure, retry gets own task id, undo restore); verifier probes on real agent_run.fix()"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s2-issue-cards",
+   "spec": ".coding-powers/specs/revise-loop-and-fix-with-ai.md",
+   "behavior": "issue cards show time ranges and plain text (no ids/check names), click seeks, Fix with AI shows progress and lands on new version with Undo",
+   "seam": "frontend/src/features/review",
+   "verifier": "vitest + playwright e2e",
+   "status": "pass",
+   "evidence": [
+    "frontend/e2e/review.spec.ts Fix with AI card flow incl. Undo -> /proposal/restore; issues-panel.test.tsx"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s2-live",
+   "spec": ".coding-powers/specs/revise-loop-and-fix-with-ai.md",
+   "behavior": "live: an issue in review is resolved by Fix with AI",
+   "seam": "owner live stack",
+   "verifier": "owner",
+   "status": "blocked",
+   "evidence": [
+    "owner live check: needs uvicorn app.main:app + worker + next dev with OpenAI/Qwen keys"
+   ],
+   "verification": {
+    "requiredMode": "real",
+    "actualMode": null,
+    "environment": "owner live stack: uvicorn app.main:app + worker + next dev, real OpenAI/Qwen"
+   }
+  },
+  {
+   "id": "s3-voice-task",
+   "spec": ".coding-powers/specs/review-voice-preview.md",
+   "behavior": "saving an AI-voice proposal enqueues voice; clips keyed by content hash; changed block makes exactly one new clip; render reuses clips (no TTS when all exist)",
+   "seam": "backend/app/pipeline/media.py + stages.py",
+   "verifier": "tests/pipeline",
+   "status": "pass",
+   "evidence": [
+    "tests/pipeline/test_media.py content-hash, one new clip, no TTS at render; verifier probe: save enqueues post-io voice only for AI runs; test_voice_clips_are_still_made_while_a_fix_runs"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s3-preview-api",
+   "spec": ".coding-powers/specs/review-voice-preview.md",
+   "behavior": "proposal view preview.units == plan_render for version; clips null when missing; during fixing preview plays base version",
+   "seam": "backend/app/runs/review.py",
+   "verifier": "tests/runs/test_review.py",
+   "status": "pass",
+   "evidence": [
+    "tests/runs/test_fix.py::test_preview_units_follow_plan_render_and_missing_clips_are_null; verifier probe: base plan during fixing"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s3-player",
+   "spec": ".coding-powers/specs/review-voice-preview.md",
+   "behavior": "Voice switch only on AI runs, defaults AI, badge matches; play keeps video muted and audio on first unit clip; flip to My voice switches to original audio at same position",
+   "seam": "frontend/src/ui/media-player.tsx + review",
+   "verifier": "vitest + playwright e2e",
+   "status": "pass",
+   "evidence": [
+    "e2e AI voice over muted video / My voice switch; media-player, preview-walk, review-track-model unit tests; verifier Playwright probe (switch default, badge, Full recording)"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  },
+  {
+   "id": "s3-live",
+   "spec": ".coding-powers/specs/review-voice-preview.md",
+   "behavior": "live: review plays AI narration; My voice plays own voice; no clip re-synthesized at render",
+   "seam": "owner live stack",
+   "verifier": "owner",
+   "status": "blocked",
+   "evidence": [
+    "owner live check: needs uvicorn app.main:app + worker + next dev with OpenAI/Qwen keys"
+   ],
+   "verification": {
+    "requiredMode": "real",
+    "actualMode": null,
+    "environment": "owner live stack: uvicorn app.main:app + worker + next dev, real OpenAI/Qwen"
+   }
+  },
+  {
+   "id": "all-green",
+   "spec": "all",
+   "behavior": "all backend suites, frontend check and e2e stay green",
+   "seam": "repo gate",
+   "verifier": "coordinator gate",
+   "status": "pass",
+   "evidence": [
+    "ruff/format/pyright/layout/openapi ok; check_db 30/30; pytest 318 passed 1 skipped; test_media 37; npm run check 253; e2e 18/18 (independent verifier at 83a9dd6)"
+   ],
+   "verification": {
+    "requiredMode": "simulated",
+    "actualMode": "simulated",
+    "environment": "compose Postgres + pytest/vitest/playwright (tests-only API)"
+   }
+  }
+ ]
 }

@@ -14,15 +14,21 @@ from app.auth import CurrentUser
 from app.contracts.enums import VoiceMode
 from app.contracts.events import RunEvent, RunStatusEvent
 from app.contracts.pipeline import Proposal
-from app.runs import lifecycle, review
+from app.runs import lifecycle, review, voice_clips
 from app.runs.changes import changes
 from app.runs.chapters import chapters
 from app.runs.checks import AGENT_ONLY_CHECKS
 from app.runs.schemas import (
     ApproveRequest,
+    FixRequest,
     KeyframeThumb,
+    Preview,
+    PreviewClip,
+    PreviewRequest,
+    PreviewUnit,
     ProposalUpdate,
     ProposalView,
+    RestoreRequest,
     Run,
     RunCreate,
     RunCreated,
@@ -30,6 +36,7 @@ from app.runs.schemas import (
     RunSummary,
     VoiceList,
     VoiceOption,
+    VoiceRetryRequest,
 )
 from app.runs.script_lines import script_lines
 from app.shared.config import VOICES, get_settings
@@ -66,7 +73,15 @@ def _domain_errors() -> Iterator[None]:
     except review.EditNotAllowed as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from None
     except review.InvalidEdl as e:  # 422 only when the EDL would break the render
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, e.check.model_dump(mode="json")) from None
+        noun = "issue still needs" if e.count == 1 else "issues still need"
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            {
+                "code": "open_issues",
+                "message": f"{e.count} {noun} a fix before this video can be made. See the cards in review.",
+                "count": e.count,
+            },
+        ) from None
     except lifecycle.RunNotFailed:
         raise _conflict("run_not_failed", "run is not failed") from None
     except lifecycle.RunNotCurrent:
@@ -118,6 +133,39 @@ async def _view(
     )
 
 
+async def _preview(
+    storage: GcsStorage, run_id: UUID, proposal: Proposal, settings: review.VoiceSettings
+) -> Preview:
+    """Render's plan for this version plus signed clips (null while generating) and the original audio."""
+    found: dict[str, voice_clips.ClipRef | None] = {}
+    if settings.voice == "ai":
+        found = await voice_clips.existing_clips(
+            storage, run_id, proposal, voice_clips.resolve_voice(settings.voice_id)
+        )
+    block_ids = list(found)
+    signed = await storage.sign(
+        *(ref.uri if ref else None for ref in found.values()), storage.audio_uri(run_id)
+    )
+    clips = {
+        block_id: PreviewClip(url=url, duration_s=ref.duration_s) if ref is not None and url else None
+        for block_id, ref, url in zip(block_ids, found.values(), signed[:-1], strict=True)
+    }
+    seconds = {block_id: clip.duration_s for block_id, clip in clips.items() if clip is not None}
+    failed: dict[str, int] = {}
+    if settings.voice == "ai":
+        failed = await voice_clips.failed_blocks(
+            storage, run_id, proposal, voice_clips.resolve_voice(settings.voice_id), found
+        )
+    return Preview(
+        voice=settings.voice,
+        units=review.preview_units(proposal, voice=settings.voice, fps=settings.fps, clip_seconds=seconds),
+        clips=clips,
+        failed_blocks=list(failed),
+        failure_counts=failed,
+        original_audio_url=signed[-1],
+    )
+
+
 @router.get("/runs/{run_id}", tags=["runs"])
 async def get_run(run_id: UUID, user_id: CurrentUser) -> Run:
     async with tenant_tx(user_id) as conn:
@@ -145,6 +193,7 @@ async def get_proposal(run_id: UUID, user_id: CurrentUser, storage: StorageDep) 
             choices = await review.chosen_fixes(conn, run_id) if found is not None else {}
             voice = await review.voice_mode(conn, run_id) if found is not None else None
             peaks = await review.peaks_uri(conn, run_id) if found is not None else None
+            settings = await review.voice_settings(conn, run_id)
         except review.NoProposal:
             raise not_found("proposal") from None
     if found is None:
@@ -154,7 +203,10 @@ async def get_proposal(run_id: UUID, user_id: CurrentUser, storage: StorageDep) 
     if voice is None:
         raise not_found("run")
     proposal, frames = found
-    return await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    if settings is not None:
+        view.preview = await _preview(storage, run_id, proposal, settings)
+    return view
 
 
 @router.put("/runs/{run_id}/proposal", tags=["runs"])
@@ -172,11 +224,63 @@ async def update_proposal(
         choices = await review.chosen_fixes(conn, run_id)
         voice = await review.voice_mode(conn, run_id)
         peaks = await review.peaks_uri(conn, run_id)
+        settings = await review.voice_settings(conn, run_id)
     if agent_v1 is None:
         raise not_found("proposal")
-    if voice is None:
+    if voice is None or settings is None:
         raise not_found("run")
-    return await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    view.preview = await _preview(storage, run_id, proposal, settings)
+    return view
+
+
+@router.post("/runs/{run_id}/proposal/restore", tags=["runs"])
+async def restore_proposal(
+    run_id: UUID, body: RestoreRequest, user_id: CurrentUser, storage: StorageDep
+) -> ProposalView:
+    """Undo a Fix with AI: save an earlier version's content as the new latest version."""
+    async with tenant_tx(user_id) as conn:
+        run = await lifecycle.load(conn, run_id)  # locks the run row
+        if run is None:
+            raise not_found("run")
+        with _domain_errors():
+            proposal = await review.restore_version(conn, run, body.base_version, body.version)
+        frames = await review.keyframes(conn, run)
+        agent_v1 = await review.first_version(conn, run_id)
+        choices = await review.chosen_fixes(conn, run_id)
+        voice = await review.voice_mode(conn, run_id)
+        peaks = await review.peaks_uri(conn, run_id)
+        settings = await review.voice_settings(conn, run_id)
+    if agent_v1 is None:
+        raise not_found("proposal")
+    if voice is None or settings is None:
+        raise not_found("run")
+    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    view.preview = await _preview(storage, run_id, proposal, settings)
+    return view
+
+
+@router.post("/runs/{run_id}/preview", tags=["runs"])
+async def preview_draft(
+    run_id: UUID, body: PreviewRequest, user_id: CurrentUser, storage: StorageDep
+) -> list[PreviewUnit]:
+    """Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths."""
+    async with tenant_tx(user_id) as conn:
+        run = await lifecycle.get(conn, run_id)
+        found = await review.read(conn, run_id) if run is not None else None
+        settings = await review.voice_settings(conn, run_id)
+    if found is None or settings is None:
+        raise not_found("proposal")
+    draft = found[0].model_copy(
+        update={"script": body.script, "edit_plan": body.edit_plan, "seg_contexts": body.seg_contexts}
+    )
+    seconds: dict[str, float] = {}
+    if settings.voice == "ai":
+        clips = await voice_clips.existing_clips(
+            storage, run_id, draft, voice_clips.resolve_voice(settings.voice_id)
+        )
+        seconds = {block_id: ref.duration_s for block_id, ref in clips.items() if ref is not None}
+    return review.preview_units(draft, voice=settings.voice, fps=settings.fps, clip_seconds=seconds)
 
 
 @router.post("/runs/{run_id}/approve", status_code=status.HTTP_202_ACCEPTED, tags=["runs"])
@@ -189,6 +293,53 @@ async def approve(run_id: UUID, user_id: CurrentUser, body: ApproveRequest | Non
             events = await review.approve(conn, run, body.base_version if body else None)
     await publish_all(run.id, events)
     return RunSummary(run_id=str(run.id), status="approved", stage=run.stage)
+
+
+@router.post("/runs/{run_id}/fix", status_code=status.HTTP_202_ACCEPTED, tags=["runs"])
+async def fix(run_id: UUID, user_id: CurrentUser, body: FixRequest) -> RunSummary:
+    """Fix with AI: awaiting_review -> fixing, outbox `fix:v{n}`."""
+    async with tenant_tx(user_id) as conn:
+        run = await lifecycle.load(conn, run_id)  # locks the run row
+        if run is None:
+            raise not_found("run")
+        with _domain_errors():
+            events = await review.request_fix(
+                conn,
+                run,
+                base_version=body.base_version,
+                issue_ids=body.issue_ids,
+                instruction=body.instruction,
+                span=body.span,
+            )
+    await publish_all(run.id, events)
+    return RunSummary(run_id=str(run.id), status="fixing", stage="fix")
+
+
+@router.post("/runs/{run_id}/voice/retry", status_code=status.HTTP_202_ACCEPTED, tags=["runs"])
+async def retry_voice(
+    run_id: UUID, user_id: CurrentUser, body: VoiceRetryRequest, storage: StorageDep
+) -> RunSummary:
+    """Re-enqueue the voice task for failed clips."""
+    async with tenant_tx(user_id) as conn:
+        run = await lifecycle.load(conn, run_id)  # locks the run row
+        if run is None:
+            raise not_found("run")
+        settings = await review.voice_settings(conn, run_id)
+        found = await review.latest(conn, run)
+        if found is None or settings is None:
+            raise not_found("proposal")
+        proposal = found[1]
+        failures: dict[str, int] = {}
+        if settings.voice == "ai":
+            voice_id = voice_clips.resolve_voice(settings.voice_id)
+            clips = await voice_clips.existing_clips(storage, run_id, proposal, voice_id)
+            failed = await voice_clips.failed_blocks(storage, run_id, proposal, voice_id, clips)
+            failures = {block_id: count for block_id, count in failed.items() if block_id in body.block_ids}
+        if not failures:
+            raise _conflict("no_failed_clips", "none of these blocks has a failed clip")
+        with _domain_errors():
+            await review.retry_voice(conn, run, proposal.version, failures)
+    return RunSummary(run_id=str(run.id), status=run.status, stage=run.stage)
 
 
 @router.post("/runs/{run_id}/cancel", status_code=status.HTTP_202_ACCEPTED, tags=["runs"])

@@ -140,4 +140,62 @@ describe("MediaPlayer", () => {
     fireEvent.loadedMetadata(video);
     expect(screen.getByRole("slider", { name: "Seek" })).toHaveAttribute("max", "52");
   });
+
+  it("walks the render plan: clip from 0 on the audio, output seeks map to source, flips keep position", () => {
+    const plan = [
+      {
+        pieces: [{ src: [10, 14], speed: 1, freeze_s: 0 }],
+        audio: "clip" as const,
+        block_id: "b1",
+        seconds: 4,
+      },
+      {
+        pieces: [{ src: [20, 24], speed: 2, freeze_s: 0 }],
+        audio: "silence" as const,
+        block_id: null,
+        seconds: 2,
+      },
+    ];
+    const ai = { kind: "ai" as const, clips: { b1: { url: "/clip-1.wav" } } };
+    const onTime = vi.fn();
+    const { rerender } = render(
+      <MediaPlayer
+        src="/video.mp4"
+        duration={60}
+        mode="cleaned-preview"
+        badge="Cleaned · AI voice"
+        voice={ai}
+        plan={plan}
+        onTime={onTime}
+      />,
+    );
+    const video = screen.getByLabelText("Cleaned · AI voice") as HTMLVideoElement;
+    setCurrentTime(video, 0);
+    expect(video.muted).toBe(true);
+    expect(screen.getByRole("slider", { name: "Seek" })).toHaveAttribute("max", "6");
+
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    const audio = screen.getByTestId("voice-audio") as HTMLAudioElement;
+    expect(audio.getAttribute("src")).toBe("/clip-1.wav");
+
+    fireEvent.change(screen.getByRole("slider", { name: "Seek" }), { target: { value: "5" } });
+    expect(currentTime).toBe(22);
+    expect(onTime).toHaveBeenLastCalledWith(22);
+
+    fireEvent.change(screen.getByRole("slider", { name: "Seek" }), { target: { value: "2" } });
+    rerender(
+      <MediaPlayer
+        src="/video.mp4"
+        duration={60}
+        mode="cleaned-preview"
+        badge="Cleaned · My voice"
+        voice={{ kind: "original", url: "/audio.wav" }}
+        plan={plan}
+        onTime={onTime}
+      />,
+    );
+    expect(audio.getAttribute("src")).toBe("/audio.wav");
+    expect(currentTime).toBe(12);
+    expect(screen.getByText(/^0:02 of the cleaned video/)).toBeInTheDocument();
+  });
 });

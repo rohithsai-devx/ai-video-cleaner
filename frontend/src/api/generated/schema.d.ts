@@ -123,6 +123,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fix
+         * @description Fix with AI: awaiting_review -> fixing, outbox `fix:v{n}`.
+         */
+        post: operations["fix_runs__run_id__fix_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{run_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Draft
+         * @description Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths.
+         */
+        post: operations["preview_draft_runs__run_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/proposal": {
         parameters: {
             query?: never;
@@ -141,6 +181,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/proposal/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Proposal
+         * @description Undo a Fix with AI: save an earlier version's content as the new latest version.
+         */
+        post: operations["restore_proposal_runs__run_id__proposal_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/retry": {
         parameters: {
             query?: never;
@@ -152,6 +212,26 @@ export interface paths {
         put?: never;
         /** Retry */
         post: operations["retry_runs__run_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{run_id}/voice/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Voice
+         * @description Re-enqueue the voice task for failed clips.
+         */
+        post: operations["retry_voice_runs__run_id__voice_retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -332,6 +412,11 @@ export interface components {
         /** CheckResult */
         CheckResult: {
             /**
+             * Issues
+             * @default []
+             */
+            issues: components["schemas"]["Issue"][];
+            /**
              * Message
              * @default
              */
@@ -448,10 +533,72 @@ export interface components {
             block?: components["schemas"]["BlockPatch"] | null;
             entry?: components["schemas"]["EDLEntryPatch"] | null;
         };
+        /**
+         * FixRequest
+         * @description POST /runs/{id}/fix: Fix with AI on chosen issues and/or a free-text instruction.
+         */
+        FixRequest: {
+            /**
+             * Base Version
+             * @description Version the fix starts from; dropped if no longer the latest.
+             */
+            base_version: number;
+            /** Instruction */
+            instruction?: string | null;
+            /** Issue Ids */
+            issue_ids?: string[];
+            /**
+             * Span
+             * @description Moment an instruction is about; whole video if omitted.
+             */
+            span?: [
+                number,
+                number
+            ] | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** Issue */
+        Issue: {
+            /** Check */
+            check?: string | null;
+            /**
+             * Evidence
+             * @default
+             */
+            evidence: string;
+            /**
+             * Fix
+             * @default
+             */
+            fix: string;
+            /**
+             * Issue Id
+             * @default
+             */
+            issue_id: string;
+            /** Problem */
+            problem: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "check" | "reviewer" | "user";
+            /** Span */
+            span: [
+                number,
+                number
+            ];
+            /**
+             * Structural
+             * @default false
+             */
+            structural: boolean;
+            /** Where */
+            where: string;
         };
         /** KeyframeThumb */
         KeyframeThumb: {
@@ -505,6 +652,98 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /**
+         * Preview
+         * @description What review plays: render's own plan for this version.
+         */
+        Preview: {
+            /**
+             * Clips
+             * @description Per block_id; null while the clip is still generating.
+             */
+            clips?: {
+                [key: string]: components["schemas"]["PreviewClip"] | null;
+            };
+            /**
+             * Failed Blocks
+             * @description Blocks whose voice task gave up; the UI offers Retry.
+             */
+            failed_blocks?: string[];
+            /**
+             * Failure Counts
+             * @description Failure count per block; increases when a retry fails.
+             */
+            failure_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Original Audio Url
+             * @description Signed URL of the recording's own audio (16 kHz mono).
+             */
+            original_audio_url?: string | null;
+            /** Units */
+            units: components["schemas"]["PreviewUnit"][];
+            /**
+             * Voice
+             * @enum {string}
+             */
+            voice: "original" | "ai";
+        };
+        /** PreviewClip */
+        PreviewClip: {
+            /** Duration S */
+            duration_s: number;
+            /** Url */
+            url: string;
+        };
+        /**
+         * PreviewPiece
+         * @description One source span of the picture at ``speed``, then its last frame held for ``freeze_s``.
+         */
+        PreviewPiece: {
+            /**
+             * Freeze S
+             * @default 0
+             */
+            freeze_s: number;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+        };
+        /**
+         * PreviewRequest
+         * @description POST /runs/{id}/preview: plan an unsaved draft (dry-run plan_render, no save, no TTS).
+         */
+        PreviewRequest: {
+            edit_plan: components["schemas"]["EditPlan"];
+            script: components["schemas"]["Script"];
+            /** Seg Contexts */
+            seg_contexts: components["schemas"]["SegContext"][];
+        };
+        /**
+         * PreviewUnit
+         * @description One render unit (timeline.Unit): picture pieces and the one sound over them, in output order.
+         */
+        PreviewUnit: {
+            /**
+             * Audio
+             * @enum {string}
+             */
+            audio: "source" | "clip" | "silence";
+            /** Block Id */
+            block_id?: string | null;
+            /** Pieces */
+            pieces: components["schemas"]["PreviewPiece"][];
+            /** Seconds */
+            seconds: number;
+        };
         /** Proposal */
         Proposal: {
             /** Checks */
@@ -512,6 +751,11 @@ export interface components {
             edit_plan: components["schemas"]["EditPlan"];
             /** Flags */
             flags: string[];
+            /**
+             * Issues
+             * @default []
+             */
+            issues: components["schemas"]["Issue"][];
             /** Run Id */
             run_id: string;
             script: components["schemas"]["Script"];
@@ -567,6 +811,7 @@ export interface components {
              * @default []
              */
             keyframes: components["schemas"]["KeyframeThumb"][];
+            preview?: components["schemas"]["Preview"] | null;
             proposal: components["schemas"]["Proposal"];
             /**
              * Script Lines
@@ -580,6 +825,22 @@ export interface components {
             spots: components["schemas"]["Spot"][];
             /** Waveform Url */
             waveform_url?: string | null;
+        };
+        /**
+         * RestoreRequest
+         * @description POST /runs/{id}/proposal/restore: Undo a fix by saving an earlier version as the new latest.
+         */
+        RestoreRequest: {
+            /**
+             * Base Version
+             * @description The current latest version; 409 version_conflict if stale.
+             */
+            base_version: number;
+            /**
+             * Version
+             * @description The earlier version to bring back.
+             */
+            version: number;
         };
         /** Run */
         Run: {
@@ -614,7 +875,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled";
+            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled" | "fixing";
             /** Video Id */
             video_id: string;
             /**
@@ -690,7 +951,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled";
+            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled" | "fixing";
             /**
              * Voice
              * @enum {string}
@@ -732,7 +993,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled";
+            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled" | "fixing";
         };
         /** RunSummary */
         RunSummary: {
@@ -744,7 +1005,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled";
+            status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled" | "fixing";
         };
         /** Script */
         Script: {
@@ -793,12 +1054,22 @@ export interface components {
         /** SegContext */
         SegContext: {
             /**
+             * Actions
+             * @default []
+             */
+            actions: string[];
+            /**
              * By
              * @enum {string}
              */
             by: "code" | "vlm";
             /** Cuttable */
             cuttable: boolean;
+            /**
+             * Headings
+             * @default []
+             */
+            headings: string[];
             /** Label */
             label: string;
             /** Max Dur */
@@ -1066,6 +1337,14 @@ export interface components {
             /** Sample Path */
             sample_path: string;
         };
+        /**
+         * VoiceRetryRequest
+         * @description POST /runs/{id}/voice/retry: re-enqueue the voice task for blocks whose clip failed.
+         */
+        VoiceRetryRequest: {
+            /** Block Ids */
+            block_ids: string[];
+        };
     };
     responses: never;
     parameters: never;
@@ -1296,6 +1575,76 @@ export interface operations {
             };
         };
     };
+    fix_runs__run_id__fix_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_draft_runs__run_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewUnit"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_proposal_runs__run_id__proposal_get: {
         parameters: {
             query?: never;
@@ -1362,6 +1711,41 @@ export interface operations {
             };
         };
     };
+    restore_proposal_runs__run_id__proposal_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     retry_runs__run_id__retry_post: {
         parameters: {
             query?: never;
@@ -1372,6 +1756,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_voice_runs__run_id__voice_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceRetryRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

@@ -21,14 +21,16 @@ from uuid import UUID
 from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import Keyframe, PreprocessResult, Proposal, Word
 from app.pipeline.segment import segment
-from app.pipeline.timeline import Unit, narrated_units, original_units
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
+from app.runs.timeline import Unit, plan_render
+from app.runs.voice_clips import ClipRef, clip_uri, failure_marker, read_clip, sidecar
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.storage import GcsStorage
 
 # Same budget as the graph's RetryPolicy: three attempts, then the error fails the stage.
 _SPEAK_ATTEMPTS = 3
+_SPEAK_BACKOFF_S = 0.5  # then 1 s: three tries with backoff
 Speaker = Callable[[str], tuple[bytes, float]]
 Transcriber = Callable[[Path], list[Word]]
 
@@ -73,17 +75,6 @@ class Sample:
 class WaveformPeaks(TypedDict):
     rate: int
     peaks: list[float]
-
-
-def plan_render(
-    proposal: Proposal, *, voice: VoiceMode, fps: float, clip_seconds: Mapping[str, float] | None = None
-) -> list[Unit]:
-    """The units to stitch: the agent's kept spans paired with the sound that plays over them."""
-    entries = proposal.edit_plan.entries
-    if voice == "ai":
-        clips = clip_seconds or {block.block_id: block.est_dur for block in proposal.script.blocks}
-        return narrated_units(entries, proposal.seg_contexts, clips, fps)
-    return original_units(entries, proposal.transcript_ctx.drops, fps)
 
 
 async def probe(path: Path) -> Probe:
@@ -184,6 +175,57 @@ def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
     return {"rate": rate, "peaks": peaks}
 
 
+async def ensure_clips(
+    storage: GcsStorage,
+    run_id: UUID,
+    proposal: Proposal,
+    *,
+    voice_id: str,
+    speaker: Speaker,
+    record_failures: bool = False,
+) -> dict[str, ClipRef]:
+    """Synthesize only the blocks whose clip is missing. Wav first, then the sidecar that marks it done.
+
+    ``record_failures`` (the review voice task): a block whose speech still fails after its three
+    tries gets a failure marker next to its clip key and the next block goes on; preview lists it in
+    ``failed_blocks``. Render leaves it off, so a missing clip fails the render as before.
+    """
+    failed: list[ProviderError] = []
+    clips: dict[str, ClipRef] = {}
+    by_text: dict[str, ClipRef] = {}
+    for block in proposal.script.blocks:
+        uri = clip_uri(storage, run_id, voice_id, block.text)
+        ref = by_text.get(uri) or await read_clip(storage, uri)
+        if ref is None:
+            try:
+                wav, duration = await _speak(speaker, block.text)
+            except ProviderError as exc:
+                if not record_failures:
+                    raise
+                failed.append(exc)
+                await _mark_failed(storage, uri, exc)
+                continue
+            await storage.put(uri, wav, "audio/wav")
+            await storage.put(sidecar(uri), json.dumps({"duration_s": duration}).encode(), "application/json")
+            ref = ClipRef(uri=uri, duration_s=duration)
+        by_text[uri] = ref
+        clips[block.block_id] = ref
+    if failed:
+        raise failed[0]
+    return clips
+
+
+async def _mark_failed(storage: GcsStorage, uri: str, exc: ProviderError) -> None:
+    """Count failures in the marker, so a retry after a new failure gets a distinct task id."""
+    marker = failure_marker(uri)
+    count = 0
+    if await storage.exists(marker):
+        raw = await asyncio.to_thread(storage.download_bytes, marker)
+        count = int(json.loads(raw).get("failures", 0))
+    body = {"failures": count + 1, "retryable": exc.retryable}
+    await storage.put(marker, json.dumps(body).encode(), "application/json")
+
+
 async def render(
     storage: GcsStorage,
     run: RunRef,
@@ -192,27 +234,23 @@ async def render(
     *,
     voice: VoiceMode,
     speaker: Speaker | None = None,
+    voice_id: str = "",
 ) -> None:
     if voice == "ai" and speaker is None:
         raise ProviderError("speaker is not configured for the AI voice render", retryable=False)
-    clips: list[tuple[str, bytes, float]] = []
+    clips: dict[str, ClipRef] = {}
     if voice == "ai" and speaker is not None:
-        for block in proposal.script.blocks:
-            wav, duration = await _speak(speaker, block.text)
-            clips.append((block.block_id, wav, duration))
+        # Clips made at review are reused; only missing ones call TTS. They land before final.mp4.
+        clips = await ensure_clips(storage, run.id, proposal, voice_id=voice_id, speaker=speaker)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         mezz = work / "mezz.mp4"
         await storage.download_to(storage.mezz_uri(run.id), mezz)
         audio_inputs: dict[str, Path] = {}
         if voice == "ai":
-            for index, (block_id, wav, _duration) in enumerate(clips):
+            for index, (block_id, ref) in enumerate(clips.items()):
                 path = work / f"block-{index}.wav"
-                await asyncio.to_thread(path.write_bytes, wav)
-                # The block clip lands before final.mp4 so a retry overwrites a fixed key.
-                await storage.upload_file(
-                    _voice_uri(storage, run.id, proposal.version, block_id), path, "audio/wav"
-                )
+                await storage.download_to(ref.uri, path)
                 audio_inputs[block_id] = path
         else:
             source = work / "audio.wav"
@@ -223,7 +261,7 @@ async def render(
             proposal,
             voice=voice,
             fps=fps,
-            clip_seconds={block_id: seconds for block_id, _wav, seconds in clips},
+            clip_seconds={block_id: ref.duration_s for block_id, ref in clips.items()},
         )
         out = work / "final.mp4"
         await _encode(mezz, audio_inputs, units, out, fps)
@@ -235,7 +273,9 @@ async def render(
 
 async def _speak(speaker: Speaker, text: str) -> tuple[bytes, float]:
     error: ProviderError | None = None
-    for _attempt in range(_SPEAK_ATTEMPTS):
+    for attempt in range(_SPEAK_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(_SPEAK_BACKOFF_S * 2 ** (attempt - 1))
         try:
             return await asyncio.to_thread(speaker, text)
         except ProviderError as exc:
@@ -244,11 +284,6 @@ async def _speak(speaker: Speaker, text: str) -> tuple[bytes, float]:
             error = exc
     assert error is not None
     raise error
-
-
-def _voice_uri(storage: GcsStorage, run_id: UUID, version: int, block_id: str) -> str:
-    folder = storage.output_uri(run_id, version).removesuffix("final.mp4")
-    return f"{folder}voice/{block_id}.wav"
 
 
 async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:

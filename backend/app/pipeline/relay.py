@@ -74,6 +74,8 @@ async def claim(relay: Conn, limit: int, queues: tuple[str, ...] | None = None) 
                         run_id=r["run_id"],
                         workspace_id=r["workspace_id"],
                         attempt=_payload_attempt(r["payload"]),
+                        stage=r["payload"].get("stage"),
+                        payload=dict(r["payload"]),
                     ),
                 )
             )

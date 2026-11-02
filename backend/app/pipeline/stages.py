@@ -21,10 +21,12 @@ the run is auto and the proposal was accepted, otherwise awaiting_review), post-
 import dataclasses
 import logging
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from app.contracts.agent_loop import Issue
 from app.contracts.enums import RunStatus, VoiceMode
 from app.contracts.events import RunDoneEvent, RunFailedEvent, RunProposalReadyEvent
 from app.contracts.pipeline import FixOptions, PreprocessResult, Proposal
@@ -67,6 +69,8 @@ class Task:
     run_id: UUID
     workspace_id: UUID
     attempt: int
+    stage: str | None = None  # payload "stage"; "voice" on post-io makes review clips, otherwise render
+    payload: dict[str, Any] = dataclasses.field(default_factory=dict[str, Any])  # the outbox payload
 
 
 async def handle(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]:
@@ -74,8 +78,12 @@ async def handle(task: Task, engines: Engines, storage: GcsStorage) -> list[Even
     try:
         if task.queue == "pre-cpu":
             return await _preprocess(task, engines)
+        if task.queue == "post-io" and task.stage == "voice":
+            return await _voice_clips(task, engines)
         if task.queue == "post-io":
             return await _postprocess(task, engines, storage)
+        if task.queue == "agent" and task.stage == "fix":
+            return await _fix(task, engines)
         if task.queue == "agent":
             return await _agent(task, engines)
         log.info("no pipeline stage for queue %s (task %s)", task.queue, task.task_id)
@@ -258,10 +266,12 @@ async def _agent(task: Task, engines: Engines) -> list[Event]:
         run = await _still(conn, task, "agent_running")
         if run is None:
             return []
-        return await _save_agent_output(conn, run, out)
+        return await _save_agent_output(conn, run, out, voice=voice)
 
 
-async def _save_agent_output(conn: Conn, run: RunRef, out: AgentOutput) -> list[Event]:
+async def _save_agent_output(
+    conn: Conn, run: RunRef, out: AgentOutput, *, voice: VoiceMode = "original"
+) -> list[Event]:
     # v1 is idempotent: a replayed agent task re-saves it as a no-op
     await conn.execute(
         "insert into proposals (workspace_id, run_id, version, source, script, edit_plan, seg_contexts,"
@@ -293,7 +303,90 @@ async def _save_agent_output(conn: Conn, run: RunRef, out: AgentOutput) -> list[
         events += await lifecycle.advance(conn, run, "approved", stage="approved")
     else:
         events += await lifecycle.advance(conn, run, "awaiting_review", stage="review")
+        if voice == "ai":  # auto-approved runs skip it: render makes the clips
+            await review.enqueue_voice(conn, run, 1)
     return events
+
+
+_FIX_FAILED = "Fix with AI couldn't improve this version, so nothing changed. You can try again."
+
+
+async def _fix(task: Task, engines: Engines) -> list[Event]:
+    """Fix with AI: fixing -> awaiting_review with version n+1, or n unchanged.
+
+    Same three beats as the agent stage: read in one transaction, run the graph with no connection
+    held, save and advance in a second. A terminal provider error fails the run; any other failure
+    keeps the base version and reports a plain error.
+    """
+    base_version = int(task.payload.get("base_version", 0))
+    async with worker_tx(task.workspace_id) as conn:
+        run = await _gate(conn, task, "fixing", "fixing")
+        if run is None:
+            return []
+        latest = await review.latest(conn, run)
+        if latest is None or latest[1].version != base_version:
+            # A fix whose base is no longer the latest is dropped.
+            return await lifecycle.advance(conn, run, "awaiting_review", stage="review")
+        base = latest[1]
+        pre = await _pre_result(conn, run.id)
+        voice = await _voice(conn, run.id)
+        fix_options = await _fix_options(conn, run.id)
+    issues: list[Issue] = []
+    try:
+        issues = review.fix_issues(base, task.payload, pre.duration)
+        out = await engines.fix(run, pre, base, issues, voice=voice, fix_options=fix_options)
+        failure = None
+    except ProviderError as exc:
+        if not exc.retryable:
+            raise  # terminal: _fail moves fixing -> failed
+        out, failure = None, exc
+    except Exception as exc:  # noqa: BLE001 - a failed fix keeps the base version
+        log.warning("fix failed for run %s (task %s)", task.run_id, task.task_id, exc_info=True)
+        out, failure = None, exc
+    async with worker_tx(task.workspace_id) as conn:
+        run = await _still(conn, task, "fixing")
+        if run is None:
+            return []
+        if out is not None and failure is None:
+            saved = await review.save_fix(conn, run, base, out, issues)
+            if saved is not None:
+                events = await lifecycle.advance(conn, run, "awaiting_review", stage="review")
+                if voice == "ai":
+                    await review.enqueue_voice(conn, run, saved.version)
+                return [
+                    (
+                        "run.proposal_ready",
+                        RunProposalReadyEvent(version=saved.version, flags=saved.flags, auto_approved=False),
+                    ),
+                    *events,
+                ]
+        events = await lifecycle.advance(conn, run, "awaiting_review", stage="review")
+        return [
+            ("run.fix_failed", RunFailedEvent(stage="fix", message=_FIX_FAILED, retryable=True)),
+            *events,
+        ]
+
+
+async def _voice_clips(task: Task, engines: Engines) -> list[Event]:
+    """Review clips for the latest version, also while a fix runs (the preview keeps playing it).
+
+    Never fails the run: render makes any clip still missing.
+    """
+    try:
+        async with worker_tx(task.workspace_id) as conn:
+            run = await lifecycle.load(conn, task.run_id)
+            if run is None or run.attempt != task.attempt or run.status not in ("awaiting_review", "fixing"):
+                return []
+            if await _voice(conn, run.id) != "ai":
+                return []
+            proposal = await _latest_proposal(conn, run)
+            voice_id = await _voice_id(conn, run.id)
+        await engines.voice(run, proposal, voice_id=voice_id)  # no connection held during TTS
+    except Exception:
+        log.exception(
+            "voice clips failed for run %s (task %s); render will make them", task.run_id, task.task_id
+        )
+    return []
 
 
 async def _latest_proposal(conn: Conn, run: RunRef) -> Proposal:

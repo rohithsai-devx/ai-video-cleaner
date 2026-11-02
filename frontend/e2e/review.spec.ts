@@ -124,9 +124,9 @@ test("review follows the playhead, switches sources, saves decisions, and render
   await page.getByRole("button", { name: "Billing page, 1:05 to 2:40" }).click();
   const nowBar = page.getByText("Now", { exact: true }).locator("..");
   await expect(nowBar).toContainText("1:05");
-  await page.getByText("Original", { exact: true }).click();
+  await page.getByText("Full recording", { exact: true }).click();
   await expect(nowBar).toContainText("1:05");
-  await expect(page.getByLabel("Original · AI voice")).toHaveAttribute(
+  await expect(page.getByLabel("Full recording · My voice")).toHaveAttribute(
     "src",
     "/fixture/original.mp4",
   );
@@ -163,4 +163,184 @@ test("player buttons show their icons at full size", async ({ page }) => {
     // An 18px icon squeezed by leftover button padding renders 2–4px wide.
     expect(box?.width, label).toBeGreaterThanOrEqual(18);
   }
+});
+
+test("AI voice plays its clip over a muted video; My voice switches to the original audio", async ({
+  page,
+}) => {
+  await openReview(page);
+  const first = demo.script_lines[0];
+  if (!first) throw new Error("fixture has no script lines");
+  const preview = {
+    voice: "ai",
+    units: [
+      {
+        pieces: [{ src: [0, 60], speed: 1, freeze_s: 0 }],
+        audio: "clip",
+        block_id: first.block_id,
+        seconds: 60,
+      },
+    ],
+    clips: { [first.block_id]: { url: "/fixture/clip-1.wav", duration_s: 60 } },
+    failed_blocks: [],
+    original_audio_url: "/fixture/audio.wav",
+  };
+  const view = { ...structuredClone(demo), preview };
+  await page.route(`**/api/runs/${RUN_ID}/proposal`, async (route) => {
+    if (route.request().method() === "PUT") {
+      view.proposal.script = route.request().postDataJSON().script;
+      view.proposal.version += 1;
+      view.preview.clips[first.block_id]!.url = "/fixture/clip-new.wav";
+    }
+    await fulfillJson(route, view);
+  });
+  await page.route(`**/api/runs/${RUN_ID}/preview`, (route) => fulfillJson(route, preview.units));
+  await page.route("**/fixture/*.wav", (route) =>
+    route.fulfill({ status: 200, contentType: "audio/wav", body: "" }),
+  );
+  await page.reload();
+  await expect(page.getByText("Post-upload review demo")).toBeVisible();
+
+  await expect(page.getByLabel("Cleaned · AI voice")).toHaveJSProperty("muted", true);
+  const audio = page.getByTestId("voice-audio");
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(audio).toHaveAttribute("src", "/fixture/clip-1.wav");
+  await page.getByText("My voice", { exact: true }).click();
+  await expect(page.getByLabel("Cleaned · My voice")).toHaveJSProperty("muted", true);
+  await expect(audio).toHaveAttribute("src", "/fixture/audio.wav");
+
+  await page.getByText("AI voice", { exact: true }).click();
+  await page.getByRole("tab", { name: "Script", exact: true }).click();
+  await page.getByRole("textbox").first().fill("A new narration line.");
+  await page.getByRole("button", { name: "Save edits" }).click();
+  await expect(page.getByText(`Saved as version ${view.proposal.version}.`)).toBeVisible();
+  await expect(audio).toHaveAttribute("src", "/fixture/clip-new.wav");
+});
+
+test("a failed voice retry is polled until its new clip is ready", async ({ page }) => {
+  await openReview(page);
+  const block = demo.script_lines[0]!;
+  let retrying = false;
+  let reads = 0;
+  await page.route(`**/api/runs/${RUN_ID}/proposal`, async (route) => {
+    if (retrying) reads += 1;
+    const ready = reads >= 3;
+    await fulfillJson(route, {
+      ...demo,
+      preview: {
+        voice: "ai",
+        units: [
+          {
+            pieces: [{ src: [0, 60], speed: 1, freeze_s: 0 }],
+            audio: "clip",
+            block_id: block.block_id,
+            seconds: 60,
+          },
+        ],
+        clips: { [block.block_id]: ready ? { url: "/fixture/retried.wav", duration_s: 60 } : null },
+        failed_blocks: ready ? [] : [block.block_id],
+        failure_counts: ready ? {} : { [block.block_id]: 1 },
+        original_audio_url: "/fixture/audio.wav",
+      },
+    });
+  });
+  await page.route(`**/api/runs/${RUN_ID}/voice/retry`, async (route) => {
+    retrying = true;
+    await fulfillJson(route, {}, 202);
+  });
+  await page.route("**/fixture/*.wav", (route) =>
+    route.fulfill({ status: 200, contentType: "audio/wav", body: "" }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByTestId("voice-audio")).toHaveAttribute("src", "/fixture/retried.wav", {
+    timeout: 10_000,
+  });
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+});
+
+test("an issue card seeks, Fix with AI shows progress and lands on the new version with Undo", async ({
+  page,
+}) => {
+  const { run } = await openReview(page);
+  const issue = {
+    issue_id: "iss-e2e-1",
+    where: "block:b-e2e",
+    span: [10.04, 24.2],
+    problem: "The narration runs 3.14159 s past this screen.",
+    evidence: "est_dur=9.83",
+    fix: "Shorten the line.",
+    source: "check",
+    check: "narration_fits_window",
+    structural: false,
+  };
+  const before = structuredClone(demo);
+  before.proposal.run_id = RUN_ID;
+  before.proposal.issues = [issue as components["schemas"]["Issue"]];
+  const after = structuredClone(before);
+  after.proposal.version = before.proposal.version + 1;
+  after.proposal.issues = [];
+  let landed = false;
+  let fixBody: unknown = null;
+
+  await page.route(`**/api/runs/${RUN_ID}/proposal`, (route) =>
+    fulfillJson(route, landed ? after : before),
+  );
+  await page.route(`**/api/runs/${RUN_ID}/fix`, async (route) => {
+    fixBody = route.request().postDataJSON();
+    run.status = "fixing";
+    await fulfillJson(route, {}, 202);
+  });
+  await page.route(`**/api/runs/${RUN_ID}`, async (route) => {
+    if (run.status === "fixing") {
+      await fulfillJson(route, run);
+      run.status = "awaiting_review";
+      landed = true;
+      return;
+    }
+    await fulfillJson(route, run);
+  });
+  await page.reload();
+  await expect(page.getByText("Post-upload review demo")).toBeVisible();
+
+  const cards = page.getByRole("region", { name: "Problems to fix" });
+  await expect(cards).toContainText("0:10-0:24");
+  await expect(cards).toContainText("The narration runs 3.1 s past this screen.");
+  await expect(cards).not.toContainText("iss-e2e-1");
+  await expect(cards).not.toContainText("narration_fits_window");
+  await expect(page.getByRole("button", { name: "Render video" })).toBeDisabled();
+  await expect(page.getByText("1 problem blocks rendering. Fix them from the cards")).toBeVisible();
+
+  await cards.getByRole("button", { name: /^0:10-0:24/ }).click();
+  await expect(page.getByText(/^0:10$/).first()).toBeVisible();
+
+  await cards.getByRole("button", { name: "Fix with AI: 0:10-0:24" }).click();
+  await expect(page.getByText("Fixing… The preview keeps playing this version.")).toBeVisible();
+  expect(fixBody).toMatchObject({
+    base_version: before.proposal.version,
+    issue_ids: ["iss-e2e-1"],
+  });
+
+  await expect(page.getByText(`Fixed by AI as version ${after.proposal.version}.`)).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(page.getByText(`Version ${after.proposal.version}`, { exact: true })).toBeVisible();
+
+  // Undo restores the base version server-side (a fix changes fields a hand edit may not).
+  let restoreBody: unknown = null;
+  const restored = structuredClone(before);
+  restored.proposal.version = after.proposal.version + 1;
+  await page.route(`**/api/runs/${RUN_ID}/proposal/restore`, async (route) => {
+    restoreBody = route.request().postDataJSON();
+    await fulfillJson(route, restored);
+  });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(
+    page.getByText(`Went back. Saved as version ${restored.proposal.version}.`),
+  ).toBeVisible();
+  expect(restoreBody).toEqual({
+    base_version: after.proposal.version,
+    version: before.proposal.version,
+  });
 });

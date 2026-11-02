@@ -8,6 +8,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from app.contracts.agent_loop import Issue
 from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import (
     CheckResult,
@@ -46,6 +47,19 @@ class Engines(Protocol):
         fix_options: FixOptions | None = None,
     ) -> AgentOutput: ...
 
+    async def fix(
+        self,
+        run: RunRef,
+        pre: PreprocessResult,
+        proposal: Proposal,
+        issues: list[Issue],
+        *,
+        voice: VoiceMode = "original",
+        fix_options: FixOptions | None = None,
+    ) -> AgentOutput:
+        """Fix with AI: revise the stored proposal for these issues."""
+        ...
+
     async def render(
         self,
         run: RunRef,
@@ -55,3 +69,5 @@ class Engines(Protocol):
         voice: VoiceMode = "original",
         voice_id: str | None = None,
     ) -> None: ...
+
+    async def voice(self, run: RunRef, proposal: Proposal, *, voice_id: str | None = None) -> None: ...

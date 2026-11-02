@@ -1,11 +1,20 @@
 "use client";
 
 import { FastForward, Pause, Play, Rewind } from "@phosphor-icons/react";
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { formatClock, formatRate } from "@/lib/clock";
 import { outputLength, toOutputTime, toSourceTime, type PlayerSegment } from "@/lib/cut-map";
 import { Button } from "./button";
 import { cx } from "./cx";
+import {
+  audioCue,
+  buildWalk,
+  locate,
+  sourceToOutput,
+  type WalkCue,
+  type WalkInputUnit,
+  type WalkVoice,
+} from "./preview-walk";
 
 export type PlayerProps = {
   src: string;
@@ -17,7 +26,39 @@ export type PlayerProps = {
   onTime?: (t: number) => void;
   /** A controlled seek in source time. Pass a new object per request, so the same time can seek twice. */
   seekTo?: { time: number };
+  /** When set, the video is muted and this voice plays from one audio element. */
+  voice?: PlayerVoice;
+  /**
+   * The render plan (`preview.units`). When set, the cleaned preview walks it in output time
+   * instead of skipping removed spans; Full recording ignores it.
+   */
+  plan?: WalkInputUnit[];
 };
+
+export type PlayerVoice = WalkVoice;
+
+/** Point the audio element at the cue; `force` re-seeks (unit boundaries), else drift over 0.3 s. */
+function syncAudio(audio: HTMLAudioElement, cue: WalkCue | null, playing: boolean, force = false) {
+  if (!cue) {
+    if (!audio.paused) audio.pause();
+    return;
+  }
+  if (audio.dataset.cue !== cue.url) {
+    audio.dataset.cue = cue.url;
+    audio.src = cue.url;
+    audio.currentTime = cue.offset;
+  } else if (force || Math.abs(audio.currentTime - cue.offset) > 0.3) {
+    audio.currentTime = cue.offset;
+  }
+  audio.playbackRate = cue.rate;
+  if (playing && audio.paused) void audio.play().catch(() => undefined);
+  if (!playing && !audio.paused) audio.pause();
+}
+
+/** The user's own audio follows the picture in source time (Full recording, or no plan yet). */
+function sourceCue(voice: PlayerVoice, time: number, rate: number): WalkCue | null {
+  return voice.kind === "original" && voice.url ? { url: voice.url, offset: time, rate } : null;
+}
 
 function clamp(value: number, maximum: number): number {
   return Math.min(maximum, Math.max(0, Number.isFinite(value) ? value : 0));
@@ -48,8 +89,11 @@ export function MediaPlayer({
   badge,
   onTime,
   seekTo,
+  voice,
+  plan,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const lastSeek = useRef<{ src: string; duration: number; request?: { time: number } }>({
     src,
     duration: givenDuration,
@@ -58,15 +102,77 @@ export function MediaPlayer({
   const [playing, setPlaying] = useState(false);
   const [fileDuration, setFileDuration] = useState<{ src: string; seconds: number }>();
   const isCleanedPreview = mode === "cleaned-preview";
+  const walk = useMemo(
+    () => (isCleanedPreview && plan && plan.length > 0 ? buildWalk(plan) : null),
+    [isCleanedPreview, plan],
+  );
+  const [outTime, setOutTime] = useState(0);
+  const outRef = useRef(0);
+  const appliedRef = useRef<{ unit: number; piece: number } | null>(null);
+  const live = useRef({ walk, voice, playing, onTime });
+  useEffect(() => {
+    live.current = { walk, voice, playing, onTime };
+  });
+
+  /** Put picture and voice where the output clock says; `hard` re-seeks both. */
+  function stepWalk(hard: boolean) {
+    const { walk: current, voice: currentVoice, playing: isPlaying } = live.current;
+    const video = videoRef.current;
+    const position = current ? locate(current, outRef.current) : null;
+    if (!current || !position || !video) return;
+    const before = appliedRef.current;
+    const unitChanged = hard || !before || before.unit !== position.unit;
+    const pieceChanged = unitChanged || before?.piece !== position.piece;
+    appliedRef.current = { unit: position.unit, piece: position.piece };
+    if (position.holding) {
+      if (!video.paused) video.pause();
+      if (Math.abs(video.currentTime - position.sourceTime) > 0.05) {
+        video.currentTime = position.sourceTime;
+      }
+    } else {
+      video.playbackRate = position.speed;
+      if (pieceChanged || Math.abs(video.currentTime - position.sourceTime) > 0.3) {
+        video.currentTime = position.sourceTime;
+      }
+      if (isPlaying && video.paused) void video.play().catch(() => undefined);
+      if (!isPlaying && !video.paused) video.pause();
+    }
+    const audio = audioRef.current;
+    if (audio && currentVoice) {
+      syncAudio(audio, audioCue(current, position, currentVoice), isPlaying, unitChanged);
+    }
+    setSourceTime(position.sourceTime);
+    setOutTime(outRef.current);
+    live.current.onTime?.(position.sourceTime);
+  }
   // A played file knows its own length; the given duration covers the time before metadata loads.
   const duration =
     mode === "file" && fileDuration?.src === src ? fileDuration.seconds : givenDuration;
-  const displayDuration = isCleanedPreview ? outputLength(duration, segments) : duration;
-  const displayTime = isCleanedPreview ? toOutputTime(sourceTime, segments) : sourceTime;
-  const activeSpeed = isCleanedPreview ? speedAt(sourceTime, segments) : undefined;
+  const displayDuration = walk
+    ? walk.total
+    : isCleanedPreview
+      ? outputLength(duration, segments)
+      : duration;
+  const displayTime = walk
+    ? outTime
+    : isCleanedPreview
+      ? toOutputTime(sourceTime, segments)
+      : sourceTime;
+  const walkSpeed = walk ? locate(walk, outTime)?.speed : undefined;
+  const activeSpeed = walk
+    ? walkSpeed && walkSpeed !== 1
+      ? { speed: walkSpeed }
+      : undefined
+    : isCleanedPreview
+      ? speedAt(sourceTime, segments)
+      : undefined;
   const activeRemoved = mode === "file" ? removedAt(sourceTime, segments) : undefined;
 
   function seekSource(time: number) {
+    if (walk) {
+      seekDisplay(sourceToOutput(walk, time));
+      return;
+    }
     const video = videoRef.current;
     const next = clamp(time, duration);
     if (video) video.currentTime = next;
@@ -77,6 +183,11 @@ export function MediaPlayer({
 
   function seekDisplay(time: number) {
     const bounded = clamp(time, displayDuration);
+    if (walk) {
+      outRef.current = bounded;
+      stepWalk(true);
+      return;
+    }
     seekSource(isCleanedPreview ? toSourceTime(bounded, segments) : bounded);
   }
 
@@ -87,6 +198,11 @@ export function MediaPlayer({
   function togglePlayback() {
     const video = videoRef.current;
     if (!video) return;
+    if (walk) {
+      if (!playing && outRef.current >= walk.total) outRef.current = 0;
+      setPlaying(!playing);
+      return;
+    }
     if (playing) {
       video.pause();
       setPlaying(false);
@@ -113,6 +229,18 @@ export function MediaPlayer({
     seekDisplay(Number(event.currentTarget.value));
   }
 
+  /** A seek requested by the parent, in source time. */
+  function applySeek(time: number) {
+    if (walk) {
+      outRef.current = sourceToOutput(walk, time);
+      stepWalk(true);
+      return;
+    }
+    if (videoRef.current) videoRef.current.currentTime = time;
+    setSourceTime(time);
+    onTime?.(time);
+  }
+
   useEffect(() => {
     if (seekTo === undefined) {
       lastSeek.current = { src, duration };
@@ -126,15 +254,40 @@ export function MediaPlayer({
       return;
     }
     lastSeek.current = { src, duration, request: seekTo };
-    const time = clamp(seekTo.time, duration);
-    if (videoRef.current) videoRef.current.currentTime = time;
-    setSourceTime(time);
-    onTime?.(time);
-  }, [seekTo, src, duration, onTime]);
+    applySeek(clamp(seekTo.time, duration));
+    // applySeek reads the current walk; walk is a dependency so a new plan re-maps the seek
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seekTo, src, duration, onTime, walk]);
+
+  // A new plan (mode switch or draft edit) keeps the picture where it is; voice flips keep output time.
+  useEffect(() => {
+    if (!walk) return;
+    outRef.current = sourceToOutput(walk, videoRef.current?.currentTime ?? 0);
+    appliedRef.current = null;
+    stepWalk(true);
+  }, [walk]);
+
+  useEffect(() => {
+    if (walk) stepWalk(true);
+  }, [voice, playing, walk]);
+
+  // The output clock: wall time drives the walk; picture and voice are corrected to it.
+  useEffect(() => {
+    if (!walk || !playing) return;
+    let last = performance.now();
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      outRef.current = Math.min(walk.total, outRef.current + (now - last) / 1000);
+      last = now;
+      if (outRef.current >= walk.total) setPlaying(false);
+      stepWalk(false);
+    }, 40);
+    return () => window.clearInterval(id);
+  }, [walk, playing]);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || walk) return;
     if (!isCleanedPreview) video.playbackRate = 1;
     const update = () => {
       let time = video.currentTime;
@@ -151,9 +304,15 @@ export function MediaPlayer({
       }
       setSourceTime(time);
       onTime?.(time);
+      const audio = audioRef.current;
+      if (audio && voice) {
+        syncAudio(audio, sourceCue(voice, time, video.playbackRate), !video.paused);
+      }
     };
     video.addEventListener("timeupdate", update);
     video.addEventListener("seeked", update);
+    video.addEventListener("play", update);
+    video.addEventListener("pause", update);
 
     let frameId: number | undefined;
     if ("requestVideoFrameCallback" in video) {
@@ -166,13 +325,26 @@ export function MediaPlayer({
     return () => {
       video.removeEventListener("timeupdate", update);
       video.removeEventListener("seeked", update);
+      video.removeEventListener("play", update);
+      video.removeEventListener("pause", update);
       if (frameId !== undefined) video.cancelVideoFrameCallback(frameId);
     };
-  }, [mode, segments, onTime, duration, isCleanedPreview]);
+    // a new voice (the switch flipped) re-cues at the same position
+  }, [mode, segments, onTime, duration, isCleanedPreview, voice, walk]);
 
-  const hint = isCleanedPreview
-    ? "of the cleaned video · skips removed parts"
-    : "of your original recording";
+  // Cue the voice when it changes (switch flipped) or play/pause is pressed, without waiting for a frame.
+  useEffect(() => {
+    const audio = audioRef.current;
+    const video = videoRef.current;
+    if (!audio || !video || !voice || walk) return;
+    syncAudio(audio, sourceCue(voice, video.currentTime, video.playbackRate), playing);
+  }, [voice, playing, walk]);
+
+  const hint = walk
+    ? "of the cleaned video"
+    : isCleanedPreview
+      ? "of the cleaned video · skips removed parts"
+      : "of your original recording";
 
   return (
     <section aria-label="Video preview" className="flex flex-col gap-3">
@@ -181,18 +353,21 @@ export function MediaPlayer({
           ref={videoRef}
           aria-label={badge ?? "Video player"}
           src={src}
+          muted={voice !== undefined}
           tabIndex={0}
           preload="metadata"
           className="size-full object-contain focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white"
           onKeyDown={handleVideoKeyDown}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
+          // The walk pauses the video for held frames, so only the output clock owns `playing` there.
+          onPlay={walk ? undefined : () => setPlaying(true)}
+          onPause={walk ? undefined : () => setPlaying(false)}
+          onEnded={walk ? undefined : () => setPlaying(false)}
           onLoadedMetadata={(event) => {
             const seconds = event.currentTarget.duration;
             if (Number.isFinite(seconds) && seconds > 0) setFileDuration({ src, seconds });
           }}
         />
+        {voice ? <audio ref={audioRef} data-testid="voice-audio" preload="auto" /> : null}
         {badge ? (
           <span className="pointer-events-none absolute left-3 top-3 rounded-lg bg-ink/75 px-2.5 py-1 text-xs font-medium text-white">
             {badge}
@@ -288,9 +463,11 @@ export function MediaPlayer({
           )}
         />
         {chapters.map((chapter) => {
-          const chapterTime = isCleanedPreview
-            ? toOutputTime(chapter.start, segments)
-            : chapter.start;
+          const chapterTime = walk
+            ? sourceToOutput(walk, chapter.start)
+            : isCleanedPreview
+              ? toOutputTime(chapter.start, segments)
+              : chapter.start;
           return (
             <button
               key={`${chapter.title}-${chapter.start}`}

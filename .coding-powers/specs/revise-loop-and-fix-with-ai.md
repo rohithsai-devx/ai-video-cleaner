@@ -188,8 +188,9 @@ def review(state, runtime, node):
 - **Run state during a fix:** new run status `fixing` (`awaiting_review → fixing → awaiting_review`,
   and `fixing → failed` on a terminal error) added to the enum and the `run_transitions` trigger
   by migration. While `fixing`, approve and manual edits are refused (409); the review screen shows
-  "Fixing…". The fix task id uses stage `fix:v{base_version}` so repeated fixes in one run attempt
-  are distinct; it uses the existing `agent` queue. A fix whose `base_version` is no longer the
+  "Fixing…". The fix task id uses stage `fix:v{base_version}:{request}` (a per-request nonce, added at build
+  time: a failed fix leaves the same base version, and a reused id would be dropped by the outbox's unique
+  `task_id`) so repeated fixes in one run attempt are distinct; it uses the existing `agent` queue. A fix whose `base_version` is no longer the
   latest is dropped.
 - **Packet location:** `build_packet` / `render_scenes` live in `backend/app/runs/packet.py` (the
   agent already imports `app.runs`), so the review API's re-checks can build issue evidence too.

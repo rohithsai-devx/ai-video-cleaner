@@ -1,40 +1,44 @@
 {
-  "schemaVersion": 2,
-  "source": {
-    "commit": "4ea149ff401dc017603e19612f7c21ef00e0dda6",
-    "dirty": false,
-    "statusHash": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c",
-    "verifiedAt": "2026-11-01T19:29:54.041Z"
-  },
-  "active": {
-    "task": "Real inputs and simplification (DC1-DC5): traces, real STT, chat decider, freeze-surface cut, indirection collapse.",
-    "spec": "docs/plan/real-inputs-and-simplification.md",
-    "decisions": [
-      "DC1 STT factory (Whisper now, ElevenLabs wired)",
-      "DC2 Laya deleted, chat decider",
-      "DC3 provider_calls recorder",
-      "DC4 speed kept, freeze surface cut, _fit fallback kept",
-      "DC5 MediaEngines collapsed to agent/run.py"
-    ],
-    "blockers": [],
-    "nextAction": "Dispatch lane A stage A1 (DC3 recorder), then A2 (DC1 STT) sequentially; gate each with ruff+check_layout+pyright. Live-run gate with owner after A2. Wave 2: A3 parallel B1. Wave 3: C1.",
-    "paths": [
-      "backend/app/providers",
-      "backend/app/pipeline",
-      "backend/app/agent",
-      "backend/app/runs",
-      "frontend/src/features/review",
-      "docs/plan/real-inputs-lanes"
-    ],
-    "nodeIds": [],
-    "edgeIds": [],
-    "factIds": [],
-    "riskIds": []
-  },
-  "nodes": [],
-  "edges": [],
-  "queries": [],
-  "facts": [],
-  "risks": [],
-  "archive": ".coding-powers/context-archive.jsonl"
+ "schemaVersion": 2,
+ "source": {
+  "commit": "4ea149ff401dc017603e19612f7c21ef00e0dda6",
+  "dirty": false,
+  "statusHash": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c",
+  "verifiedAt": "2026-11-01T19:29:54.041Z"
+ },
+ "active": {
+  "task": "Post-upload quality series specs 1-3 (scene packet, revise loop + Fix with AI, review voice preview)",
+  "spec": ".coding-powers/specs/ (script-writer-context, revise-loop-and-fix-with-ai, review-voice-preview)",
+  "decisions": [
+   "fixing status via migrations 12+13",
+   "shared plan in app/runs/timeline.py + voice_clips.py (runs may not import pipeline)",
+   "Undo via POST /proposal/restore",
+   "fix task id fix:v{n}:{request}",
+   "user instruction = structural",
+   "header Cleaned | Full recording; voice AI voice | My voice (owner default)"
+  ],
+  "blockers": [
+   "owner live check: s1-live, s2-live, s3-live need the real OpenAI/Qwen stack"
+  ],
+  "nextAction": "Owner live check (s1/s2/s3-live) per docs/plan/quality-series/implementation-prompt.md",
+  "paths": [
+   "backend/app/agent",
+   "backend/app/runs",
+   "backend/app/pipeline",
+   "backend/app/contracts",
+   "docs/design/sql",
+   "frontend/src/features/review",
+   "frontend/src/ui"
+  ],
+  "nodeIds": [],
+  "edgeIds": [],
+  "factIds": [],
+  "riskIds": []
+ },
+ "nodes": [],
+ "edges": [],
+ "queries": [],
+ "facts": [],
+ "risks": [],
+ "archive": ".coding-powers/context-archive.jsonl"
 }

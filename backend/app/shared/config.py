@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_base_url: str = "https://api.openai.com/v1"
     openai_chat_model: str = "gpt-6-luna"
+    # The reviewer judges the writer's drafts: same OpenAI wire and key, a different model.
+    reviewer_model: str = "gpt-6-sol"
     openai_speech_model: str = "gpt-4o-mini-tts-2025-12-15"
     openai_speech_voice: str = "coral"
     transcribe_provider: Literal["openai", "elevenlabs"] = "openai"

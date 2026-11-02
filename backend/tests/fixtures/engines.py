@@ -7,8 +7,10 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from app.contracts.agent_loop import Issue
 from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import CheckResult, FixOptions, PreprocessResult, Proposal, Word
+from app.pipeline import media
 from app.pipeline.engines import AgentOutput
 from app.runs.checks import FIX_OPTIONS_RESPECTED
 from app.runs.lifecycle import RunRef
@@ -86,6 +88,9 @@ def _proposal_for_options(options: FixOptions) -> AgentOutput:
 
 class FixtureEngines:
     def __init__(self, storage: GcsStorage) -> None:
+        self.spoken: list[str] = []
+        self.fixed: list[list[Issue]] = []
+        self.fix_error: Exception | None = None
         self._storage = storage
 
     async def preprocess(self, run: RunRef, raw_uri: str) -> PreprocessResult:
@@ -112,6 +117,23 @@ class FixtureEngines:
         del voice
         return _proposal_for_options(fix_options or FixOptions())
 
+    async def fix(
+        self,
+        run: RunRef,
+        pre: PreprocessResult,
+        proposal: Proposal,
+        issues: list[Issue],
+        *,
+        voice: VoiceMode = "original",
+        fix_options: FixOptions | None = None,
+    ) -> AgentOutput:
+        """Fix with AI stand-in: records the issues and returns the stored draft (it passes the checks)."""
+        del pre, voice, fix_options
+        self.fixed.append(issues)
+        if self.fix_error is not None:
+            raise self.fix_error
+        return AgentOutput.model_validate(proposal.model_dump(include=set(AgentOutput.model_fields)))
+
     async def render(
         self,
         run: RunRef,
@@ -124,3 +146,12 @@ class FixtureEngines:
         del voice, voice_id  # the fixture copies the raw object in either voice mode
         # The raw object stands in for the rendered video. The copy lands before the caller commits the row.
         await self._storage.copy(self._storage.raw_uri(run.video_id), output_uri)
+
+    async def voice(self, run: RunRef, proposal: Proposal, *, voice_id: str | None = None) -> None:
+        """Fake speech: a tiny payload per line, recorded so tests can count the TTS calls."""
+
+        def speak(text: str) -> tuple[bytes, float]:
+            self.spoken.append(text)
+            return b"wav:" + text.encode(), 0.5
+
+        await media.ensure_clips(self._storage, run.id, proposal, voice_id=voice_id or "coral", speaker=speak)

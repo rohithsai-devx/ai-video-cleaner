@@ -1,6 +1,7 @@
 """ffmpeg preprocess and render. The 900s guard is a number. ffmpeg cases skip when the binary is absent."""
 
 import asyncio
+import hashlib
 import io
 import json
 import math
@@ -35,10 +36,10 @@ from app.contracts.pipeline import (
 from app.pipeline import media
 from app.pipeline.media import Probe, RecordingTooLong, _duration, _scene_scores, guard_duration, plan_render
 from app.pipeline.media_engines import MediaEngines
-from app.pipeline.timeline import original_units
 from app.providers.bundle import CallLog, Clip, Providers, build
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
+from app.runs.timeline import original_units
 from app.shared.config import MAX_RECORDING_SECONDS, Settings
 from app.shared.storage import GcsStorage
 from tests.fixtures.engines import FixtureEngines
@@ -340,6 +341,12 @@ class _Disk(GcsStorage):
 
     def seed(self, uri: str, src: Path) -> None:
         self._local(uri).write_bytes(src.read_bytes())
+
+    async def exists(self, uri: str) -> bool:
+        return self._local(uri).exists()
+
+    def download_bytes(self, uri: str) -> bytes:
+        return self._local(uri).read_bytes()
 
     def _copy_down(self, uri: str, filename: str) -> None:
         Path(filename).write_bytes(self._local(uri).read_bytes())
@@ -830,6 +837,17 @@ class _Mem(GcsStorage):
         self.objects[uri] = payload
         self.uploads.append(uri)
 
+    async def put(self, uri: str, data: bytes, content_type: str) -> None:
+        del content_type
+        self.objects[uri] = data
+        self.uploads.append(uri)
+
+    async def exists(self, uri: str) -> bool:
+        return uri in self.objects
+
+    def download_bytes(self, uri: str) -> bytes:
+        return self.objects[uri]
+
 
 def _quiet_render(monkeypatch: pytest.MonkeyPatch, seen: dict[str, Any]) -> None:
     async def encode(mezz: Path, audio: dict[str, Path], units: list[Any], out: Path, fps: float) -> None:
@@ -918,8 +936,8 @@ async def test_ai_render_writes_each_block_and_fits_its_duration(monkeypatch: py
     proposal = _two_blocks()
     uri = storage.output_uri(_RUN.id, proposal.version)
     await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai")
-    b1 = f"gs://b/runs/{_RUN.id}/post/v1/voice/b1.wav"
-    b2 = f"gs://b/runs/{_RUN.id}/post/v1/voice/b2.wav"
+    b1 = media.clip_uri(storage, _RUN.id, "coral", "alpha")
+    b2 = media.clip_uri(storage, _RUN.id, "coral", "beta")
     assert speech.texts == ["alpha", "beta"]
     assert speech.stage == "voice"
     assert speech.voice_id == ""
@@ -953,7 +971,7 @@ async def test_speech_recovers_on_the_third_attempt(monkeypatch: pytest.MonkeyPa
     uri = storage.output_uri(_RUN.id, proposal.version)
     await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai")
     assert speech.calls == 3
-    voice = f"gs://b/runs/{_RUN.id}/post/v1/voice/b1.wav"
+    voice = media.clip_uri(storage, _RUN.id, "coral", proposal.script.blocks[0].text)
     assert storage.objects[voice] == b"wav-ok"
     assert storage.uploads.index(voice) < storage.uploads.index(uri)
 
@@ -1038,6 +1056,56 @@ async def test_ai_voice_muxes_the_spoken_clip(
     info = await media.probe(storage._local(uri))
     assert info.duration == pytest.approx(0.5, abs=0.35)
     assert await _mean_volume(storage._local(uri)) > -30
-    voice_uri = next(item for item in storage.uploads if item.endswith("/voice/b1.wav"))
+    voice_uri = next(item for item in storage.uploads if "/voice/" in item and item.endswith(".wav"))
     assert storage.uploads.index(voice_uri) < storage.uploads.index(uri)
     assert await asyncio.to_thread(storage._local(voice_uri).read_bytes) == tone
+
+
+def test_clip_key_hashes_the_resolved_voice_and_the_line() -> None:
+    storage = _Mem()
+    key = media.clip_uri(storage, _RUN.id, "coral", "alpha")
+    digest = hashlib.sha256(b"coral\nalpha").hexdigest()
+    assert key == f"gs://b/runs/{_RUN.id}/voice/{digest}.wav"
+    assert media.clip_uri(storage, _RUN.id, "sage", "alpha") != key
+
+
+async def test_voice_writes_one_clip_per_block_and_only_new_lines_on_a_new_version() -> None:
+    """Acceptance 1: content-addressed clips; a version with one changed block makes one new clip."""
+    storage = _Mem()
+    speech = _Clips({"alpha": (b"wav-alpha", 0.4), "beta": (b"wav-beta", 1.25), "gamma": (b"wav-g", 0.9)})
+    v1 = _two_blocks()
+    await _engines(storage, speech).voice(_RUN, v1)
+    wavs = sorted(uri for uri in storage.objects if uri.endswith(".wav"))
+    assert len(wavs) == 2
+    assert json.loads(storage.objects[wavs[0].removesuffix(".wav") + ".json"])["duration_s"] in (0.4, 1.25)
+    blocks = v1.script.blocks
+    v2 = v1.model_copy(
+        update={
+            "version": 2,
+            "script": v1.script.model_copy(
+                update={"blocks": [blocks[0], blocks[1].model_copy(update={"text": "gamma"})]}
+            ),
+        }
+    )
+    await _engines(storage, speech).voice(_RUN, v2)
+    assert speech.texts == ["alpha", "beta", "gamma"]
+    assert len([uri for uri in storage.objects if uri.endswith(".wav")]) == 3
+
+
+async def test_render_reuses_existing_clips_without_calling_tts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Acceptance 2: clips made at review are reused by render; the fake speaker is never called."""
+    seen: dict[str, Any] = {}
+    _quiet_render(monkeypatch, seen)
+    storage = _Mem()
+    storage.objects[storage.mezz_uri(_RUN.id)] = b"mezz"
+    proposal = _two_blocks()
+    await _engines(storage, _Clips({"alpha": (b"wav-alpha", 0.4), "beta": (b"wav-beta", 1.25)})).voice(
+        _RUN, proposal
+    )
+    speech = _Clips({})
+    await _engines(storage, speech).render(_RUN, proposal, storage.output_uri(_RUN.id, 1), voice="ai")
+    assert speech.texts == []
+    assert [(u.block_id, [p.src for p in u.pieces]) for u in seen["units"]] == [
+        ("b1", [(0.0, 0.4)]),
+        ("b2", [(2.0, 3.25)]),
+    ]

@@ -17,7 +17,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from app.contracts.pipeline import Drop, EDLEntry, SegContext, Span, timeline_duration
+from app.contracts.enums import VoiceMode
+from app.contracts.pipeline import Drop, EDLEntry, Proposal, SegContext, Span, timeline_duration
 from app.runs.checks import MAX_SPEED
 
 AudioSource = Literal["source", "clip", "silence"]
@@ -159,3 +160,15 @@ def _snap(span: Span, fps: float) -> Span | None:
     start = round(span[0] * fps) / fps
     end = round(span[1] * fps) / fps
     return (start, end) if end - start >= 1 / fps - 1e-9 else None
+
+
+def plan_render(
+    proposal: Proposal, *, voice: VoiceMode, fps: float, clip_seconds: Mapping[str, float] | None = None
+) -> list[Unit]:
+    """The units to stitch: the agent's kept spans paired with the sound that plays over them."""
+    entries = proposal.edit_plan.entries
+    if voice == "ai":
+        # measured clip lengths where they exist, the script's estimate for clips still to come
+        clips = {block.block_id: block.est_dur for block in proposal.script.blocks} | dict(clip_seconds or {})
+        return narrated_units(entries, proposal.seg_contexts, clips, fps)
+    return original_units(entries, proposal.transcript_ctx.drops, fps)

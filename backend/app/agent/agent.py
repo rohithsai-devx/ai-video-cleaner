@@ -23,6 +23,7 @@ from app.agent.nodes.transcript_context import transcript_context
 from app.agent.nodes.video_editor import video_editor
 from app.agent.nodes.vlm_context import vlm_context
 from app.agent.state import Bundle, Ctx
+from app.contracts.agent_loop import Attempt, Issue
 from app.contracts.enums import RunMode, VoiceMode
 from app.contracts.pipeline import (
     AgentState,
@@ -51,6 +52,8 @@ from app.runs.checks import VOICE_WPS
 
 _CHECKPOINT_TYPES = (
     AgentState,
+    Attempt,
+    Issue,
     PreprocessResult,
     Word,
     Keyframe,
@@ -150,9 +153,10 @@ def invoke(
     workspace_id: str,
     interrupt_after: list[str] | None = None,
     on_update: Callable[[str, dict[str, Any]], None] | None = None,
+    reviewer: Bundle | None = None,
 ) -> dict[str, Any]:
     config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
-    context = Ctx(bundle=bundle, workspace_id=workspace_id)
+    context = Ctx(bundle=bundle, workspace_id=workspace_id, reviewer=reviewer)
     if on_update is None:
         raw = graph.invoke(
             state,

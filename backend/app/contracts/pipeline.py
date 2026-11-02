@@ -10,9 +10,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, model_validator
 
+from app.contracts.agent_loop import Attempt, Issue, Span
 from app.contracts.enums import ProposalSource, RunMode, VoiceMode
-
-Span = tuple[float, float]  # (start_s, end_s) on the source timeline
 
 
 def timeline_duration(span: Span, speed: float, freeze_s: float = 0.0) -> float:
@@ -78,7 +77,11 @@ class SegContext(BaseModel):  # vlm_context, one per segment
     max_dur: float
     max_speed: float
     must_keep: list[Span] = []
-    screen_text: list[str] = []  # visible UI labels, feeds 'nothing invented'
+    screen_text: list[
+        str
+    ] = []  # meaningful visible terms (no browser/OS/recorder chrome), feeds 'nothing invented'
+    actions: list[str] = []  # what the person does, in order ("hovers PRODUCTS", "clicks Blog")
+    headings: list[str] = []  # titles, menus, product and section names: the narratable nouns
     by: Literal["code", "vlm"]  # 'code' = idle shortcut
 
 
@@ -206,6 +209,7 @@ class CheckResult(BaseModel):
     target: Agent
     message: str = ""
     ref_id: str | None = None  # block_id / seg_id for UI highlight
+    issues: list[Issue] = []  # the plain issues behind ``message``
 
 
 def merge_by(key: str) -> Callable[[list[Any], list[Any]], list[Any]]:
@@ -232,8 +236,7 @@ class AgentState(BaseModel):  # LangGraph state (thread_id = run_id)
     edit_plan: EditPlan | None = None
     spots: list[Spot] = []
     stage: Literal["context", "script", "edit", "done"] = "context"
-    feedback: dict[str, list[str]] = {}
-    attempts: dict[str, int] = {}
+    attempts_log: dict[str, list[Attempt]] = {}  # per node: every draft and its open issues
     checks: list[CheckResult] = []
     flags: Annotated[list[str], add] = []
 
@@ -252,6 +255,7 @@ class Proposal(BaseModel):
     checks: list[CheckResult]
     flags: list[str]
     spots: list[Spot] = []
+    issues: list[Issue] = []  # open issues shown as review cards (check issues block approval)
 
 
 __all__ = [

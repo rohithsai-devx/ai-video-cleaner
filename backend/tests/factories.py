@@ -66,6 +66,7 @@ class FakeStorage:
 
     def __init__(self) -> None:
         self.objects: set[str] = set()
+        self.blobs: dict[str, bytes] = {}
         self.sessions: list[str] = []
 
     def raw_uri(self, video_id: Any) -> str:
@@ -73,6 +74,15 @@ class FakeStorage:
 
     def poster_uri(self, video_id: Any) -> str:
         return f"gs://{self.bucket_name}/videos/{video_id}/poster.jpg"
+
+    def mezz_uri(self, run_id: Any) -> str:
+        return f"gs://{self.bucket_name}/runs/{run_id}/pre/mezz.mp4"
+
+    def audio_uri(self, run_id: Any) -> str:
+        return f"gs://{self.bucket_name}/runs/{run_id}/pre/audio.wav"
+
+    def download_bytes(self, uri: str) -> bytes:
+        return self.blobs[uri]
 
     async def upload_session(self, uri: str, content_type: str) -> str:
         self.sessions.append(uri)

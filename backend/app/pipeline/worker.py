@@ -22,9 +22,15 @@ async def serve(queues: tuple[str, ...]) -> None:
     stop = asyncio.Event()
     try:
         # The bundle is HTTP for chat, vision, speech, and the yes/no decider.
+        reviewer_settings = settings.model_copy(update={"openai_chat_model": settings.reviewer_model})
+        engines = MediaEngines(
+            storage,
+            build(settings, frame_reader=storage.download_bytes, recorder=recorder()),
+            reviewer=build(reviewer_settings, frame_reader=storage.download_bytes, recorder=recorder()),
+        )
         await run_in_process(
             stop,
-            MediaEngines(storage, build(settings, frame_reader=storage.download_bytes, recorder=recorder())),
+            engines,
             storage,
             queues,
         )

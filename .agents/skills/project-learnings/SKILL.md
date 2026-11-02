@@ -114,3 +114,27 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Now:** `uvicorn app.main:app` runs real providers only (it fails at preprocess without `OPENAI_API_KEY`). The fixture worker runs only through the tests-only API `uv run uvicorn tests.e2e.app:app --port 8000` (from `backend/`), which is what the Playwright suite needs.
 - **Same rule still applies:** that tests-only API runs an in-process worker on the shared `avc` database, so stop it before `uv run pytest`.
 - **Takeaway:** stop servers with `pkill -f "uvicorn tests.e2e.app"`, not `lsof -ti :8000 | xargs kill` (that also kills `next dev`).
+
+### A new enum label needs its own migration file (2026-11-02)
+- **Symptom:** a migration that adds `run_status` value `fixing` and inserts `run_transitions` rows using it fails ("unsafe use of new value").
+- **Root cause:** `scripts/migrate.py` runs each file in one transaction, and Postgres cannot use an enum label in the transaction that added it.
+- **Fix:** `12_run_status_fixing.sql` adds the label; `13_run_fixing_transitions.sql` uses it. Put the label last in the Python `Literal` too: `tests/contracts/test_models.py` appends `add value` labels at the end, ignoring `after`.
+- **Takeaway:** enum add-value and its first use go in separate numbered files; no `after` clause.
+
+### app/runs may not import app.pipeline (2026-11-02)
+- **Symptom:** `check_layout.py` fails: "app/runs/review.py imports app.pipeline.media; the pipeline is started by app.main only".
+- **Root cause:** the API side cannot depend on the worker package; the reverse (pipeline -> runs) is allowed.
+- **Fix:** shared pure code lives under `app/runs/` (`timeline.py` with `plan_render`, `voice_clips.py` with the clip key); `pipeline/media.py` imports it.
+- **Takeaway:** anything both the review API and the worker need goes in `app/runs/`, not `app/pipeline/`.
+
+### Parallel workers in one worktree can discard each other's edits (2026-11-02)
+- **Symptom:** lane B ran repo-wide `ruff --fix`/`ruff format`, saw diffs in files it did not own, and `git checkout --` them, wiping lane A's uncommitted work.
+- **Root cause:** both workflow workers share one working tree; to a worker another lane's uncommitted edits look like stray churn.
+- **Fix:** checkpoint with a WIP commit before each wave (squash at the end); briefs forbid git checkout/restore/stash/reset and formatting outside owned files.
+- **Takeaway:** never let a worker discard changes it did not make; format only your own files.
+
+### Plan retries need the script's segment mapping (2026-11-02)
+- **Symptom:** a retry cannot restore picture for a block whose entries were all cut.
+- **Root cause:** cut entries may omit `block_id`; filtering a block-scoped patch by existing entry block ids drops valid repairs.
+- **Fix:** include the affected script blocks' `seg_ids` in the plan patch allowlist.
+- **Takeaway:** use both the script's segment mapping and entry block ids when locating a block's picture.

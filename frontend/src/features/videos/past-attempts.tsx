@@ -19,6 +19,7 @@ function statusPresentation(
 ): StatusPresentation {
   switch (run.status) {
     case "awaiting_review":
+    case "fixing":
       return {
         label: "Waiting for you",
         tone: "warning",

@@ -8,9 +8,9 @@ from uuid import UUID
 
 from app.contracts.pipeline import Drop, EDLEntry, FixOptions, Keyframe, PreprocessResult, SegContext, Segment
 from app.pipeline.segment import segment
-from app.pipeline.timeline import narrated_units, original_units
 from app.runs.checks import edl_valid
 from app.runs.lifecycle import RunRef
+from app.runs.timeline import narrated_units, original_units
 from app.shared.storage import GcsStorage
 from tests.fixtures.engines import FixtureEngines
 from tests.fixtures.stubs import stub_proposal, stub_words

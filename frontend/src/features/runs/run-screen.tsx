@@ -25,7 +25,7 @@ export function RunScreen({ id }: { id: string }) {
   const router = useRouter();
   const { run: query, live, progress } = useRunEvents(id);
   const run = query.data;
-  const ready = run?.status === "awaiting_review";
+  const ready = run?.status === "awaiting_review" || run?.status === "fixing";
   const video = $api.useQuery(
     "get",
     "/videos/{video_id}",
@@ -59,6 +59,7 @@ export function RunScreen({ id }: { id: string }) {
     run &&
     !isTerminal(run.status) &&
     run.status !== "awaiting_review" &&
+    run.status !== "fixing" &&
     run.started_at &&
     estimateSeconds != null,
   );
@@ -96,7 +97,11 @@ export function RunScreen({ id }: { id: string }) {
   const failed = run?.status === "failed";
   const cancelled = run?.status === "cancelled";
   const canStop = Boolean(
-    run && live && run.status !== "awaiting_review" && run.status !== "postprocessing",
+    run &&
+    live &&
+    run.status !== "awaiting_review" &&
+    run.status !== "fixing" &&
+    run.status !== "postprocessing",
   );
 
   async function tryAgain() {

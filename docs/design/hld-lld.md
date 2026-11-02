@@ -80,6 +80,8 @@ stateDiagram-v2
   agent_running --> approved: auto mode and checks pass
   agent_running --> awaiting_review: review mode, or retries exhausted
   awaiting_review --> approved: user clicks Approve (edit → checks re-run → new version)
+  awaiting_review --> fixing: Fix with AI (outbox agent fix:v{n}:{request})
+  fixing --> awaiting_review: version n+1, or n kept on failure
   approved --> postprocessing: TTS · fit · render · publish
   postprocessing --> done: video ready, share link live
   queued --> failed
@@ -155,6 +157,16 @@ def orchestrator(state: AgentState, runtime: Runtime[Ctx]) -> Command[Literal[
 ```
 
 `redo_or_end` increments `attempts[target]`. At `max_attempts` (default 3) it goes to `END` with a flag; otherwise it goes to `target` with the feedback.
+
+**Superseded by the revise loop (2026-11-02, spec `.coding-powers/specs/revise-loop-and-fix-with-ai.md`).** The sketch above is the original design; the code now works like this:
+
+- Checks emit structured `Issue`s (`app/contracts/agent_loop.py`: `issue_id`, `where`, `span`, `problem`, `evidence`, `fix`, `source`, `structural`) in plain words built from the scene packet (`app/runs/packet.py`); `CheckResult.message` is derived from them.
+- Checks run first. Only a draft that passes them goes to the **reviewer**: a separate chat model (`REVIEWER_MODEL`, default `gpt-6-sol`, same OpenAI wire as the writer `gpt-6-luna`) whose prompt never says who wrote the draft. It returns `p_yes` plus issues (`source="reviewer"`).
+- Each round is an `Attempt` (full draft, issues, score = share of checks passed + `p_yes/100` as tie-break) in `AgentState.attempts_log[node]`, which replaces `feedback`/`attempts`.
+- Retries go through one runner, `app/agent/revise.py` (`NodeSpec` + `run_node`) used by `script_writer`, `video_editor`, `transcript_context` and `spot_writer`: `[system, task]` byte-identical on every attempt (prompt cache), then ONE consolidated message with the current draft and every still-open issue. The model returns changed items only (patch schemas) and code merges them, so passing items cannot regress. A structural open issue asks for the full schema and skips the merge.
+- At the cap the **best** attempt ships (earlier wins a tie), not the last; its open issues are kept on `Proposal.issues` as review cards. When the script changes (accepted or picked as best) the editor's log resets, so the shipped plan belongs to the shipped script.
+- Review: only check issues block approval (recomputed on every edit, no model call); reviewer issues are advisory and an edited block/entry clears its own. Approve never shows raw check text, only how many issues remain.
+- **Fix with AI** (outside the graph): see `POST /runs/{id}/fix` below. The worker seeds a fresh `AgentState` from the stored proposal with `attempts_log[node] = [Attempt(current draft, chosen issues + instruction as source="user")]` and runs that node to the end of the normal flow (script fix → `video_editor` → `spot_writer`; plan fix → `video_editor` → `spot_writer`). With the original voice it never touches the words (it goes to `video_editor`). Success = chosen check issues resolved and no check that passed now fails; then it saves version n+1 (`source="user"`), otherwise version n stays and a plain `run.fix_failed` event is sent.
 
 ### Code checks
 
@@ -344,7 +356,9 @@ insert into run_transitions values
   ('queued','failed'), ('preprocessing','failed'), ('agent_running','failed'), ('postprocessing','failed'),
   ('queued','cancelled'), ('preprocessing','cancelled'), ('agent_running','cancelled'),
   ('awaiting_review','cancelled'), ('approved','cancelled'),
-  ('failed','preprocessing'), ('failed','agent_running'), ('failed','postprocessing');   -- Retry
+  ('failed','preprocessing'), ('failed','agent_running'), ('failed','postprocessing'),    -- Retry
+  ('awaiting_review','fixing'), ('fixing','awaiting_review'), ('fixing','failed'),
+  ('fixing','cancelled');                                                                   -- Fix with AI (12/13)
 
 create function app.check_run_transition() returns trigger language plpgsql as $$
 begin
@@ -872,8 +886,7 @@ class AgentState(BaseModel):                     # LangGraph state (thread_id = 
     script: Script | None = None
     edit_plan: EditPlan | None = None
     stage: Literal["context", "script", "edit", "done"] = "context"
-    feedback: dict[Agent, list[str]] = {}
-    attempts: dict[Agent, int] = {}
+    attempts_log: dict[str, list[Attempt]] = {}  # replaces feedback/attempts (revise loop)
     checks: list[CheckResult] = []
     flags: Annotated[list[str], add] = []
 
@@ -910,9 +923,12 @@ The FastAPI service never handles media bytes. Uploads and playback go directly 
 | `POST` | `/videos/{id}/runs` | Body `{mode, voice, voice_id?}`; creates a run and enqueues preprocessing | `202 {run_id}` |
 | `GET` | `/runs/{id}` | Status, stage, flags, error | `run` |
 | `GET` | `/runs/{id}/events` | SSE stream for one run | event stream |
-| `GET` | `/runs/{id}/proposal` | Latest proposal + keyframe thumbnail URLs | `ProposalView {proposal, keyframes[]}` |
+| `GET` | `/runs/{id}/proposal` | Latest proposal, review tracks, keyframe thumbnails and voice preview. `preview` includes render units, signed clips, original audio, `failed_blocks` and per-block `failure_counts`. After Retry, the client polls until a clip exists or its failure count increases | `ProposalView` |
 | `PUT` | `/runs/{id}/proposal` | User edits, with `base_version` (the version the user edited; `409 version_conflict` if someone saved since). Only block text, cut/speed and `must_keep` may change (otherwise `422`). Re-runs the EDL check against the stored segments and saves a new version + `review_edits` | `ProposalView` with fresh `checks` |
 | `POST` | `/runs/{id}/approve` | Optional body `{base_version}`: approves the latest saved version, refused with `409 version_conflict` if it is not the one the user saw. Compare-and-set `awaiting_review` to `approved`; enqueues postprocessing | `202` |
+| `POST` | `/runs/{id}/proposal/restore` | Undo for Fix with AI. Body `{base_version, version}`: saves an earlier version's content as version n+1 (`source=user`), rechecked; not subject to the hand-edit trust rule (a fix changes ids and estimates). Only from `awaiting_review`; stale base `409` | `200 ProposalView` |
+| `POST` | `/runs/{id}/fix` | Fix with AI. Body `{base_version, issue_ids?, instruction?, span?}`. Only from `awaiting_review` (else `409`); `base_version` must be the latest (`409 version_conflict`); needs a known issue or an instruction. Compare-and-set `awaiting_review → fixing` plus an outbox row on `agent` (stage `fix:v{base_version}:{request}`, task id `sha256(run_id:stage:attempt)`) in the same transaction. `request` is a per-request nonce: a failed fix leaves the same base version, and a retry with the same task id would be dropped by the outbox's unique `task_id`. A free-text instruction is always a structural issue (full redraft; no keyword rules). `fixing → cancelled` is legal so a stuck fix can be abandoned like a review. While `fixing`, approve and `PUT proposal` return `409`, `GET proposal` keeps returning the base version, and the `voice` task still makes its clips | `202 {status: fixing}` |
+| `POST` | `/runs/{id}/voice/retry` | Body `{block_ids}`: re-enqueues the `voice` task for blocks whose clip failed after its 3 tries (listed in `preview.failed_blocks`); `409 no_failed_clips` when none of them failed. The stage names the failure counts, so a double click is one task | `202` |
 | `POST` | `/runs/{id}/cancel` | Marks the run `cancelled`; workers stop at the next stage boundary | `202` |
 | `POST` | `/videos/{id}/shares` | Body `{kind?, visibility, expires_at?}`; returns a live link of the same kind when one exists (`200`), otherwise creates it (`201`) | `{slug, url, kind}` |
 | `GET` | `/videos/{id}/shares` | Link-visibility shares, newest first | `ShareLink[]` |

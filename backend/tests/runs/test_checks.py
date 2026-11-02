@@ -26,8 +26,10 @@ from app.runs.checks import (
     fix_options_respected,
     key_terms_kept,
     length_fit,
+    no_repetition,
     nothing_invented,
     recheck,
+    scene_packet,
 )
 
 
@@ -87,7 +89,14 @@ def _entry(
 def _expect(
     result: CheckResult, *, name: str, passed: bool, target: Agent, ref_id: str | None, message: str
 ) -> None:
-    assert result == CheckResult(name=name, passed=passed, target=target, ref_id=ref_id, message=message)
+    # ``message`` is derived from the plain issues now; the legacy expectation names the item only.
+    assert (result.name, result.passed, result.target, result.ref_id) == (name, passed, target, ref_id)
+    assert bool(result.issues) is not passed
+    assert all(issue.source == "check" and issue.check == name and issue.issue_id for issue in result.issues)
+    if message:
+        assert result.message.startswith(message.split(":")[0])
+    else:
+        assert result.message == ""
 
 
 def test_length_fit_rejects_speech_outside_the_block_target() -> None:
@@ -346,7 +355,7 @@ def test_edl_covers_script_ignores_narration_length_with_the_original_voice() ->
     )
     result = edl_covers_script(script, plan, "original")
     assert (result.passed, result.ref_id) == (False, "b2")
-    assert result.message == "b2: edited 0.0s vs estimated 1.0s"
+    assert result.message == "b2: This line has no picture left under it."
 
 
 def test_cuts_spare_must_keep_flags_a_cut_over_a_must_keep_span() -> None:
@@ -385,6 +394,7 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
     fresh = recheck(script, plan, contexts, transcript, words, segments, 10.0, "original", 2.0)
     assert [c.name for c in fresh] == [
         "length_fit",
+        "no_repetition",
         "key_terms_kept",
         "coverage_order",
         "nothing_invented",
@@ -403,7 +413,9 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
     by_name = {c.name: c for c in again}
     assert set(by_name) == {c.name for c in fresh}
     assert by_name["nothing_invented"].passed is False
-    assert by_name["nothing_invented"].message == "b1: invented 99"
+    assert (
+        by_name["nothing_invented"].message == "b1: The narration says 99, which is not said or shown here."
+    )
     assert by_name["length_fit"].passed is True
     assert by_name["clean_only"].passed is True
 
@@ -478,3 +490,98 @@ def test_fix_options_check_rejects_cutting_an_idle_segment_when_pauses_are_disab
     assert result.passed is False
     assert result.target == "video_editor"
     assert "Removing long pauses is off" in result.message
+
+
+# ---------- scene packet (spec script-writer-context §6) ----------
+
+
+def _scenes(
+    contexts: list[SegContext], segments: list[Segment], words: list[Word], drops: list[Drop] | None = None
+):
+    transcript = TranscriptContext(steps=[], key_terms=[], drops=drops or [])
+    return scene_packet(words, segments, contexts, transcript)
+
+
+def _limited(seg_id: str, min_dur: float, max_dur: float, screen: list[str] | None = None) -> SegContext:
+    return _ctx(seg_id, screen).model_copy(update={"min_dur": min_dur, "max_dur": max_dur})
+
+
+def test_length_fit_takes_the_band_from_the_covered_scenes_not_the_writer() -> None:
+    segments = [
+        _seg("s1", active=True),
+        _seg("s2", active=False, start=4.0),
+        _seg("s3", active=True, start=8.0),
+    ]
+    contexts = [_limited("s1", 2.0, 3.0), _limited("s2", 1.0, 4.0), _limited("s3", 2.0, 3.0)]
+    scenes = _scenes(contexts, segments, [])
+    # The writer claims 0..100, but s1+s3 play 4..6 s and the idle s2 counts 0: 2 words = 1 s is short.
+    block = _block(seg_ids=["s1", "s2", "s3"], target_min=0.0, target_max=100.0)
+    result = length_fit(Script(blocks=[block]), 2.0, voice="ai", scenes=scenes)
+    _expect(
+        result,
+        name="length_fit",
+        passed=False,
+        target="script_writer",
+        ref_id="b1",
+        message="b1: 1.0s outside 4.0..6.0",
+    )
+    ten = _block(text=" ".join(["word"] * 10), seg_ids=["s1", "s2", "s3"], target_min=0.0, target_max=0.0)
+    assert length_fit(Script(blocks=[ten]), 2.0, voice="ai", scenes=scenes).passed is True
+
+
+def test_length_fit_skips_the_original_voice() -> None:
+    block = _block(target_min=50.0, target_max=60.0)
+    assert length_fit(Script(blocks=[block]), 2.0, voice="original").passed is True
+
+
+def test_no_repetition_rejects_a_repeated_five_word_phrase() -> None:
+    padded = _block(text="Comments that the code is long, the code is long, the code is long.")
+    result = no_repetition(Script(blocks=[padded]), "ai")
+    assert result.passed is False and result.target == "script_writer" and result.ref_id == "b1"
+    assert result.name == "no_repetition"
+    assert '"the code is long the"' in result.message
+
+
+def test_no_repetition_rejects_a_repeated_sentence() -> None:
+    result = no_repetition(Script(blocks=[_block(text="Click save. Then wait. Click save!")]), "ai")
+    assert result.passed is False and '"click save"' in result.message
+
+
+def test_no_repetition_passes_varied_narration_and_skips_the_original_voice() -> None:
+    varied = _block(text="Here's the landing page. The menu has Solutions, Products and Insights.")
+    assert no_repetition(Script(blocks=[varied]), "ai").passed is True
+    padded = _block(text="the code is long the code is long the code is long")
+    assert no_repetition(Script(blocks=[padded]), "original").passed is True
+
+
+def test_nothing_invented_takes_its_vocabulary_from_the_block_scenes() -> None:
+    segments = [_seg("s1", active=True), _seg("s2", active=True, start=4.0)]
+    contexts = [
+        _ctx("s1", ["Plan 2026"]).model_copy(
+            update={"headings": ["Pricing 49"], "actions": ["clicks 3 dots"]}
+        ),
+        _ctx("s2", ["Other 77"]),
+    ]
+    words = [
+        Word(w="costs", start=0.5, end=0.7),
+        Word(w="12", start=1.0, end=1.2),
+        Word(w="88", start=2.0, end=2.2),
+    ]
+    scenes = _scenes(
+        contexts, segments, words, drops=[Drop(span=(2.0, 2.3), kind="filler", reason="restart")]
+    )
+    ok = _block(text="Plan 2026 is 49, 3 dots, 12")
+    assert nothing_invented(Script(blocks=[ok]), words, contexts, scenes=scenes).passed is True
+    # 88 was removed as filler; 77 is on another scene's screen.
+    bad = _block(text="88 and 77")
+    result = nothing_invented(Script(blocks=[bad]), words, contexts, scenes=scenes)
+    assert (
+        result.passed is False
+        and result.message == "b1: The narration says 88, 77, which is not said or shown here."
+    )
+
+
+def test_edl_covers_script_needs_some_picture_for_the_ai_voice_too() -> None:
+    block = _block(est_dur=0.0)
+    plan = EditPlan(entries=[_entry(action="cut", block_id=None)])
+    assert edl_covers_script(Script(blocks=[block]), plan, "ai").passed is False

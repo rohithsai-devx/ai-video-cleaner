@@ -62,6 +62,7 @@ function stateFor(run: Run, index: number): Step["state"] {
     case "agent_running":
       return index < 2 ? "done" : index === 2 ? "current" : "next";
     case "awaiting_review":
+    case "fixing":
     case "done":
       return "done";
     case "approved":
@@ -146,6 +147,11 @@ export function runHeader(run: Run): { title: string; detail: string } {
       return { title: "Cleaning your video", detail: "Step 3 of 4" };
     case "awaiting_review":
       return { title: "Ready for you", detail: "Nothing renders until you approve." };
+    case "fixing":
+      return {
+        title: "Fixing…",
+        detail: "The AI is fixing what you picked. Nothing renders until you approve.",
+      };
     case "approved":
     case "postprocessing":
       return { title: "Cleaning your video", detail: "Step 4 of 4" };

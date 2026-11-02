@@ -15,12 +15,15 @@ from uuid import UUID
 
 from app.agent.agent import Draft, build_graph, checkpointer, initial_state, invoke, to_output
 from app.agent.state import Bundle
+from app.contracts.agent_loop import Attempt, Issue
 from app.contracts.enums import RunMode, VoiceMode
 from app.contracts.events import RunProgressEvent
 from app.contracts.pipeline import (
+    AgentState,
     EditPlan,
     FixOptions,
     PreprocessResult,
+    Proposal,
     SegContext,
     TranscriptContext,
 )
@@ -56,6 +59,7 @@ async def run(
     *,
     voice: VoiceMode = "original",
     fix_options: FixOptions | None = None,
+    reviewer: Bundle | None = None,
 ) -> Draft:
     """Invoke the graph for this attempt and return its draft, publishing progress along the way."""
     loop = asyncio.get_running_loop()
@@ -89,6 +93,7 @@ async def run(
             voice,
             fix_options or FixOptions(),
             on_update,
+            reviewer,
         )
     finally:
         if pending:
@@ -102,6 +107,7 @@ def _propose(
     voice: VoiceMode,
     fix_options: FixOptions,
     on_update: Callable[[str, dict[str, Any]], None] | None = None,
+    reviewer: Bundle | None = None,
 ) -> Draft:
     raw = invoke(
         build_graph(checkpointer()),
@@ -110,8 +116,86 @@ def _propose(
         thread_id=f"{run.id}:{run.attempt}",
         workspace_id=str(run.workspace_id),
         on_update=on_update,
+        reviewer=reviewer,
     )
     return to_output(raw)
+
+
+def fix_node(proposal: Proposal, issues: list[Issue], voice: VoiceMode) -> str:
+    """Which node a fix revises: script blocks -> script_writer, plan entries -> video_editor.
+
+    With the original voice the script is exactly what is heard, so only regrouping (a structural
+    issue on a block) goes to the writer; everything else acts on the cut.
+    """
+    blocks = {block.block_id for block in proposal.script.blocks}
+    on_blocks = [issue for issue in issues if issue.where in blocks]
+    if voice == "original":
+        return "script_writer" if any(issue.structural for issue in on_blocks) else "video_editor"
+    if on_blocks or all(issue.source == "user" for issue in issues):
+        return "script_writer"
+    return "video_editor"
+
+
+def fix_state(
+    run: _RunRef,
+    pre: PreprocessResult,
+    proposal: Proposal,
+    issues: list[Issue],
+    *,
+    voice: VoiceMode,
+    fix_options: FixOptions,
+) -> AgentState:
+    """Seed a fresh graph from the stored proposal: the chosen node starts from its current draft with
+    the chosen issues open, as if it had just been sent back."""
+    node = fix_node(proposal, issues, voice)
+    base = initial_state(run, pre, voice=voice, fix_options=fix_options).model_copy(
+        update={
+            "flags": [],
+            "seg_contexts": list(proposal.seg_contexts),
+            "transcript_ctx": proposal.transcript_ctx,
+        }
+    )
+    draft = proposal.script if node == "script_writer" else proposal.edit_plan
+    seed = Attempt(n=1, draft=draft.model_dump(mode="json"), issues=issues, score=-1.0)
+    if node == "script_writer":
+        # script None sends the orchestrator to the writer, which revises the seeded draft
+        return base.model_copy(update={"stage": "script", "script": None, "attempts_log": {node: [seed]}})
+    return base.model_copy(
+        update={
+            "stage": "edit",
+            "script": proposal.script,
+            "edit_plan": None,
+            "attempts_log": {node: [seed]},
+        }
+    )
+
+
+async def fix(
+    run: _RunRef,
+    pre: PreprocessResult,
+    proposal: Proposal,
+    issues: list[Issue],
+    bundle: Bundle,
+    *,
+    voice: VoiceMode,
+    fix_options: FixOptions,
+    reviewer: Bundle | None = None,
+) -> Draft:
+    """Fix with AI: a new graph invocation (not a resume) from the chosen node to the end of the flow."""
+    state = fix_state(run, pre, proposal, issues, voice=voice, fix_options=fix_options)
+
+    def go() -> Draft:
+        raw = invoke(
+            build_graph(checkpointer()),
+            state,
+            bundle,
+            thread_id=f"{run.id}:{run.attempt}:fix:v{proposal.version}",
+            workspace_id=str(run.workspace_id),
+            reviewer=reviewer,
+        )
+        return to_output(raw)
+
+    return await asyncio.to_thread(go)
 
 
 def _progress(state: dict[str, Any]) -> RunProgressEvent:

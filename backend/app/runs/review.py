@@ -3,14 +3,16 @@
 Review lives outside the agent graph. The caller locks the run first.
 """
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
+from app.contracts.agent_loop import Issue
 from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import (
     CheckResult,
@@ -24,15 +26,16 @@ from app.contracts.pipeline import (
     TranscriptContext,
     Word,
 )
-from app.runs.checks import VOICE_WPS, recheck
+from app.runs.checks import AGENT_ONLY_CHECKS, REVIEWER_CHECK, VOICE_WPS, recheck
 from app.runs.exceptions import EditNotAllowed as EditNotAllowed
 from app.runs.exceptions import InvalidEdl as InvalidEdl
 from app.runs.exceptions import NoProposal as NoProposal
 from app.runs.exceptions import NotReviewable as NotReviewable
 from app.runs.exceptions import VersionConflict as VersionConflict
 from app.runs.lifecycle import Event, RunRef, advance, load
-from app.runs.schemas import ProposalUpdate
-from app.shared.db import Conn
+from app.runs.schemas import PreviewPiece, PreviewUnit, ProposalUpdate
+from app.runs.timeline import plan_render
+from app.shared.db import Conn, enqueue
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,18 @@ class Keyframe:
     uri: str  # gs:// URI; only signed URLs leave the server
 
 
+def issues_of(checks: list[CheckResult]) -> list[Issue]:
+    """Open issues for review cards: failed checks' issues plus advisory reviewer issues."""
+    return [
+        issue
+        for check in checks
+        if check.name not in AGENT_ONLY_CHECKS and (not check.passed or check.name == REVIEWER_CHECK)
+        for issue in check.issues
+    ]
+
+
 def _to_proposal(row: dict[str, Any]) -> Proposal:
+    checks = [CheckResult.model_validate(c) for c in row["checks"]]
     return Proposal(
         run_id=str(row["run_id"]),
         version=row["version"],
@@ -51,9 +65,10 @@ def _to_proposal(row: dict[str, Any]) -> Proposal:
         edit_plan=EditPlan.model_validate(row["edit_plan"]),
         seg_contexts=[SegContext.model_validate(s) for s in row["seg_contexts"]],
         transcript_ctx=TranscriptContext.model_validate(row["transcript_ctx"]),
-        checks=[CheckResult.model_validate(c) for c in row["checks"]],
+        checks=checks,
         flags=list(row["flags"] or []),
         spots=[Spot.model_validate(s) for s in (row.get("spots") or [])],
+        issues=issues_of(checks),
     )
 
 
@@ -99,6 +114,52 @@ async def voice_mode(conn: Conn, run_id: UUID) -> VoiceMode | None:
     cur = await conn.execute("select voice from runs where id = %s", (run_id,))
     row = await cur.fetchone()
     return None if row is None else row["voice"]
+
+
+@dataclass(frozen=True)
+class VoiceSettings:
+    """What the preview needs from the run row: its voice mode, chosen voice and mezzanine fps."""
+
+    voice: VoiceMode
+    voice_id: str | None
+    fps: float
+
+
+async def voice_settings(conn: Conn, run_id: UUID) -> VoiceSettings | None:
+    cur = await conn.execute("select voice, voice_id, pre from runs where id = %s", (run_id,))
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    fps = float((row["pre"] or {}).get("fps") or 30.0)
+    return VoiceSettings(voice=row["voice"], voice_id=row["voice_id"], fps=fps)
+
+
+def preview_units(
+    proposal: Proposal, *, voice: VoiceMode, fps: float, clip_seconds: dict[str, float]
+) -> list[PreviewUnit]:
+    """plan_render for this version, as the API shape. Measured clip lengths where they exist."""
+    return [
+        PreviewUnit(
+            pieces=[PreviewPiece(src=p.src, speed=p.speed, freeze_s=p.freeze_s) for p in unit.pieces],
+            audio=unit.audio,
+            block_id=unit.block_id,
+            seconds=unit.seconds,
+        )
+        for unit in plan_render(proposal, voice=voice, fps=fps, clip_seconds=clip_seconds)
+    ]
+
+
+async def enqueue_voice(conn: Conn, run: RunRef, version: int) -> None:
+    """Outbox row for the review clips of ``version``; written in the transaction that saved it."""
+    await enqueue(
+        conn,
+        workspace_id=run.workspace_id,
+        run_id=run.id,
+        queue="post-io",
+        stage=f"voice:v{version}",
+        attempt=run.attempt,
+        payload={"run_id": str(run.id), "stage": "voice", "version": version, "attempt": run.attempt},
+    )
 
 
 async def peaks_uri(conn: Conn, run_id: UUID) -> str | None:
@@ -264,6 +325,8 @@ async def save_edit(conn: Conn, run: RunRef, update: ProposalUpdate) -> Proposal
         "user",
         for_review=True,
     )
+    # Reviewer issues are advisory: one whose block or entry the user edited is cleared, not re-judged.
+    checks += _untouched_reviewer(old, update)
     new = old.model_copy(
         update={
             "version": old.version + 1,  # safe: the run row is locked
@@ -273,6 +336,7 @@ async def save_edit(conn: Conn, run: RunRef, update: ProposalUpdate) -> Proposal
             "seg_contexts": update.seg_contexts,
             "spots": _stored_spots(old.spots),
             "checks": checks,
+            "issues": issues_of(checks),
         }
     )
     cur = await conn.execute(
@@ -302,6 +366,76 @@ async def save_edit(conn: Conn, run: RunRef, update: ProposalUpdate) -> Proposal
                 " agent_value, user_value) values (%s, %s, app.uid(), %s, %s, %s, %s)",
                 [(run.workspace_id, row["id"], k, t, Jsonb(a), Jsonb(u)) for k, t, a, u in edits],
             )
+    if voice == "ai":
+        await enqueue_voice(conn, run, new.version)
+    return new
+
+
+async def restore_version(conn: Conn, run: RunRef, base_version: int, version: int) -> Proposal:
+    """Undo for Fix with AI: write version n+1 (source='user') with an earlier version's content.
+
+    The earlier version was a saved proposal, so the trust rule for hand edits does not apply; checks are
+    recomputed as for any edit and its advisory reviewer issues come back with it. The run must be locked.
+    """
+    if run.status != "awaiting_review":
+        raise NotReviewable(f"run is {run.status}, not awaiting_review")
+    found = await latest(conn, run)
+    if found is None:
+        raise NoProposal("run has no proposal yet")
+    _, current = found
+    _check_base(base_version, current)
+    cur = await conn.execute(
+        "select p.*, r.flags from proposals p join runs r on r.id = p.run_id"
+        " where p.run_id = %s and p.version = %s",
+        (run.id, version),
+    )
+    row = await cur.fetchone()
+    if row is None or version >= current.version:
+        raise NoProposal(f"version {version} is not an earlier version of this run")
+    old = _to_proposal(row)
+    voice, fix_options, words, segments = await _check_inputs(conn, run)
+    checks = recheck(
+        old.script,
+        old.edit_plan,
+        old.seg_contexts,
+        old.transcript_ctx,
+        words,
+        segments,
+        run.duration_s,
+        voice,
+        VOICE_WPS,
+        fix_options,
+        "user",
+        for_review=True,
+    )
+    checks += [check for check in old.checks if check.name == REVIEWER_CHECK]
+    new = old.model_copy(
+        update={
+            "version": current.version + 1,  # safe: the run row is locked
+            "source": "user",
+            "spots": _stored_spots(current.spots),
+            "checks": checks,
+            "issues": issues_of(checks),
+        }
+    )
+    await conn.execute(
+        "insert into proposals (workspace_id, run_id, version, source, script, edit_plan,"
+        " seg_contexts, transcript_ctx, checks, spots)"
+        " values (%s, %s, %s, 'user', %s, %s, %s, %s, %s, %s)",
+        (
+            run.workspace_id,
+            run.id,
+            new.version,
+            Jsonb(new.script.model_dump(mode="json")),
+            Jsonb(new.edit_plan.model_dump(mode="json")),
+            Jsonb([item.model_dump(mode="json") for item in new.seg_contexts]),
+            Jsonb(new.transcript_ctx.model_dump(mode="json")),
+            Jsonb([item.model_dump(mode="json") for item in new.checks]),
+            Jsonb([spot.model_dump(mode="json") for spot in new.spots]),
+        ),
+    )
+    if voice == "ai":
+        await enqueue_voice(conn, run, new.version)
     return new
 
 
@@ -340,12 +474,9 @@ async def approve(conn: Conn, run: RunRef, base_version: int | None = None) -> l
         "user" if open_spots else proposal.source,
         for_review=True,
     )
-    failed = next(
-        (check for check in checks if not check.passed),
-        None,
-    )
-    if failed is not None:
-        raise InvalidEdl(failed)
+    failed = [check for check in checks if not check.passed]
+    if failed:
+        raise InvalidEdl(failed[0], sum(len(check.issues) or 1 for check in failed))
     if open_spots:
         updated = proposal.model_copy(
             update={
@@ -412,4 +543,196 @@ def _apply_default_fixes(proposal: Proposal, spots: list[Spot]) -> tuple[Script,
     return (
         proposal.script.model_copy(update={"blocks": list(blocks.values())}),
         proposal.edit_plan.model_copy(update={"entries": list(entries.values())}),
+    )
+
+
+def _edited_ids(old: Proposal, update: ProposalUpdate) -> set[str]:
+    before = {block.block_id: block for block in old.script.blocks}
+    ids = {block.block_id for block in update.script.blocks if before.get(block.block_id) != block}
+    ids |= set(before) - {block.block_id for block in update.script.blocks}
+    entries = {entry.seg_id: entry for entry in old.edit_plan.entries}
+    ids |= {entry.seg_id for entry in update.edit_plan.entries if entries.get(entry.seg_id) != entry}
+    return ids
+
+
+def _untouched_reviewer(old: Proposal, update: ProposalUpdate) -> list[CheckResult]:
+    edited = _edited_ids(old, update)
+    out: list[CheckResult] = []
+    for check in old.checks:
+        if check.name != REVIEWER_CHECK:
+            continue
+        kept = [issue for issue in check.issues if issue.where not in edited]
+        if kept:
+            out.append(check.model_copy(update={"issues": kept}))
+    return out
+
+
+def fix_issues(base: Proposal, payload: dict[str, Any], duration: float) -> list[Issue]:
+    """The chosen issues plus the instruction as a user issue."""
+    wanted = set(payload.get("issue_ids") or [])
+    chosen = [issue for issue in base.issues if issue.issue_id in wanted]
+    instruction = (payload.get("instruction") or "").strip()
+    if instruction:
+        raw_span = payload.get("span")
+        span = (float(raw_span[0]), float(raw_span[1])) if raw_span else (0.0, duration)
+        chosen.append(
+            Issue(
+                issue_id="user-instruction",
+                where="video" if not raw_span else "moment",
+                span=span,
+                problem=instruction,
+                fix=instruction,
+                source="user",
+                # No keyword rules: the writer judges a free-text request, so it gets the full draft to redo.
+                structural=True,
+            )
+        )
+    return chosen
+
+
+async def request_fix(
+    conn: Conn,
+    run: RunRef,
+    *,
+    base_version: int,
+    issue_ids: list[str],
+    instruction: str | None,
+    span: tuple[float, float] | None,
+) -> list[Event]:
+    """awaiting_review -> fixing plus the outbox row for the worker, in the caller's transaction."""
+    if run.status != "awaiting_review":
+        raise NotReviewable(f"run is {run.status}, not awaiting_review")
+    found = await latest(conn, run)
+    if found is None:
+        raise NoProposal("run has no proposal yet")
+    _check_base(base_version, found[1])
+    known = {issue.issue_id for issue in found[1].issues}
+    if not (instruction or "").strip() and not (set(issue_ids) & known):
+        raise EditNotAllowed("choose an issue or say what to change")
+    events = await advance(conn, run, "fixing", stage="fix")
+    request = uuid4().hex[:12]
+    await enqueue(
+        conn,
+        workspace_id=run.workspace_id,
+        run_id=run.id,
+        queue="agent",
+        # Each request gets its own id: a failed fix leaves the same base version, and a retry with the
+        # same task id would be dropped by the outbox's unique task_id (the run would stay `fixing`).
+        stage=f"fix:v{base_version}:{request}",
+        attempt=run.attempt,
+        payload={
+            "run_id": str(run.id),
+            "attempt": run.attempt,
+            "stage": "fix",
+            "base_version": base_version,
+            "request": request,
+            "issue_ids": [issue_id for issue_id in issue_ids if issue_id in known],
+            "instruction": instruction,
+            "span": list(span) if span else None,
+        },
+    )
+    return events
+
+
+class _FixOutput(BaseModel):
+    script: Script
+    edit_plan: EditPlan
+    seg_contexts: list[SegContext]
+    transcript_ctx: TranscriptContext
+    checks: list[CheckResult]
+    spots: list[Spot] = []
+
+
+async def save_fix(
+    conn: Conn, run: RunRef, base: Proposal, out: BaseModel, issues: list[Issue]
+) -> Proposal | None:
+    """Save the fix as version n+1 (source 'user') when it succeeded, else None (n stays current).
+
+    Success: the chosen check issues are resolved and no check that passed on n now fails. Other
+    issues that were already open may stay open. The run must be locked.
+    """
+    fixed = _FixOutput.model_validate(out.model_dump())
+    found = await latest(conn, run)
+    if found is None or found[1].version != base.version:
+        return None
+    voice, fix_options, words, segments = await _check_inputs(conn, run)
+    checks = recheck(
+        fixed.script,
+        fixed.edit_plan,
+        fixed.seg_contexts,
+        fixed.transcript_ctx,
+        words,
+        segments,
+        run.duration_s,
+        voice,
+        VOICE_WPS,
+        fix_options,
+        "user",
+        for_review=True,
+    )
+    before = _failed_items(base.checks)
+    now_failing = _failed_items(checks)
+    chosen = {(issue.check, issue.where) for issue in issues if issue.source == "check"}
+    advisory = [check for check in fixed.checks if check.name == REVIEWER_CHECK]
+    open_review = {issue.where for check in advisory for issue in check.issues}
+    chosen_review = {issue.where for issue in issues if issue.source == "reviewer"}
+    if now_failing - before or chosen & now_failing or chosen_review & open_review:
+        return None
+    checks += advisory
+    new = base.model_copy(
+        update={
+            "version": base.version + 1,
+            "source": "user",
+            "script": fixed.script,
+            "edit_plan": fixed.edit_plan,
+            "seg_contexts": fixed.seg_contexts,
+            "transcript_ctx": fixed.transcript_ctx,
+            "checks": checks,
+            "spots": _stored_spots(fixed.spots),
+            "issues": issues_of(checks),
+        }
+    )
+    await conn.execute(
+        "insert into proposals (workspace_id, run_id, version, source, script, edit_plan,"
+        " seg_contexts, transcript_ctx, checks, spots)"
+        " values (%s, %s, %s, 'user', %s, %s, %s, %s, %s, %s)",
+        (
+            run.workspace_id,
+            run.id,
+            new.version,
+            Jsonb(new.script.model_dump(mode="json")),
+            Jsonb(new.edit_plan.model_dump(mode="json")),
+            Jsonb([item.model_dump(mode="json") for item in new.seg_contexts]),
+            Jsonb(new.transcript_ctx.model_dump(mode="json")),
+            Jsonb([item.model_dump(mode="json") for item in new.checks]),
+            Jsonb([spot.model_dump(mode="json") for spot in new.spots]),
+        ),
+    )
+    return new
+
+
+def _failed_items(checks: list[CheckResult]) -> set[tuple[str, str]]:
+    return {
+        (check.name, where)
+        for check in checks
+        if not check.passed and check.name != REVIEWER_CHECK
+        for where in ([issue.where for issue in check.issues] or [""])
+    }
+
+
+async def retry_voice(conn: Conn, run: RunRef, version: int, failures: dict[str, int]) -> None:
+    """Re-enqueue the voice task for blocks whose clip failed. The stage names the failure counts, so
+    a retry after a new failure is a new task while a double click is the same one."""
+    if run.status != "awaiting_review":
+        raise NotReviewable(f"run is {run.status}, not awaiting_review")
+    key = ",".join(f"{block_id}={count}" for block_id, count in sorted(failures.items()))
+    digest = hashlib.sha256(key.encode()).hexdigest()[:12]
+    await enqueue(
+        conn,
+        workspace_id=run.workspace_id,
+        run_id=run.id,
+        queue="post-io",
+        stage=f"voice:v{version}:retry:{digest}",
+        attempt=run.attempt,
+        payload={"run_id": str(run.id), "stage": "voice", "version": version, "attempt": run.attempt},
     )

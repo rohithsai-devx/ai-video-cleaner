@@ -59,6 +59,7 @@ class EditNotAllowed(Exception):
 class InvalidEdl(Exception):
     """The EDL check failed, so the render would break (422)."""
 
-    def __init__(self, check: CheckResult) -> None:
+    def __init__(self, check: CheckResult, count: int = 1) -> None:
         super().__init__(check.message)
         self.check = check
+        self.count = count  # open check issues; the API says how many, never the raw check text

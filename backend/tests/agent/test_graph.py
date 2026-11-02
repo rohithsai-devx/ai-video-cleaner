@@ -170,6 +170,7 @@ class Scripted:
         self.schemas: list[str] = []
         self.tools: list[Any] = []
         self.describes: list[dict[str, Any]] = []
+        self.verdicts: list[tuple[str, str]] = []  # (system, user) of each reviewer call
 
     def describe(
         self, call: Any, frame_uris: list[str], transcript: str, hints: dict[str, Any], *, instructions: str
@@ -183,10 +184,26 @@ class Scripted:
     def complete(
         self, call: Any, messages: list[Any], schema: type[Any], tools: list[Any] | None = None
     ) -> Any:
-        self.log.append(schema.__name__)
+        name = _BASE.get(schema.__name__, schema.__name__)
+        if name == "Verdict":
+            node = call.stage.split(":", 1)[1]
+            self.log.append(f"yes_no:{node}")
+            self.verdicts.append((messages[0]["content"], messages[1]["content"]))
+            self.messages.append(messages)
+            self.schemas.append(name)
+            score = self.p_yes[node] if isinstance(self.p_yes, dict) else self.p_yes
+            issues = [] if score >= 0.7 else [{"where": "draft", "problem": "shorten the opening"}]
+            return schema(p_yes=score, issues=issues)
+        self.log.append(name)
         self.messages.append(messages)
-        self.schemas.append(schema.__name__)
+        self.schemas.append(name)
         self.tools.append(tools)
+        if schema.__name__ == "ScriptPatch":
+            return schema(blocks=[{"block_id": b.block_id, "text": b.text} for b in self.script.blocks])
+        if schema.__name__ == "PlanPatch":
+            return schema(entries=[e.model_dump(mode="json") for e in self.plan.entries])
+        if schema.__name__ == "TranscriptPatch":
+            return schema.model_validate(self.transcripts.pop(0).model_dump())
         if schema.__name__ == "TranscriptContext":
             return self.transcripts.pop(0)
         if schema.__name__ == "Script":
@@ -206,6 +223,10 @@ class Scripted:
         self.log.append(f"yes_no:{call.stage}")
         score = self.p_yes[call.stage] if isinstance(self.p_yes, dict) else self.p_yes
         return Decision(p_yes=score)
+
+
+# Retries ask for a patch; the log counts them under the draft they revise.
+_BASE = {"ScriptPatch": "Script", "PlanPatch": "EditPlan", "TranscriptPatch": "TranscriptContext"}
 
 
 def _graph():
@@ -266,7 +287,7 @@ def test_accepts_at_the_default_threshold() -> None:
     assert bundle.log.count("Script") == 1
     assert bundle.log.count("EditPlan") == 1
     assert bundle.log.count("Critique") == 0
-    assert bundle.log.count("SpotIdeas") == 0
+    assert bundle.log.count("SpotIdeas") == 1
     assert out.accepted is True
     assert raw["stage"] == "done"
     assert any("quartz" in json.dumps(message) for message in bundle.messages)
@@ -286,7 +307,7 @@ def test_vlm_and_reviewer_calls_carry_instructions() -> None:
     _run(bundle, initial_state(REF, pre))
     assert bundle.describes[0]["instructions"].startswith("You are the screen analyst")
     critique = next(
-        m for m, schema in zip(bundle.messages, bundle.schemas, strict=True) if schema == "Critique"
+        m for m, schema in zip(bundle.messages, bundle.schemas, strict=True) if schema == "Verdict"
     )
     assert critique[0]["role"] == "system" and critique[0]["content"].startswith("You are the reviewer")
     assert '"allowed_fixes"' in critique[1]["content"]
@@ -331,7 +352,13 @@ def test_disallowed_filler_drop_retries_transcript_context() -> None:
     first_transcript_messages = bundle.messages[0]
     assert "Only propose drops of these kinds: none" in first_transcript_messages[0]["content"]
     assert json.loads(first_transcript_messages[1]["content"])["allowed_drop_kinds"] == []
-    editor_body = json.loads(bundle.messages[-1][1]["content"])
+    editor_body = json.loads(
+        next(
+            m
+            for m, sch in reversed(list(zip(bundle.messages, bundle.schemas, strict=True)))
+            if sch == "EditPlan"
+        )[1]["content"]
+    )
     assert editor_body["allowed"] == {"cut_idle_segments": True, "speed": True}
 
 
@@ -491,11 +518,11 @@ def test_rejection_below_the_threshold_returns_to_the_writer() -> None:
     assert bundle.log.count("Script") == 3
     assert bundle.log.count("EditPlan") == 3
     # 3 writer critiques + 3 editor critiques once the capped script reaches the editor.
-    assert bundle.log.count("Critique") == 6
+    assert bundle.log.count("Critique") == 0  # issues come with the verdict
     assert bundle.log.count("yes_no:script_writer") == 3
     assert bundle.log.count("yes_no:video_editor") == 3
-    assert raw["attempts"]["script_writer"] == 3
-    assert raw["attempts"]["video_editor"] == 3
+    assert len(raw["attempts_log"]["script_writer"]) == 3
+    assert len(raw["attempts_log"]["video_editor"]) == 3
     assert "max_attempts" in raw["flags"]
     assert out.accepted is False
     assert len(out.edit_plan.entries) == 1
@@ -510,7 +537,7 @@ def test_yes_no_rejection_of_the_editor_returns_to_the_editor() -> None:
     assert bundle.log.count("Script") == 1
     assert bundle.log.count("EditPlan") == 3
     assert bundle.log.count("yes_no:video_editor") == 3
-    assert raw["attempts"]["video_editor"] == 3
+    assert len(raw["attempts_log"]["video_editor"]) == 3
     assert "max_attempts" in raw["flags"]
     assert to_output(raw).accepted is False
 
@@ -525,8 +552,8 @@ def test_failed_check_returns_to_script_writer_without_a_verdict() -> None:
     assert bundle.log.count("EditPlan") == 1
     assert not any(item.startswith("yes_no:") for item in bundle.log)
     # 3 writer attempts, then the edit-stage reroute counts a 4th before END.
-    assert raw["attempts"]["script_writer"] == 4
-    assert raw["attempts"].get("video_editor", 0) == 0
+    assert len(raw["attempts_log"]["script_writer"]) == 4
+    assert len(raw["attempts_log"].get("video_editor", [])) == 0
     assert out.accepted is False
     assert "max_attempts" in out.flags
     assert len(out.edit_plan.entries) == 1
@@ -553,7 +580,9 @@ def test_editor_gets_its_retries_when_the_writer_is_already_capped() -> None:
     state = initial_state(REF, pre).model_copy(
         update={
             "stage": "edit",
-            "attempts": {"script_writer": 3},
+            "attempts_log": {
+                "script_writer": [{"n": n, "draft": {}, "issues": [], "score": 0.0} for n in (1, 2, 3)]
+            },
             "seg_contexts": [fresh_segment()],
             "transcript_ctx": TranscriptContext(steps=[], key_terms=[], drops=[]),
             "script": good_script(pre, text="alpha 99"),  # clean_only: script_writer, already capped
@@ -564,8 +593,8 @@ def test_editor_gets_its_retries_when_the_writer_is_already_capped() -> None:
     _compiled, raw = _run(bundle, state)
     assert bundle.log.count("EditPlan") == 2  # the pre-seeded plan plus two retries: the third redo caps
     assert bundle.log.count("Script") == 0  # the capped writer is not retried
-    assert raw["attempts"]["video_editor"] == 3
-    assert raw["attempts"]["script_writer"] == 3  # the capped writer is never re-counted
+    assert len(raw["attempts_log"]["video_editor"]) == 3
+    assert len(raw["attempts_log"]["script_writer"]) == 3  # the capped writer is never re-counted
     assert "max_attempts" in raw["flags"]
 
 
@@ -577,18 +606,20 @@ def test_failed_edit_check_returns_to_the_editor() -> None:
     assert bundle.log.count("EditPlan") == 3
     assert bundle.log.count("yes_no:script_writer") == 1
     assert bundle.log.count("yes_no:video_editor") == 0
-    assert raw["attempts"]["video_editor"] == 3
+    assert len(raw["attempts_log"]["video_editor"]) == 3
     assert to_output(raw).accepted is False
 
 
 def test_edit_stage_check_can_return_to_script_writer() -> None:
     pre = clip()
-    state = initial_state(REF, pre).model_copy(
+    # Padding by repetition is a script failure even when the edit stage finds it.
+    padded = "alpha beta quartz alpha beta quartz alpha beta"
+    state = initial_state(REF, pre, voice="ai").model_copy(
         update={
             "stage": "edit",
             "seg_contexts": [fresh_segment()],
             "transcript_ctx": TranscriptContext(steps=[], key_terms=[], drops=[]),
-            "script": good_script(pre, target_min=5.0, target_max=6.0),
+            "script": good_script(pre, text=padded),
             "edit_plan": good_plan(pre),
         }
     )
@@ -599,7 +630,7 @@ def test_edit_stage_check_can_return_to_script_writer() -> None:
     assert bundle.log.count("EditPlan") == 1
     assert bundle.log.count("Script") == 2
     assert not any(item.startswith("yes_no:") for item in bundle.log)
-    assert raw["attempts"]["script_writer"] == 4
+    assert len(raw["attempts_log"]["script_writer"]) == 4
     assert "max_attempts" in raw["flags"]
     assert to_output(raw).accepted is False
 
@@ -665,7 +696,16 @@ async def test_propose_returns_a_plan_the_edit_check_accepts() -> None:
     assert out.script.blocks[0].text == "alpha bright beta"
     assert edl_valid(out.edit_plan, out.seg_contexts, pre.duration).passed is True
     assert next(check for check in out.checks if check.name == "clean_only").passed is True
-    assert json.loads(bundle.messages[-1][1]["content"])["allowed"]["speed"] is False
+    assert (
+        json.loads(
+            next(
+                m
+                for m, sch in reversed(list(zip(bundle.messages, bundle.schemas, strict=True)))
+                if sch == "EditPlan"
+            )[1]["content"]
+        )["allowed"]["speed"]
+        is False
+    )
 
 
 async def test_propose_publishes_progress_totals_matching_the_proposal(

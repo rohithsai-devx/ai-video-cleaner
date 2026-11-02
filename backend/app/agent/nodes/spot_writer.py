@@ -8,7 +8,8 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
 from app.agent.prompts import SPOT_WRITER
-from app.agent.state import Ctx, make_call
+from app.agent.revise import NodeSpec, replace, run_node
+from app.agent.state import Ctx
 from app.contracts.pipeline import (
     AgentState,
     BlockPatch,
@@ -18,6 +19,7 @@ from app.contracts.pipeline import (
     Spot,
 )
 from app.runs.checks import MAX_SPEED, _contains_internal_copy
+from app.runs.packet import packet_for, render_scenes
 
 
 class FixIdea(BaseModel):
@@ -75,21 +77,30 @@ def _spots(state: AgentState, ideas: SpotIdeas) -> list[Spot]:
     return result
 
 
-def spot_writer(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
-    if state.script is None or state.edit_plan is None:
-        return {"spots": []}
+def _task(state: AgentState) -> str:
+    assert state.script is not None and state.edit_plan is not None
     body = {
-        "failed_checks": [check.model_dump(mode="json") for check in state.checks if not check.passed],
         "script": state.script.model_dump(mode="json"),
         "edit_plan": state.edit_plan.model_dump(mode="json"),
         "segments": [{"seg_id": context.seg_id, "label": context.label} for context in state.seg_contexts],
+        "scenes": render_scenes(packet_for(state)),
     }
-    ideas = runtime.context.bundle.complete(
-        make_call(runtime.context.workspace_id, state.run_id, "spot_writer"),
-        [
-            {"role": "system", "content": SPOT_WRITER},
-            {"role": "user", "content": json.dumps(body)},
-        ],
-        SpotIdeas,
-    )
+    return json.dumps(body)
+
+
+SPOT_WRITER_NODE = NodeSpec(
+    name="spot_writer",
+    schema_=SpotIdeas,
+    patch=SpotIdeas,
+    goal=lambda _state: SPOT_WRITER,
+    task=_task,
+    merge=replace,
+)
+
+
+def spot_writer(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
+    if state.script is None or state.edit_plan is None:
+        return {"spots": []}
+    ideas = run_node(SPOT_WRITER_NODE, state, runtime)
+    assert isinstance(ideas, SpotIdeas)
     return {"spots": _spots(state, ideas)}

@@ -123,6 +123,14 @@
       },
       "CheckResult": {
         "properties": {
+          "issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
           "message": {
             "default": "",
             "title": "Message",
@@ -386,6 +394,62 @@
         "title": "FixPatch",
         "type": "object"
       },
+      "FixRequest": {
+        "description": "POST /runs/{id}/fix: Fix with AI on chosen issues and/or a free-text instruction.",
+        "properties": {
+          "base_version": {
+            "description": "Version the fix starts from; dropped if no longer the latest.",
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "instruction": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction"
+          },
+          "issue_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issue Ids",
+            "type": "array"
+          },
+          "span": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Moment an instruction is about; whole video if omitted.",
+            "title": "Span"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "title": "FixRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -397,6 +461,80 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Issue": {
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "fix": {
+            "default": "",
+            "title": "Fix",
+            "type": "string"
+          },
+          "issue_id": {
+            "default": "",
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "check",
+              "reviewer",
+              "user"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "span": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Span",
+            "type": "array"
+          },
+          "structural": {
+            "default": false,
+            "title": "Structural",
+            "type": "boolean"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "where",
+          "span",
+          "problem",
+          "source"
+        ],
+        "title": "Issue",
         "type": "object"
       },
       "KeyframeThumb": {
@@ -530,6 +668,195 @@
         "title": "Page[Video]",
         "type": "object"
       },
+      "Preview": {
+        "description": "What review plays: render's own plan for this version.",
+        "properties": {
+          "clips": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PreviewClip"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Per block_id; null while the clip is still generating.",
+            "title": "Clips",
+            "type": "object"
+          },
+          "failed_blocks": {
+            "description": "Blocks whose voice task gave up; the UI offers Retry.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Blocks",
+            "type": "array"
+          },
+          "failure_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Failure count per block; increases when a retry fails.",
+            "title": "Failure Counts",
+            "type": "object"
+          },
+          "original_audio_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signed URL of the recording's own audio (16 kHz mono).",
+            "title": "Original Audio Url"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewUnit"
+            },
+            "title": "Units",
+            "type": "array"
+          },
+          "voice": {
+            "enum": [
+              "original",
+              "ai"
+            ],
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "voice",
+          "units"
+        ],
+        "title": "Preview",
+        "type": "object"
+      },
+      "PreviewClip": {
+        "properties": {
+          "duration_s": {
+            "title": "Duration S",
+            "type": "number"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "duration_s"
+        ],
+        "title": "PreviewClip",
+        "type": "object"
+      },
+      "PreviewPiece": {
+        "description": "One source span of the picture at ``speed``, then its last frame held for ``freeze_s``.",
+        "properties": {
+          "freeze_s": {
+            "default": 0.0,
+            "title": "Freeze S",
+            "type": "number"
+          },
+          "speed": {
+            "default": 1.0,
+            "title": "Speed",
+            "type": "number"
+          },
+          "src": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Src",
+            "type": "array"
+          }
+        },
+        "required": [
+          "src"
+        ],
+        "title": "PreviewPiece",
+        "type": "object"
+      },
+      "PreviewRequest": {
+        "description": "POST /runs/{id}/preview: plan an unsaved draft (dry-run plan_render, no save, no TTS).",
+        "properties": {
+          "edit_plan": {
+            "$ref": "#/components/schemas/EditPlan"
+          },
+          "script": {
+            "$ref": "#/components/schemas/Script"
+          },
+          "seg_contexts": {
+            "items": {
+              "$ref": "#/components/schemas/SegContext"
+            },
+            "title": "Seg Contexts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "script",
+          "edit_plan",
+          "seg_contexts"
+        ],
+        "title": "PreviewRequest",
+        "type": "object"
+      },
+      "PreviewUnit": {
+        "description": "One render unit (timeline.Unit): picture pieces and the one sound over them, in output order.",
+        "properties": {
+          "audio": {
+            "enum": [
+              "source",
+              "clip",
+              "silence"
+            ],
+            "title": "Audio",
+            "type": "string"
+          },
+          "block_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Id"
+          },
+          "pieces": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewPiece"
+            },
+            "title": "Pieces",
+            "type": "array"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "pieces",
+          "audio",
+          "seconds"
+        ],
+        "title": "PreviewUnit",
+        "type": "object"
+      },
       "Proposal": {
         "properties": {
           "checks": {
@@ -547,6 +874,14 @@
               "type": "string"
             },
             "title": "Flags",
+            "type": "array"
+          },
+          "issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "title": "Issues",
             "type": "array"
           },
           "run_id": {
@@ -665,6 +1000,16 @@
             "title": "Keyframes",
             "type": "array"
           },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Preview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "proposal": {
             "$ref": "#/components/schemas/Proposal"
           },
@@ -700,6 +1045,28 @@
           "proposal"
         ],
         "title": "ProposalView",
+        "type": "object"
+      },
+      "RestoreRequest": {
+        "description": "POST /runs/{id}/proposal/restore: Undo a fix by saving an earlier version as the new latest.",
+        "properties": {
+          "base_version": {
+            "description": "The current latest version; 409 version_conflict if stale.",
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "version": {
+            "description": "The earlier version to bring back.",
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_version",
+          "version"
+        ],
+        "title": "RestoreRequest",
         "type": "object"
       },
       "Run": {
@@ -792,7 +1159,8 @@
               "postprocessing",
               "done",
               "failed",
-              "cancelled"
+              "cancelled",
+              "fixing"
             ],
             "title": "Status",
             "type": "string"
@@ -987,7 +1355,8 @@
               "postprocessing",
               "done",
               "failed",
-              "cancelled"
+              "cancelled",
+              "fixing"
             ],
             "title": "Status",
             "type": "string"
@@ -1129,7 +1498,8 @@
               "postprocessing",
               "done",
               "failed",
-              "cancelled"
+              "cancelled",
+              "fixing"
             ],
             "title": "Status",
             "type": "string"
@@ -1168,7 +1538,8 @@
               "postprocessing",
               "done",
               "failed",
-              "cancelled"
+              "cancelled",
+              "fixing"
             ],
             "title": "Status",
             "type": "string"
@@ -1294,6 +1665,14 @@
       },
       "SegContext": {
         "properties": {
+          "actions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "by": {
             "enum": [
               "code",
@@ -1305,6 +1684,14 @@
           "cuttable": {
             "title": "Cuttable",
             "type": "boolean"
+          },
+          "headings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Headings",
+            "type": "array"
           },
           "label": {
             "title": "Label",
@@ -2068,6 +2455,24 @@
         ],
         "title": "VoiceOption",
         "type": "object"
+      },
+      "VoiceRetryRequest": {
+        "description": "POST /runs/{id}/voice/retry: re-enqueue the voice task for blocks whose clip failed.",
+        "properties": {
+          "block_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Block Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "block_ids"
+        ],
+        "title": "VoiceRetryRequest",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -2403,6 +2808,128 @@
         ]
       }
     },
+    "/runs/{run_id}/fix": {
+      "post": {
+        "description": "Fix with AI: awaiting_review -> fixing, outbox `fix:v{n}`.",
+        "operationId": "fix_runs__run_id__fix_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FixRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fix",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/{run_id}/preview": {
+      "post": {
+        "description": "Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths.",
+        "operationId": "preview_draft_runs__run_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PreviewUnit"
+                  },
+                  "title": "Response Preview Draft Runs  Run Id  Preview Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Draft",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/runs/{run_id}/proposal": {
       "get": {
         "operationId": "get_proposal_runs__run_id__proposal_get",
@@ -2507,6 +3034,65 @@
         ]
       }
     },
+    "/runs/{run_id}/proposal/restore": {
+      "post": {
+        "description": "Undo a Fix with AI: save an earlier version's content as the new latest version.",
+        "operationId": "restore_proposal_runs__run_id__proposal_restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Proposal",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/runs/{run_id}/retry": {
       "post": {
         "operationId": "retry_runs__run_id__retry_post",
@@ -2550,6 +3136,65 @@
           }
         ],
         "summary": "Retry",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/{run_id}/voice/retry": {
+      "post": {
+        "description": "Re-enqueue the voice task for failed clips.",
+        "operationId": "retry_voice_runs__run_id__voice_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceRetryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Voice",
         "tags": [
           "runs"
         ]

@@ -22,6 +22,7 @@ RunStatus = Literal[
     "done",
     "failed",
     "cancelled",
+    "fixing",
 ]
 ProposalSource = Literal["agent", "user"]
 ShareVisibility = Literal["private", "workspace", "link"]

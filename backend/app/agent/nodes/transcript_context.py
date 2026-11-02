@@ -6,34 +6,45 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from app.agent.prompts import TRANSCRIPT_CONTEXT
-from app.agent.state import Ctx, make_call
+from app.agent.revise import NodeSpec, TranscriptPatch, merge_transcript, run_node
+from app.agent.state import Ctx
 from app.contracts.pipeline import AgentState, TranscriptContext
+
+
+def _allowed(state: AgentState) -> list[str]:
+    allowed_drop_kinds: list[str] = []
+    if state.fix_options.filler:
+        allowed_drop_kinds.append("filler")
+    if state.fix_options.retakes:
+        allowed_drop_kinds.extend(("false_start", "retake"))
+    return allowed_drop_kinds
+
+
+def _task(state: AgentState) -> str:
+    allowed_drop_kinds = _allowed(state)
+    user_message = {
+        "words": [word.model_dump(mode="json") for word in state.pre.words],
+        "allowed_drop_kinds": allowed_drop_kinds,
+    }
+    return json.dumps(user_message)
+
+
+def _goal(state: AgentState) -> str:
+    return TRANSCRIPT_CONTEXT.format(allowed_drop_kinds=", ".join(_allowed(state)) or "none")
+
+
+TRANSCRIPT_CONTEXT_NODE = NodeSpec(
+    name="transcript_context",
+    schema_=TranscriptContext,
+    patch=TranscriptPatch,
+    goal=_goal,
+    task=_task,
+    merge=merge_transcript,
+)
 
 
 def transcript_context(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
     if not state.pre.words:
         # Nothing was said: no steps, key terms, or drops to find, and no call to make.
         return {"transcript_ctx": TranscriptContext(steps=[], key_terms=[], drops=[])}
-    allowed_drop_kinds = []
-    if state.fix_options.filler:
-        allowed_drop_kinds.append("filler")
-    if state.fix_options.retakes:
-        allowed_drop_kinds.extend(("false_start", "retake"))
-    user_message = {
-        "words": [word.model_dump(mode="json") for word in state.pre.words],
-        "allowed_drop_kinds": allowed_drop_kinds,
-        "feedback": state.feedback.get("transcript_context", []),
-    }
-    allowed_text = ", ".join(allowed_drop_kinds) or "none"
-    ctx = runtime.context.bundle.complete(
-        make_call(runtime.context.workspace_id, state.run_id, "transcript_context"),
-        [
-            {
-                "role": "system",
-                "content": TRANSCRIPT_CONTEXT.format(allowed_drop_kinds=allowed_text),
-            },
-            {"role": "user", "content": json.dumps(user_message)},
-        ],
-        TranscriptContext,
-    )
-    return {"transcript_ctx": ctx}
+    return {"transcript_ctx": run_node(TRANSCRIPT_CONTEXT_NODE, state, runtime)}

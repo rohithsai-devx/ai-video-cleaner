@@ -15,6 +15,7 @@ __all__ = ["Bundle", "Ctx", "Decision", "make_call"]
 class Ctx:
     bundle: "Bundle"
     workspace_id: str
+    reviewer: "Bundle | None" = None  # REVIEWER_MODEL; a different model from the writer
     accept_threshold: float = 0.7
     max_attempts: int = 3
 

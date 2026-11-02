@@ -1,7 +1,7 @@
 """Run request, response and proposal-review models."""
 
 from datetime import datetime
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -16,6 +16,7 @@ from app.contracts.pipeline import (
     Script,
     ScriptLine,
     SegContext,
+    Span,
     Spot,
 )
 
@@ -101,6 +102,79 @@ class KeyframeThumb(BaseModel):
     url: str  # signed URL, never a gs:// URI
 
 
+class PreviewPiece(BaseModel):
+    """One source span of the picture at ``speed``, then its last frame held for ``freeze_s``."""
+
+    src: Span
+    speed: float = 1.0
+    freeze_s: float = 0.0
+
+
+class PreviewUnit(BaseModel):
+    """One render unit (timeline.Unit): picture pieces and the one sound over them, in output order."""
+
+    pieces: list[PreviewPiece]
+    audio: Literal["source", "clip", "silence"]
+    block_id: str | None = None
+    seconds: float  # output duration of the unit
+
+
+class PreviewClip(BaseModel):
+    url: str  # signed URL of the narration clip
+    duration_s: float  # measured duration
+
+
+class Preview(BaseModel):
+    """What review plays: render's own plan for this version."""
+
+    voice: VoiceMode
+    units: list[PreviewUnit]
+    clips: dict[str, PreviewClip | None] = Field(
+        default_factory=dict, description="Per block_id; null while the clip is still generating."
+    )
+    failed_blocks: list[str] = Field(
+        default_factory=list, description="Blocks whose voice task gave up; the UI offers Retry."
+    )
+    failure_counts: dict[str, int] = Field(
+        default_factory=dict, description="Failure count per block; increases when a retry fails."
+    )
+    original_audio_url: str | None = Field(
+        default=None, description="Signed URL of the recording's own audio (16 kHz mono)."
+    )
+
+
+class PreviewRequest(BaseModel):
+    """POST /runs/{id}/preview: plan an unsaved draft (dry-run plan_render, no save, no TTS)."""
+
+    script: Script
+    edit_plan: EditPlan
+    seg_contexts: list[SegContext]
+
+
+class FixRequest(BaseModel):
+    """POST /runs/{id}/fix: Fix with AI on chosen issues and/or a free-text instruction."""
+
+    base_version: int = Field(description="Version the fix starts from; dropped if no longer the latest.")
+    issue_ids: list[str] = Field(default_factory=list)
+    instruction: str | None = Field(default=None, max_length=1000)
+    span: Span | None = Field(
+        default=None, description="Moment an instruction is about; whole video if omitted."
+    )
+
+
+class RestoreRequest(BaseModel):
+    """POST /runs/{id}/proposal/restore: Undo a fix by saving an earlier version as the new latest."""
+
+    base_version: int = Field(description="The current latest version; 409 version_conflict if stale.")
+    version: int = Field(ge=1, description="The earlier version to bring back.")
+
+
+class VoiceRetryRequest(BaseModel):
+    """POST /runs/{id}/voice/retry: re-enqueue the voice task for blocks whose clip failed."""
+
+    block_ids: list[str] = Field(min_length=1)
+
+
 class ProposalView(BaseModel):
     """GET/PUT /runs/{id}/proposal: the latest proposal plus keyframe thumbnail URLs."""
 
@@ -111,3 +185,4 @@ class ProposalView(BaseModel):
     chapters: list[Chapter] = []
     script_lines: list[ScriptLine] = []
     waveform_url: str | None = None
+    preview: Preview | None = None

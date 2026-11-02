@@ -13,6 +13,14 @@ type ScriptLine = components["schemas"]["ScriptLine"];
 export type ReviewTrackInput = {
   duration: number;
   voice: "ai" | "original";
+  /** Which voice the Voice lane (and the player) uses on an AI-voice run. Ignored otherwise. */
+  voiceChoice?: VoiceChoice;
+  /** Review clips per block_id; null while the voice task is still making it. */
+  clips?: Record<string, unknown>;
+  /** Blocks whose voice task gave up; the lane offers a retry. */
+  failedBlocks?: string[];
+  /** Blocks whose text changed in the unsaved draft; they still play the old clip. */
+  changedBlocks?: string[];
   entries: Entry[];
   changes: Change[];
   spots: Spot[];
@@ -111,9 +119,38 @@ function screenItems(
   return items;
 }
 
+export type VoiceChoice = "ai" | "mine";
+
+/** The lane prefix for a voice line: why it does not (yet) play the new clip, or nothing. */
+export function voiceLineState(
+  blockId: string,
+  clips: Record<string, unknown> | undefined,
+  failedBlocks: string[],
+  changedBlocks: string[],
+): string {
+  if (changedBlocks.includes(blockId)) return "Save to hear the new line · ";
+  if (failedBlocks.includes(blockId)) return "Voice failed · ";
+  if (clips && clips[blockId] == null) return "Preparing voice… ";
+  return "";
+}
+
+/** The player badge: what is actually playing, never what will be rendered. */
+export function voiceBadge(
+  picture: "cleaned-preview" | "file",
+  voice: "ai" | "original",
+  choice: VoiceChoice,
+): string {
+  if (picture === "file") return "Full recording · My voice";
+  return `Cleaned · ${voice === "ai" && choice === "ai" ? "AI voice" : "My voice"}`;
+}
+
 export function buildReviewTracks({
   duration,
   voice,
+  voiceChoice = "ai",
+  clips,
+  failedBlocks = [],
+  changedBlocks = [],
   entries,
   changes,
   spots,
@@ -145,7 +182,7 @@ export function buildReviewTracks({
 
   const tracks: TimelineTrack[] = [chapterTrack, screenTrack];
 
-  if (voice === "ai") {
+  if (voice === "ai" && voiceChoice === "ai") {
     const narrationItems: TimelineItem[] = [];
     for (const line of scriptLines) {
       narrationItems.push({
@@ -153,7 +190,7 @@ export function buildReviewTracks({
         start: line.start,
         end: line.end,
         kind: "voice-line",
-        text: line.text,
+        text: `${voiceLineState(line.block_id, clips, failedBlocks, changedBlocks)}${line.text}`,
         ariaLabel: `AI narration: ${line.text}`,
       });
       if (line.overflow_s > 0) {
@@ -167,12 +204,8 @@ export function buildReviewTracks({
         });
       }
     }
-    tracks.push({
-      id: "ai-voice",
-      label: "AI voice",
-      sublabel: "new narration",
-      items: narrationItems,
-    });
+    tracks.push({ id: "voice", label: "Voice", sublabel: "AI voice", items: narrationItems });
+    return tracks;
   }
 
   const removedItems = entries
@@ -185,12 +218,11 @@ export function buildReviewTracks({
       ariaLabel: `Removed part, ${formatClock(entry.src[0])} to ${formatClock(entry.src[1])}`,
     }));
   tracks.push({
-    id: "your-voice",
-    label: "Your voice",
-    sublabel: voice === "ai" ? "replaced by the AI voice" : "removed parts shown faded",
+    id: "voice",
+    label: "Voice",
+    sublabel: "My voice · removed parts shown faded",
     items: removedItems,
     waveform,
-    dimmed: voice === "ai",
   });
 
   return tracks;

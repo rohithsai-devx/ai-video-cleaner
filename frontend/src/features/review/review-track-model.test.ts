@@ -1,12 +1,45 @@
 import { describe, expect, it } from "vitest";
 import demo from "../../../e2e/fixtures/proposal-demo.json";
 import type { components } from "@/api/generated/schema";
-import { buildReviewTracks, playerSegmentsFromEntries } from "./review-track-model";
+import {
+  buildReviewTracks,
+  playerSegmentsFromEntries,
+  voiceBadge,
+  voiceLineState,
+} from "./review-track-model";
 
 type ProposalView = components["schemas"]["ProposalView"];
 const fixture = demo as unknown as ProposalView;
 
 describe("review track model", () => {
+  it("draws one Voice lane that follows the AI / My voice switch on an AI-voice run", () => {
+    const input = {
+      duration: 372,
+      voice: "ai" as const,
+      entries: fixture.proposal.edit_plan.entries,
+      changes: fixture.changes,
+      spots: fixture.spots,
+      chapters: fixture.chapters,
+      keyframes: fixture.keyframes,
+      scriptLines: fixture.script_lines,
+      waveform: { rate: 50, peaks: [0.1] },
+    };
+    const mine = buildReviewTracks({ ...input, voiceChoice: "mine" });
+    expect(mine.filter((track) => track.label === "Voice")).toHaveLength(1);
+    expect(mine[2]).toMatchObject({ sublabel: "My voice · removed parts shown faded" });
+    expect(mine[2]?.waveform).toEqual({ rate: 50, peaks: [0.1] });
+    const first = fixture.script_lines[0];
+    const ai = buildReviewTracks({ ...input, clips: first ? { [first.block_id]: null } : {} });
+    expect(ai[2]?.items[0]?.text).toMatch(/^Preparing voice…/);
+  });
+
+  it("badges what actually plays", () => {
+    expect(voiceBadge("cleaned-preview", "ai", "ai")).toBe("Cleaned · AI voice");
+    expect(voiceBadge("cleaned-preview", "ai", "mine")).toBe("Cleaned · My voice");
+    expect(voiceBadge("cleaned-preview", "original", "ai")).toBe("Cleaned · My voice");
+    expect(voiceBadge("file", "ai", "ai")).toBe("Full recording · My voice");
+  });
+
   it("builds the four demo tracks with chapters, screen edits, spots, narration and waveform", () => {
     const tracks = buildReviewTracks({
       duration: 372,
@@ -20,21 +53,14 @@ describe("review track model", () => {
       waveform: { rate: 50, peaks: [0.1, 0.7, 0.35] },
     });
 
-    expect(tracks.map((track) => track.label)).toEqual([
-      "Chapters",
-      "Screen",
-      "AI voice",
-      "Your voice",
-    ]);
+    expect(tracks.map((track) => track.label)).toEqual(["Chapters", "Screen", "Voice"]);
+    expect(tracks[2]?.sublabel).toBe("AI voice");
     expect(tracks[0]?.items).toHaveLength(4);
     expect(tracks[1]?.items.filter((item) => item.thumbnailUrl)).toHaveLength(8);
     expect(tracks[1]?.items.filter((item) => item.kind === "removed")).toHaveLength(6);
     expect(tracks[1]?.items.find((item) => item.kind === "speed")?.text).toBe("2×");
     expect(tracks[1]?.items.filter((item) => item.kind === "needs-you")).toHaveLength(3);
     expect(tracks[2]?.items.find((item) => item.kind === "overflow")?.text).toBe("+4 s");
-    expect(tracks[3]?.waveform).toEqual({ rate: 50, peaks: [0.1, 0.7, 0.35] });
-    expect(tracks[3]?.items.filter((item) => item.kind === "faded")).toHaveLength(6);
-    expect(tracks[3]?.dimmed).toBe(true);
     const publicLabels = tracks.flatMap((track) =>
       track.items.map((item) => `${item.text ?? ""} ${item.ariaLabel}`),
     );
@@ -54,8 +80,8 @@ describe("review track model", () => {
       waveform: null,
     });
 
-    expect(tracks.map((track) => track.label)).toEqual(["Chapters", "Screen", "Your voice"]);
-    expect(tracks[2]).toMatchObject({ sublabel: "removed parts shown faded", dimmed: false });
+    expect(tracks.map((track) => track.label)).toEqual(["Chapters", "Screen", "Voice"]);
+    expect(tracks[2]).toMatchObject({ sublabel: "My voice · removed parts shown faded" });
     expect(tracks[2]?.waveform).toBeNull();
   });
 
@@ -89,5 +115,15 @@ describe("review track model", () => {
     expect(segments.some((segment) => segment.start === 10 && segment.end === 30)).toBe(false);
     expect(segments.filter((segment) => segment.kind === "removed")).toHaveLength(5);
     expect(segments.filter((segment) => segment.kind === "speed")).toHaveLength(2);
+  });
+});
+
+describe("voice line state", () => {
+  it("marks unsaved text, failed voice and clips still being made, in that order", () => {
+    const clips = { b1: null, b2: { url: "/c2.wav" } };
+    expect(voiceLineState("b1", clips, [], ["b1"])).toBe("Save to hear the new line · ");
+    expect(voiceLineState("b1", clips, ["b1"], [])).toBe("Voice failed · ");
+    expect(voiceLineState("b1", clips, [], [])).toBe("Preparing voice… ");
+    expect(voiceLineState("b2", clips, [], [])).toBe("");
   });
 });

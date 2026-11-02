@@ -6,13 +6,15 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from app.agent.prompts import VIDEO_EDITOR
-from app.agent.state import Ctx, make_call
+from app.agent.revise import NodeSpec, PlanPatch, merge_plan, run_node
+from app.agent.state import Ctx
 from app.agent.tools.compare_frames import compare_frames
 from app.contracts.pipeline import AgentState, EditPlan
 from app.runs.checks import MAX_SPEED
+from app.runs.packet import packet_for, render_scenes
 
 
-def video_editor(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
+def _task(state: AgentState) -> str:
     # complete() returns the schema, so the node reads scores itself. A tool-call loop waits on a
     # client that can hand tool calls back; the scores travel in the body, so no tool is offered.
     scores = compare_frames(state.pre.keyframes)
@@ -20,6 +22,7 @@ def video_editor(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
     body = {
         "voice": state.voice,
         "script": None if state.script is None else state.script.model_dump(mode="json"),
+        "scenes": render_scenes(packet_for(state), ("said", "did", "limits")),
         "segments": [
             {
                 "seg_id": seg.seg_id,
@@ -38,19 +41,24 @@ def video_editor(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
         "drops": []
         if state.transcript_ctx is None
         else [drop.model_dump(mode="json") for drop in state.transcript_ctx.drops],
-        "feedback": state.feedback.get("video_editor", []),
         "frames": scores,
         "allowed": {
             "cut_idle_segments": state.fix_options.pauses,
             "speed": state.fix_options.slow_parts,
         },
     }
-    plan = runtime.context.bundle.complete(
-        make_call(runtime.context.workspace_id, state.run_id, "video_editor"),
-        [
-            {"role": "system", "content": VIDEO_EDITOR.format(max_speed=MAX_SPEED)},
-            {"role": "user", "content": json.dumps(body)},
-        ],
-        EditPlan,
-    )
-    return {"edit_plan": plan}
+    return json.dumps(body)
+
+
+VIDEO_EDITOR_NODE = NodeSpec(
+    name="video_editor",
+    schema_=EditPlan,
+    patch=PlanPatch,
+    goal=lambda _state: VIDEO_EDITOR.format(max_speed=MAX_SPEED),
+    task=_task,
+    merge=merge_plan,
+)
+
+
+def video_editor(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
+    return {"edit_plan": run_node(VIDEO_EDITOR_NODE, state, runtime)}

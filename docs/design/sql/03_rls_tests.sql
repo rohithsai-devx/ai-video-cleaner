@@ -82,6 +82,32 @@ do $$ begin
   raise notice 'PASS T6b legal transitions accepted'; end $$;
 rollback;
 
+-- T6c fixing: awaiting_review -> fixing -> awaiting_review and fixing -> failed are legal; fixing -> approved is not
+begin; set local role app_worker; select set_config('app.workspace_id','10000000-0000-0000-0000-000000000001',true);
+do $$ begin
+  update runs set status = 'preprocessing'   where id = '30000000-0000-0000-0000-000000000001';
+  update runs set status = 'agent_running'   where id = '30000000-0000-0000-0000-000000000001';
+  update runs set status = 'awaiting_review' where id = '30000000-0000-0000-0000-000000000001';
+  update runs set status = 'fixing'          where id = '30000000-0000-0000-0000-000000000001';
+  update runs set status = 'awaiting_review' where id = '30000000-0000-0000-0000-000000000001';
+  update runs set status = 'fixing'          where id = '30000000-0000-0000-0000-000000000001';
+  begin
+    update runs set status = 'approved' where id = '30000000-0000-0000-0000-000000000001';
+    raise exception 'FAIL T6c fixing -> approved accepted';
+  exception when check_violation then null; end;
+  update runs set status = 'failed', error = '{}', finished_at = now() where id = '30000000-0000-0000-0000-000000000001';
+  raise notice 'PASS T6c fixing transitions'; end $$;
+rollback;
+
+-- T6d another workspace's worker cannot move a run into fixing (RLS: 0 rows)
+begin; set local role app_worker; select set_config('app.workspace_id','10000000-0000-0000-0000-000000000002',true);
+do $$ declare n int; begin
+  update runs set status = 'fixing' where id = '30000000-0000-0000-0000-000000000001';
+  get diagnostics n = row_count;
+  assert n = 0, 'FAIL T6d cross-workspace fixing update touched a row';
+  raise notice 'PASS T6d fixing respects RLS'; end $$;
+rollback;
+
 -- T7 one live run per video
 begin; set local role app_api; select set_config('app.user_id','00000000-0000-0000-0000-00000000000a',true);
 do $$ begin
