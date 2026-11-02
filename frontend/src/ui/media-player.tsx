@@ -215,7 +215,7 @@ export function MediaPlayer({
           variant="secondary"
           aria-label="Back 5 seconds"
           onClick={() => seekBy(-5)}
-          className="size-11 px-0"
+          size="icon"
         >
           <Rewind size={18} aria-hidden="true" />
         </Button>
@@ -223,7 +223,7 @@ export function MediaPlayer({
           aria-label={playing ? "Pause" : "Play"}
           aria-pressed={playing}
           onClick={togglePlayback}
-          className="size-11 px-0"
+          size="icon"
         >
           {playing ? <Pause size={18} aria-hidden="true" /> : <Play size={18} aria-hidden="true" />}
         </Button>
@@ -231,7 +231,7 @@ export function MediaPlayer({
           variant="secondary"
           aria-label="Forward 5 seconds"
           onClick={() => seekBy(5)}
-          className="size-11 px-0"
+          size="icon"
         >
           <FastForward size={18} aria-hidden="true" />
         </Button>

@@ -153,3 +153,14 @@ test("review follows the playhead, switches sources, saves decisions, and render
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "test-results/review-my-voice-390.png", fullPage: true });
 });
+
+test("player buttons show their icons at full size", async ({ page }) => {
+  await openReview(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const label of ["Back 5 seconds", "Play", "Forward 5 seconds"]) {
+    const icon = page.getByRole("button", { name: label }).locator("svg");
+    const box = await icon.boundingBox();
+    // An 18px icon squeezed by leftover button padding renders 2–4px wide.
+    expect(box?.width, label).toBeGreaterThanOrEqual(18);
+  }
+});
