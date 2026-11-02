@@ -292,6 +292,23 @@ def test_vlm_and_reviewer_calls_carry_instructions() -> None:
     assert '"allowed_fixes"' in critique[1]["content"]
 
 
+def test_video_editor_sees_voice_segments_and_drops() -> None:
+    """The editor's plan is the stitching contract, so it gets what it decides over."""
+    pre = clip()
+    drop = Drop(span=(0.2, 0.4), kind="filler", reason="um")
+    transcript = TranscriptContext(steps=[], key_terms=[], drops=[drop])
+    bundle = Scripted(script=good_script(pre), plan=good_plan(pre), p_yes=0.9, transcripts=[transcript])
+    _run(bundle, initial_state(REF, pre))
+    editor = next(
+        m for m, schema in zip(bundle.messages, bundle.schemas, strict=True) if schema == "EditPlan"
+    )
+    body = json.loads(editor[1]["content"])
+    assert body["voice"] == "original"
+    assert body["drops"] == [drop.model_dump(mode="json")]
+    assert [seg["seg_id"] for seg in body["segments"]] == [seg.seg_id for seg in pre.segments]
+    assert {"span", "cuttable", "max_speed", "must_keep"} <= set(body["segments"][0])
+
+
 def test_disallowed_filler_drop_retries_transcript_context() -> None:
     pre = clip()
     bundle = Scripted(

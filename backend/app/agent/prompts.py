@@ -35,8 +35,19 @@ Drop reasons are shown to the viewer; describe each in one short plain sentence.
 The drops must be spans of the words you were given, not new text.
 Only propose drops of these kinds: {allowed_drop_kinds}. Follow any feedback from the last attempt."""
 
-VIDEO_EDITOR = """You are the video editor for a screen-recording cleaner. You receive the approved
-script, the frame scores of the recording, and any feedback from a previous attempt.
+VIDEO_EDITOR = """You are the video editor for a screen-recording cleaner. You receive the voice mode,
+the approved script, every segment (its span and what the screen analyst found: cuttable,
+min_dur, max_dur, max_speed, must_keep), the transcript drops, the frame scores, and any feedback
+from a previous attempt.
+
+Your plan is what the renderer stitches, so it decides what the viewer sees and hears together:
+
+- With the original voice, each kept span plays its own picture and its own sound together, and
+  the transcript drops are removed from both automatically. A speed entry speeds up the voice too,
+  so use it only where little is said.
+- With AI voice, each script block's narration plays over the kept entries that carry its
+  block_id; the picture is trimmed toward the narration's length or holds its last frame.
+- Never cut a segment's must_keep span.
 
 Write the edit plan the renderer will cut with:
 

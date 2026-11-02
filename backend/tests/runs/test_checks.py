@@ -21,6 +21,7 @@ from app.contracts.pipeline import (
 from app.runs.checks import (
     clean_only,
     coverage_order,
+    cuts_spare_must_keep,
     edl_covers_script,
     fix_options_respected,
     key_terms_kept,
@@ -337,6 +338,29 @@ def test_edl_covers_script_counts_speed_and_freeze_and_ignores_cuts() -> None:
     )
 
 
+def test_edl_covers_script_ignores_narration_length_with_the_original_voice() -> None:
+    """Original voice cuts picture and sound together: only 'the block keeps some picture' matters."""
+    script = Script(blocks=[_block(est_dur=2.0), _block(block_id="b2", seg_ids=["s2"], est_dur=1.0)])
+    plan = EditPlan(
+        entries=[_entry(src=(0.0, 4.0)), _entry("s2", src=(4.0, 8.0), action="cut", block_id="b2")]
+    )
+    result = edl_covers_script(script, plan, "original")
+    assert (result.passed, result.ref_id) == (False, "b2")
+    assert result.message == "b2: edited 0.0s vs estimated 1.0s"
+
+
+def test_cuts_spare_must_keep_flags_a_cut_over_a_must_keep_span() -> None:
+    ctx = SegContext(
+        seg_id="s1", label="export", reasoning="", cuttable=True, min_dur=1, max_dur=4, max_speed=2,
+        must_keep=[(2.0, 3.0)], by="vlm",
+    )  # fmt: skip
+    cut = EditPlan(entries=[_entry(src=(1.0, 4.0), action="cut")])
+    kept = EditPlan(entries=[_entry(src=(0.0, 4.0))])
+    result = cuts_spare_must_keep(cut, [ctx])
+    assert (result.passed, result.target, result.ref_id) == (False, "video_editor", "s1")
+    assert cuts_spare_must_keep(kept, [ctx]).passed
+
+
 def _passing_inputs() -> tuple[
     Script, EditPlan, list[SegContext], TranscriptContext, list[Word], list[Segment]
 ]:
@@ -367,6 +391,7 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
         "clean_only",
         "edl_valid",
         "edl_covers_script",
+        "cuts_spare_must_keep",
         "fix_options_respected",
         "reasons_plain",
     ]

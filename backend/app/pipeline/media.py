@@ -19,9 +19,9 @@ from typing import Any, TypedDict
 from uuid import UUID
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import Drop, EDLEntry, Keyframe, PreprocessResult, Proposal, Word
+from app.contracts.pipeline import Keyframe, PreprocessResult, Proposal, Word
 from app.pipeline.segment import segment
-from app.pipeline.timeline import fit_timeline
+from app.pipeline.timeline import Unit, narrated_units, original_units
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
 from app.shared.config import MAX_RECORDING_SECONDS
@@ -70,36 +70,20 @@ class Sample:
     path: Path
 
 
-@dataclass(frozen=True)
-class RenderPlan:
-    entries: list[EDLEntry]
-    narration: bool
-    audio_seconds: float
-
-
 class WaveformPeaks(TypedDict):
     rate: int
     peaks: list[float]
 
 
 def plan_render(
-    proposal: Proposal, *, voice: VoiceMode, audio_s_by_block: Mapping[str, float] | None = None
-) -> RenderPlan:
-    """Fit the edit plan to block audio. AI voice is narration, so it is never sped up."""
-    narration = voice == "ai"
-    drops = proposal.transcript_ctx.drops
-    if narration:
-        measured = audio_s_by_block or {}
-        targets = {
-            block.block_id: measured.get(block.block_id, block.est_dur) for block in proposal.script.blocks
-        }
-    else:
-        targets = {block.block_id: _kept(block.source_span, drops) for block in proposal.script.blocks}
-    return RenderPlan(
-        entries=_fit_entries(proposal, targets, narration=narration),
-        narration=narration,
-        audio_seconds=sum(targets.values()),
-    )
+    proposal: Proposal, *, voice: VoiceMode, fps: float, clip_seconds: Mapping[str, float] | None = None
+) -> list[Unit]:
+    """The units to stitch: the agent's kept spans paired with the sound that plays over them."""
+    entries = proposal.edit_plan.entries
+    if voice == "ai":
+        clips = clip_seconds or {block.block_id: block.est_dur for block in proposal.script.blocks}
+        return narrated_units(entries, proposal.seg_contexts, clips, fps)
+    return original_units(entries, proposal.transcript_ctx.drops, fps)
 
 
 async def probe(path: Path) -> Probe:
@@ -211,21 +195,17 @@ async def render(
 ) -> None:
     if voice == "ai" and speaker is None:
         raise ProviderError("speaker is not configured for the AI voice render", retryable=False)
-    clips: list[tuple[str, bytes, float]] | None = None
-    if speaker is not None and voice == "ai":
-        clips = []
+    clips: list[tuple[str, bytes, float]] = []
+    if voice == "ai" and speaker is not None:
         for block in proposal.script.blocks:
             wav, duration = await _speak(speaker, block.text)
             clips.append((block.block_id, wav, duration))
-    audio_s = None if clips is None else {block_id: duration for block_id, _wav, duration in clips}
-    plan = plan_render(proposal, voice=voice, audio_s_by_block=audio_s)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         mezz = work / "mezz.mp4"
-        timeline = work / "timeline.wav"
         await storage.download_to(storage.mezz_uri(run.id), mezz)
-        if clips is not None:
-            paths: list[Path] = []
+        audio_inputs: dict[str, Path] = {}
+        if voice == "ai":
             for index, (block_id, wav, _duration) in enumerate(clips):
                 path = work / f"block-{index}.wav"
                 await asyncio.to_thread(path.write_bytes, wav)
@@ -233,14 +213,20 @@ async def render(
                 await storage.upload_file(
                     _voice_uri(storage, run.id, proposal.version, block_id), path, "audio/wav"
                 )
-                paths.append(path)
-            await _concat_wavs(paths, timeline)
+                audio_inputs[block_id] = path
         else:
             source = work / "audio.wav"
             await storage.download_to(storage.audio_uri(run.id), source)
-            await cut_drops(source, timeline, proposal.transcript_ctx.drops)
+            audio_inputs[_SOURCE] = source
+        fps = (await probe(mezz)).fps
+        units = plan_render(
+            proposal,
+            voice=voice,
+            fps=fps,
+            clip_seconds={block_id: seconds for block_id, _wav, seconds in clips},
+        )
         out = work / "final.mp4"
-        await _encode(mezz, timeline, plan.entries, out)
+        await _encode(mezz, audio_inputs, units, out, fps)
         await storage.upload_file(output_uri, out, "video/mp4")
         poster = work / "poster.jpg"
         await _poster(out, poster)
@@ -265,32 +251,6 @@ def _voice_uri(storage: GcsStorage, run_id: UUID, version: int, block_id: str) -
     return f"{folder}voice/{block_id}.wav"
 
 
-async def _concat_wavs(paths: Sequence[Path], dst: Path) -> None:
-    if not paths:
-        await _silence(dst, 0.05)
-        return
-    args: list[str] = []
-    labels: list[str] = []
-    for index, path in enumerate(paths):
-        args.extend(["-i", str(path)])
-        labels.append(f"[{index}:a]")
-    graph = "".join(labels) + f"concat=n={len(paths)}:v=0:a=1[a]"
-    await _ffmpeg(
-        *args,
-        "-filter_complex",
-        graph,
-        "-map",
-        "[a]",
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        "-c:a",
-        "pcm_s16le",
-        str(dst),
-    )
-
-
 async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
     await _ffmpeg(
         "-i",
@@ -308,16 +268,6 @@ async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
         await _ffmpeg("-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav))
     else:
         await _silence(wav, info.duration)
-
-
-async def cut_drops(src: Path, dst: Path, drops: Sequence[Drop]) -> None:
-    af = "asetpts=N/SR/TB"
-    if drops:
-        terms = "+".join(
-            f"between(t,{_num(start)},{_num(end)})" for start, end in (drop.span for drop in drops)
-        )
-        af = f"aselect='not({terms})',{af}"
-    await _ffmpeg("-i", str(src), "-af", af, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dst))
 
 
 async def sample_frames(mezz: Path, dest: Path) -> list[Sample]:
@@ -352,48 +302,6 @@ def _scene_scores(text: str) -> list[tuple[float, float]]:
     return pairs
 
 
-def _fit_entries(proposal: Proposal, targets: dict[str, float], *, narration: bool) -> list[EDLEntry]:
-    # fit_timeline applies one block's audio to every entry of that block.
-    # A block covers several segments, so each entry gets a share of that audio by its span.
-    entries = list(proposal.edit_plan.entries)
-    share: dict[int, float] = {}
-    for block_id, budget in targets.items():
-        group = [entry for entry in entries if entry.block_id == block_id and entry.action != "cut"]
-        total = sum(entry.src[1] - entry.src[0] for entry in group)
-        if total <= 0 or budget <= 0:
-            continue
-        for entry in group:
-            span = entry.src[1] - entry.src[0]
-            share[id(entry)] = budget * span / total
-    fitted: list[EDLEntry] = []
-    for entry in entries:
-        seconds = share.get(id(entry))
-        block_id = entry.block_id
-        if seconds is None or block_id is None:
-            fitted.append(entry)
-            continue
-        fitted.extend(fit_timeline([entry], proposal.seg_contexts, {block_id: seconds}, narration=narration))
-    return fitted
-
-
-def _kept(span: tuple[float, float], drops: Sequence[Drop]) -> float:
-    start, end = span
-    pieces: list[tuple[float, float]] = [(start, end)]
-    for drop in drops:
-        ds, de = drop.span
-        nxt: list[tuple[float, float]] = []
-        for left, right in pieces:
-            if de <= left or ds >= right:
-                nxt.append((left, right))
-                continue
-            if ds > left:
-                nxt.append((left, min(ds, right)))
-            if de < right:
-                nxt.append((max(de, left), right))
-        pieces = nxt
-    return sum(right - left for left, right in pieces if right > left)
-
-
 def _choose_poster(samples: Sequence[Sample]) -> Sample:
     changed = [sample for sample in samples if sample.diff > _SCENE]
     if changed:
@@ -409,58 +317,69 @@ def _frame_filter() -> str:
     )
 
 
-def _graph(entries: Sequence[EDLEntry]) -> str:
+_SOURCE = "source"
+
+
+def _graph(units: Sequence[Unit], audio_index: Mapping[str, int], fps: float) -> str:
+    """One picture+sound pair per unit, both pinned to the unit's exact length, then concat."""
     chains: list[str] = []
-    labels: list[str] = []
-    for entry in entries:
-        if entry.action == "cut":
-            continue
-        label = f"v{len(labels)}"
-        start, end = entry.src
-        speed = entry.speed if entry.speed > 0 else 1.0
-        steps = [
-            f"trim=start={_num(start)}:end={_num(end)}",
-            f"setpts=(PTS-STARTPTS)/{_num(speed)}",
-        ]
-        if entry.freeze_s > 0:
-            steps.append(f"tpad=stop_mode=clone:stop_duration={_num(entry.freeze_s)}")
-        chains.append(f"[0:v]{','.join(steps)}[{label}]")
-        labels.append(f"[{label}]")
-    if not labels:
+    pairs: list[str] = []
+    for i, unit in enumerate(units):
+        labels: list[str] = []
+        for j, piece in enumerate(unit.pieces):
+            start, end = piece.src
+            steps = [f"trim=start={_num(start)}:end={_num(end)}", "setpts=PTS-STARTPTS"]
+            if piece.speed != 1.0:
+                # Back to the source frame rate, so a sped piece has exactly seconds * fps frames.
+                steps.extend([f"setpts=PTS/{_num(piece.speed)}", f"fps={_num(fps)}"])
+            if piece.freeze_s > 0:
+                steps.append(f"tpad=stop_mode=clone:stop_duration={_num(piece.freeze_s)}")
+            steps.append(f"trim=duration={_num(piece.seconds)}")
+            chains.append(f"[0:v]{','.join(steps)}[v{i}p{j}]")
+            labels.append(f"[v{i}p{j}]")
+        video = labels[0]
+        if len(labels) > 1:
+            chains.append(f"{''.join(labels)}concat=n={len(labels)}:v=1:a=0[v{i}]")
+            video = f"[v{i}]"
+        if unit.audio == "source":
+            piece = unit.pieces[0]
+            start, end = piece.src
+            sound = (
+                f"[{audio_index[_SOURCE]}:a]atrim=start={_num(start)}:end={_num(end)},asetpts=PTS-STARTPTS"
+            )
+            if piece.speed != 1.0:
+                sound += f",atempo={_num(piece.speed)}"
+        elif unit.audio == "clip" and unit.block_id is not None:
+            sound = f"[{audio_index[unit.block_id]}:a]asetpts=PTS-STARTPTS"
+        else:
+            sound = "anullsrc=r=16000:cl=mono"
+        # Pinning each sound to its picture keeps rounding from adding up across hundreds of cuts.
+        sound += f",aformat=sample_rates=16000:channel_layouts=mono,apad,atrim=end={_num(unit.seconds)}[a{i}]"
+        chains.append(sound)
+        pairs.append(f"{video}[a{i}]")
+    chains.append(f"{''.join(pairs)}concat=n={len(units)}:v=1:a=1[v][a]")
+    return ";".join(chains)
+
+
+async def _encode(
+    mezz: Path, audio: Mapping[str, Path], units: Sequence[Unit], out: Path, fps: float
+) -> None:
+    units = [unit for unit in units if unit.pieces]
+    if not units or sum(unit.seconds for unit in units) <= 0:
         raise RuntimeError("edit plan has nothing to render")
-    concat = "".join(labels) + f"concat=n={len(labels)}:v=1:a=0[v]"
-    return ";".join([*chains, concat])
-
-
-def _out_seconds(entries: Sequence[EDLEntry]) -> float:
-    total = 0.0
-    for entry in entries:
-        if entry.action == "cut":
-            continue
-        span = entry.src[1] - entry.src[0]
-        speed = entry.speed if entry.speed > 0 else 1.0
-        total += span / speed + max(entry.freeze_s, 0.0)
-    return total
-
-
-async def _encode(mezz: Path, audio: Path, entries: Sequence[EDLEntry], out: Path) -> None:
-    seconds = _out_seconds(entries)
-    if seconds <= 0:
-        raise RuntimeError("edit plan has nothing to render")
-    graph = _graph(entries) + ";[1:a]apad[a]"
+    args = ["-i", str(mezz)]
+    index: dict[str, int] = {}
+    for key, path in audio.items():
+        index[key] = len(index) + 1
+        args.extend(["-i", str(path)])
     await _ffmpeg(
-        "-i",
-        str(mezz),
-        "-i",
-        str(audio),
+        *args,
         "-filter_complex",
-        graph,
+        _graph(units, index, fps),
         "-map",
         "[v]",
         "-map",
         "[a]",
-        "-t",
-        _num(seconds),
         "-c:v",
         "libx264",
         "-pix_fmt",

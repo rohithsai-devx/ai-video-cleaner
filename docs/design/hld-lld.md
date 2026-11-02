@@ -43,7 +43,7 @@ flowchart TB
   Q["Queues: Cloud Tasks / Pub/Sub<br/>pre-cpu · pre-io · agent · post-io · post-cpu"]
   PRE["Preprocess workers<br/>ingest · transcribe · keyframes · segment"]
   AG["Agent worker<br/>LangGraph: orchestrator + 4 subagents → proposal"]
-  POST["Postprocess workers<br/>TTS · fit_timeline · render · publish"]
+  POST["Postprocess workers<br/>TTS · timeline units · render · publish"]
   PG["Postgres (Cloud SQL)<br/>app data · proposals · LangGraph checkpoints"]
   R["Redis (Memorystore)<br/>per-provider rate limits · run events → SSE"]
   PROV["AI providers (factory)<br/>STT · VLM · LLM · Decider · TTS"]
@@ -206,12 +206,12 @@ Both pipelines are plain Python workers with no agent decisions. Preprocessing t
 
 | Step | AI voice mode | Original-audio mode |
 | --- | --- | --- |
-| `voice` | TTS for each block in parallel; measure real duration and keep alignment data | Cut the original WAV by the approved `drops`; no TTS |
-| `fit_timeline` | Solver: real audio duration vs each segment's `min_dur`/`max_dur`/`must_keep`. Order: trim cuttable frames, then speed up (≤ `max_speed`). Narration is never sped up; narration longer than the picture holds the last frame for the difference (the render-time `freeze_s` fallback, so the audio is never truncated). "freeze" is no longer an agent action or an editable entry (DC4) | Same solver; the audio is already the target length and never holds a frame |
-| `render` | ffmpeg: trim and `setpts` per EDL entry, `tpad` only for the narration-overflow fallback, concat, mux the narration; produce the MP4 + a poster frame | Same |
+| `voice` | TTS for each block; measure each clip's real duration | No TTS; the recording's own audio is the voice |
+| `plan` (`pipeline/timeline.py`) | `narrated_units`: one unit per script block, pairing its clip with the kept entries that carry its `block_id`. Each entry gets a share of the clip; a cuttable span is trimmed toward it, never below `min_dur` or past a `must_keep` span. Narration is never sped up: a short picture holds its last frame (`freeze_s`), a long picture pads the clip with silence. Kept entries without a narrated block play silence | `original_units`: every kept entry's span minus the transcript drops, each piece paired with the same span of the recording's audio at the agent's `speed`. Drops therefore come out of picture and sound together |
+| `render` | ffmpeg, one picture+sound pair per unit: `trim`/`setpts` (plus `fps` after a speed-up, `tpad` for a hold) for the picture; the clip, the source `atrim` (+ `atempo` for speed) or `anullsrc` for the sound; both pinned to the unit's exact length, then `concat=v=1:a=1`; produce the MP4 + a poster frame | Same |
 | `publish` | Write `output_uri`, mark the video `ready`, emit `run.done` | Same |
 
-`fit_timeline` is a pure function with unit tests. It is the last line of defence when real TTS durations differ from the script's estimates.
+The proposal is the stitching contract: the editor's entries (span, keep/cut/speed, `block_id`) and the transcript agent's drops decide what the viewer sees and hears together, and `timeline.py` (pure, unit-tested) only applies them. Cut points snap to the mezzanine's frame grid, and every unit's picture and sound are pinned to the same length, so no drift accumulates across cuts. The video editor's input carries the voice mode, every segment with its context, and the drops; `cuts_spare_must_keep` (agent-only) rejects a cut over a `must_keep` span, and `edl_covers_script` compares a block's picture with its narration length only for AI voice.
 
 ### Storage layout (fixed paths, so a retry overwrites instead of duplicating)
 
@@ -842,7 +842,7 @@ class Script(BaseModel):
 class EDLEntry(BaseModel):
     seg_id: str; src: Span
     action: Literal["keep", "cut", "speed"]
-    speed: float = 1.0; freeze_s: float = 0.0   # render-time only: the narration-overflow fallback
+    speed: float = 1.0; freeze_s: float = 0.0   # agent-chosen speed; freeze_s is render-time only (AI-voice hold)
     block_id: str | None = None
     reasoning: str
 class EditPlan(BaseModel):                       # video_editor

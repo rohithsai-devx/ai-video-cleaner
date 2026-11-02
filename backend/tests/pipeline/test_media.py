@@ -35,6 +35,7 @@ from app.contracts.pipeline import (
 from app.pipeline import media
 from app.pipeline.media import Probe, RecordingTooLong, _duration, _scene_scores, guard_duration, plan_render
 from app.pipeline.media_engines import MediaEngines
+from app.pipeline.timeline import original_units
 from app.providers.bundle import CallLog, Clip, Providers, build
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
@@ -157,54 +158,42 @@ async def test_propose_requires_a_provider_bundle() -> None:
     assert raised.value.retryable is False
 
 
-def test_ai_voice_shares_audio_and_does_not_speed() -> None:
+def _spans(units: list[Any]) -> list[tuple[str, list[tuple[float, float]]]]:
+    return [(unit.audio, [piece.src for piece in unit.pieces]) for unit in units]
+
+
+def test_ai_voice_shares_the_clip_across_the_blocks_entries() -> None:
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=2, parts=2)
-    plan = plan_render(proposal, voice="ai")
-    assert plan.narration is True
-    assert plan.audio_seconds == 2
-    assert [(entry.src, entry.speed, entry.freeze_s) for entry in plan.entries] == [
-        ((0.0, 1.0), 1.0, 0.0),
-        ((2.0, 3.0), 1.0, 0.0),
-    ]
+    units = plan_render(proposal, voice="ai", fps=10)
+    assert _spans(units) == [("clip", [(0.0, 1.0), (2.0, 3.0)])]
+    assert units[0].seconds == 2
 
 
-def test_ai_voice_does_not_speed_an_uncuttable_span() -> None:
+def test_ai_voice_pads_the_clip_under_an_uncuttable_span() -> None:
     proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=2)
-    plan = plan_render(proposal, voice="ai")
-    assert plan.narration is True
-    assert plan.audio_seconds == 2
-    assert plan.entries[0].speed == 1
-    assert plan.entries[0].src == (0.0, 4.0)
-    assert plan.entries[0].freeze_s == 0
+    [unit] = plan_render(proposal, voice="ai", fps=10)
+    assert unit.pieces[0].src == (0.0, 4.0) and unit.pieces[0].speed == 1
+    assert unit.seconds == 4  # the 2 s clip is padded, so the next block still starts on time
 
 
 def test_ai_voice_fits_the_spoken_duration() -> None:
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=2)
-    plan = plan_render(proposal, voice="ai", audio_s_by_block={"b1": 0.5})
-    assert plan.narration is True
-    assert plan.audio_seconds == 0.5
-    assert plan.entries[0].src == (0.0, 0.5)
-    assert plan.entries[0].speed == 1
+    [unit] = plan_render(proposal, voice="ai", fps=10, clip_seconds={"b1": 0.5})
+    assert unit.pieces[0].src == (0.0, 0.5)
 
 
 def test_ai_voice_overflow_holds_the_last_frame() -> None:
     """Narration longer than the picture pads with a held frame, never silent truncation (DC4)."""
     proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=6)
-    plan = plan_render(proposal, voice="ai")
-    assert plan.narration is True
-    assert plan.audio_seconds == 6
-    assert plan.entries[0].action == "keep"
-    assert plan.entries[0].freeze_s == 2
+    [unit] = plan_render(proposal, voice="ai", fps=10)
+    assert unit.pieces[-1].freeze_s == 2 and unit.seconds == 6
 
 
-def test_original_voice_speeds_when_the_span_cannot_be_cut() -> None:
-    proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=4, drops=[(2.0, 4.0)])
-    plan = plan_render(proposal, voice="original")
-    assert plan.narration is False
-    assert plan.audio_seconds == 2
-    assert plan.entries[0].speed == 2
-    assert plan.entries[0].src == (0.0, 4.0)
-    assert plan.entries[0].freeze_s == 0
+def test_original_voice_removes_drops_from_both_tracks_at_the_agents_speed() -> None:
+    proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=4, drops=[(1.0, 2.0)])
+    units = plan_render(proposal, voice="original", fps=10)
+    assert _spans(units) == [("source", [(0.0, 1.0)]), ("source", [(2.0, 4.0)])]
+    assert all(piece.speed == 1 for unit in units for piece in unit.pieces)
 
 
 def _write_raw(path: str) -> None:
@@ -659,23 +648,63 @@ async def test_render_original_keeps_the_head_when_the_tail_is_dropped(
     assert await asyncio.to_thread(_magic, storage._local(poster_uri)) == b"\xff\xd8"
 
 
+async def _av_step(tmp: Path) -> tuple[Path, Path]:
+    """4 s: black and silent for 2 s, then white with a tone. Picture and sound change together."""
+    mezz, wav = tmp / "mezz.mp4", tmp / "audio.wav"
+    await _bin(
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=c=black:s=64x48:r=10:d=2",
+        "-f", "lavfi", "-i", "color=c=white:s=64x48:r=10:d=2",
+        "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]",
+        "-map", "[v]", "-c:v", "libx264", "-r", "10", str(mezz),
+    )  # fmt: skip
+    await _bin(
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=2",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=2",
+        "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[a]", "-map", "[a]", "-c:a", "pcm_s16le", str(wav),
+    )  # fmt: skip
+    return mezz, wav
+
+
+async def _volume_at(path: Path, at: float) -> float:
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "info", "-ss", f"{at:.3f}", "-t", "0.2", "-i", str(path),
+        "-vn", "-af", "volumedetect", "-f", "null", "-",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    _out, err = await proc.communicate()
+    match = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?) dB", err.decode(errors="replace"))
+    assert match is not None
+    return float(match.group(1))
+
+
 @pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")
-async def test_render_original_speeds_when_audio_is_shorter(
-    preprocessed: tuple[MediaEngines, _Disk, RunRef, PreprocessResult],
-) -> None:
-    engines, storage, run, pre = preprocessed
-    proposal = _blocks(
-        duration=pre.duration,
-        cuttable=False,
-        min_dur=pre.duration,
-        est_dur=pre.duration,
-        drops=[(pre.duration / 2, pre.duration)],
-    )
-    uri = storage.output_uri(run.id, proposal.version)
-    await engines.render(run, proposal, uri, voice="original")
-    info = await media.probe(storage._local(uri))
-    assert info.duration == pytest.approx(pre.duration / 2, abs=0.45)
-    assert await _level(storage._local(uri), info.duration * 0.8) > 180
+async def test_original_voice_drop_keeps_picture_and_sound_in_sync(tmp_path: Path) -> None:
+    """A drop inside a kept span comes out of both tracks: after it, the tone and the white frame
+    still arrive together (the old renderer cut only the audio, so sound ran ahead of picture)."""
+    mezz, wav = await _av_step(tmp_path)
+    entry = EDLEntry(seg_id="s", src=(0.0, 4.0), action="keep", block_id="b1", reasoning="")
+    units = original_units([entry], [Drop(span=(1.0, 1.5), kind="retake", reason="restart")], fps=10)
+    out = tmp_path / "out.mp4"
+    await media._encode(mezz, {"source": wav}, units, out, 10)
+    info = await media.probe(out)
+    assert info.duration == pytest.approx(3.5, abs=0.15)
+    # Source 2 s (the step) now sits at 1.5 s in the output, for picture and sound alike.
+    assert await _level(out, 1.2) < 40 and await _volume_at(out, 1.2) < -60
+    assert await _level(out, 1.8) > 180 and await _volume_at(out, 1.8) > -30
+
+
+@pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")
+async def test_an_agent_speed_entry_speeds_picture_and_sound_together(tmp_path: Path) -> None:
+    mezz, wav = await _av_step(tmp_path)
+    entry = EDLEntry(seg_id="s", src=(0.0, 4.0), action="speed", speed=2.0, block_id="b1", reasoning="")
+    out = tmp_path / "out.mp4"
+    await media._encode(mezz, {"source": wav}, original_units([entry], [], fps=10), out, 10)
+    assert (await media.probe(out)).duration == pytest.approx(2.0, abs=0.15)
+    # Source 1.0 s and 3.0 s land at 0.5 s and 1.5 s: both tracks ran at double speed.
+    assert await _level(out, 0.5) < 40 and await _volume_at(out, 0.5) < -60
+    assert await _level(out, 1.5) > 180 and await _volume_at(out, 1.5) > -30
 
 
 @pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")
@@ -803,28 +832,23 @@ class _Mem(GcsStorage):
 
 
 def _quiet_render(monkeypatch: pytest.MonkeyPatch, seen: dict[str, Any]) -> None:
-    async def encode(mezz: Path, audio: Path, entries: list[Any], out: Path) -> None:
-        del mezz, audio
-        seen["entries"] = entries
+    async def encode(mezz: Path, audio: dict[str, Path], units: list[Any], out: Path, fps: float) -> None:
+        del mezz, fps
+        seen["units"] = units
+        seen["audio"] = sorted(audio)
         await asyncio.to_thread(out.write_bytes, b"mp4")
+
+    async def fake_probe(path: Path) -> Probe:
+        del path
+        return Probe(duration=4, fps=100, rate="100/1", width=16, height=16, has_audio=True)
 
     async def poster(video: Path, dest: Path) -> None:
         del video
         await asyncio.to_thread(dest.write_bytes, b"\xff\xd8")
 
-    async def concat(paths: list[Path], dst: Path) -> None:
-        del paths
-        await asyncio.to_thread(dst.write_bytes, b"wav")
-
-    async def cut(src: Path, dst: Path, drops: list[Any]) -> None:
-        del src
-        seen["drops"] = drops
-        await asyncio.to_thread(dst.write_bytes, b"cut")
-
     monkeypatch.setattr(media, "_encode", encode)
     monkeypatch.setattr(media, "_poster", poster)
-    monkeypatch.setattr(media, "_concat_wavs", concat)
-    monkeypatch.setattr(media, "cut_drops", cut)
+    monkeypatch.setattr(media, "probe", fake_probe)
 
 
 class _Clips:
@@ -903,7 +927,11 @@ async def test_ai_render_writes_each_block_and_fits_its_duration(monkeypatch: py
     assert storage.objects[b2] == b"wav-beta"
     assert storage.uploads.index(b1) < storage.uploads.index(uri)
     assert storage.uploads.index(b2) < storage.uploads.index(uri)
-    assert [(entry.src, entry.speed) for entry in seen["entries"]] == [((0.0, 0.4), 1.0), ((2.0, 3.25), 1.0)]
+    assert [(u.block_id, [p.src for p in u.pieces]) for u in seen["units"]] == [
+        ("b1", [(0.0, 0.4)]),
+        ("b2", [(2.0, 3.25)]),
+    ]
+    assert seen["audio"] == ["b1", "b2"]
 
 
 async def test_retryable_speech_error_is_tried_three_times() -> None:
@@ -940,7 +968,9 @@ async def test_terminal_speech_error_is_not_retried() -> None:
     assert storage.uploads == []
 
 
-async def test_original_voice_cuts_the_wav_and_does_not_speak(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_original_voice_pairs_picture_and_sound_and_does_not_speak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     seen: dict[str, Any] = {}
     _quiet_render(monkeypatch, seen)
     storage = _Mem()
@@ -951,7 +981,8 @@ async def test_original_voice_cuts_the_wav_and_does_not_speak(monkeypatch: pytes
     uri = storage.output_uri(_RUN.id, proposal.version)
     await _engines(storage, speech).render(_RUN, proposal, uri, voice="original")
     assert speech.calls == 0
-    assert seen["drops"][0].span == (1.0, 2.0)
+    assert _spans(seen["units"]) == [("source", [(0.0, 1.0)]), ("source", [(2.0, 4.0)])]
+    assert seen["audio"] == ["source"]
     assert not any("/voice/" in item for item in storage.uploads)
     assert uri in storage.uploads
 

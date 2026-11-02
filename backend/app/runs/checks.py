@@ -41,6 +41,7 @@ _CHECK_NAMES = (
     "clean_only",
     EDL_VALID,
     "edl_covers_script",
+    "cuts_spare_must_keep",
     FIX_OPTIONS_RESPECTED,
     "reasons_plain",
 )
@@ -228,7 +229,8 @@ def _contains_internal_copy(text: str) -> bool:
 
 # Checks that steer the agent only. The user cannot edit the text they judge, so review never shows
 # them and approve never blocks on them; the API swaps that text for plain copy instead (plain_copy).
-AGENT_ONLY_CHECKS = frozenset({"reasons_plain"})
+# A user who cuts a must_keep span in review means it; only the agent is held to it.
+AGENT_ONLY_CHECKS = frozenset({"reasons_plain", "cuts_spare_must_keep"})
 
 
 def plain_copy(text: str, fallback: str) -> str:
@@ -281,7 +283,12 @@ def _fix_options_check(
     )
 
 
-def edl_covers_script(script: Script, plan: EditPlan) -> CheckResult:
+def edl_covers_script(script: Script, plan: EditPlan, voice: VoiceMode = "ai") -> CheckResult:
+    """Every block keeps some picture; with AI voice its picture is also near the narration's length.
+
+    With the original voice the picture and the sound are cut together, so there is no separate
+    narration length to match.
+    """
     problems: list[str] = []
     ref: str | None = None
     entries: dict[str, list[EDLEntry]] = {}
@@ -289,12 +296,34 @@ def edl_covers_script(script: Script, plan: EditPlan) -> CheckResult:
         entries.setdefault(entry.seg_id, []).append(entry)
     for block in script.blocks:
         edited = _edited(block, entries)
-        if edited is None or abs(edited - block.est_dur) > _DUR_TOL:
+        if edited is None or (edited <= 0 if voice == "original" else abs(edited - block.est_dur) > _DUR_TOL):
             ref = ref or block.block_id
             shown = "unknown" if edited is None else edited
             problems.append(f"{block.block_id}: edited {shown}s vs estimated {block.est_dur}s")
     return CheckResult(
         name="edl_covers_script",
+        passed=not problems,
+        target="video_editor",
+        message="; ".join(problems),
+        ref_id=ref,
+    )
+
+
+def cuts_spare_must_keep(plan: EditPlan, seg_contexts: list[SegContext]) -> CheckResult:
+    """A cut entry never covers a span the screen analyst (or the user) marked must_keep."""
+    keep = {ctx.seg_id: ctx.must_keep for ctx in seg_contexts}
+    problems: list[str] = []
+    ref: str | None = None
+    for entry in plan.entries:
+        if entry.action != "cut":
+            continue
+        start, end = entry.src
+        hit = [span for span in keep.get(entry.seg_id, []) if span[0] < end and span[1] > start]
+        if hit:
+            ref = ref or entry.seg_id
+            problems.append(f"{entry.seg_id}: cut covers must_keep {hit[0][0]}-{hit[0][1]}")
+    return CheckResult(
+        name="cuts_spare_must_keep",
         passed=not problems,
         target="video_editor",
         message="; ".join(problems),
@@ -328,7 +357,8 @@ def recheck(
         nothing_invented(script, words, seg_contexts),
         clean_only(script, words, voice),
         edl_valid(plan, seg_contexts, duration_s),
-        edl_covers_script(script, plan),
+        edl_covers_script(script, plan, voice),
+        cuts_spare_must_keep(plan, seg_contexts),
         _fix_options_check(transcript, plan, segments, fix_options or FixOptions(), source),
         _plain_reasons(transcript, plan),
     ]

@@ -6,25 +6,14 @@ Expected numbers are the table and the segment example in
 
 from uuid import UUID
 
-from app.contracts.pipeline import EDLEntry, FixOptions, Keyframe, PreprocessResult, SegContext, Segment
+from app.contracts.pipeline import Drop, EDLEntry, FixOptions, Keyframe, PreprocessResult, SegContext, Segment
 from app.pipeline.segment import segment
-from app.pipeline.timeline import fit_timeline
+from app.pipeline.timeline import narrated_units, original_units
 from app.runs.checks import edl_valid
 from app.runs.lifecycle import RunRef
 from app.shared.storage import GcsStorage
 from tests.fixtures.engines import FixtureEngines
 from tests.fixtures.stubs import stub_proposal, stub_words
-
-# span, min, cuttable, audio, narration, src end, speed, freeze
-_FIT = [
-    (10, 2, True, 4, False, 4, 1, 0),
-    # Only AI-voice overflow holds the last frame; the original voice never holds (DC4).
-    (4, 2, True, 7, False, 4, 1, 0),
-    (4, 2, True, 7, True, 4, 1, 3),
-    (10, 6, True, 4, False, 6, 1.5, 0),
-    (4, 4, False, 1, False, 4, 2, 0),
-    (10, 6, True, 4, True, 6, 1, 0),
-]
 
 _RUN = RunRef(
     id=UUID("00000000-0000-4000-8000-000000000001"),
@@ -38,7 +27,9 @@ _RUN = RunRef(
 )
 
 
-def _ctx(min_dur: float, *, cuttable: bool, span: float) -> SegContext:
+def _ctx(
+    min_dur: float, *, cuttable: bool, span: float, must_keep: list[tuple[float, float]] | None = None
+) -> SegContext:
     return SegContext(
         seg_id="s",
         label="s",
@@ -47,39 +38,68 @@ def _ctx(min_dur: float, *, cuttable: bool, span: float) -> SegContext:
         min_dur=float(min_dur),
         max_dur=float(span),
         max_speed=2,
+        must_keep=must_keep or [],
         by="code",
     )
 
 
-def _keep(span: float, *, block_id: str | None = "b") -> EDLEntry:
+def _keep(span: float, *, block_id: str | None = "b", start: float = 0.0, speed: float = 1.0) -> EDLEntry:
     return EDLEntry(
         seg_id="s",
-        src=(0.0, float(span)),
-        action="keep",
+        src=(start, start + float(span)),
+        action="speed" if speed != 1.0 else "keep",
+        speed=speed,
         block_id=block_id,
         reasoning="kept",
     )
 
 
-def test_fit_timeline_worked_table() -> None:
-    for span, min_dur, cuttable, audio, narration, src_end, speed, freeze in _FIT:
-        ctx = _ctx(min_dur, cuttable=cuttable, span=span)
-        [out] = fit_timeline([_keep(span)], [ctx], {"b": float(audio)}, narration=narration)
-        assert out.src == (0.0, float(src_end))
-        assert out.speed == speed
-        assert out.freeze_s == freeze
-        assert out.speed <= ctx.max_speed
-        assert out.speed <= 2
-        if narration:
-            assert out.speed == 1
+def _drop(start: float, end: float) -> Drop:
+    return Drop(span=(start, end), kind="retake", reason="restarted")
 
 
-def test_fit_timeline_copies_cuts_and_entries_without_a_block() -> None:
-    ctx = _ctx(2, cuttable=True, span=10)
-    cut = EDLEntry(seg_id="s", src=(0.0, 10.0), action="cut", block_id="b", reasoning="drop")
-    bare = _keep(10, block_id=None)
-    fitted = fit_timeline([cut, bare], [ctx], {"b": 4.0}, narration=False)
-    assert fitted == [cut, bare]
+def test_original_voice_cuts_drops_from_picture_and_sound_together() -> None:
+    """A retake in the middle of a block becomes two units, each pairing a span with its own audio."""
+    units = original_units([_keep(20)], [_drop(8, 11)], fps=30)
+    assert [(u.audio, [p.src for p in u.pieces]) for u in units] == [
+        ("source", [(0.0, 8.0)]),
+        ("source", [(11.0, 20.0)]),
+    ]
+    assert sum(u.seconds for u in units) == 17
+
+
+def test_original_voice_skips_cut_entries_and_keeps_the_agents_speed() -> None:
+    cut = EDLEntry(seg_id="s", src=(0.0, 5.0), action="cut", reasoning="idle")
+    sped = _keep(4, start=5.0, speed=2.0)
+    [unit] = original_units([cut, sped], [], fps=30)
+    assert unit.pieces[0].src == (5.0, 9.0)
+    assert unit.pieces[0].speed == 2.0
+    assert unit.seconds == 2
+
+
+def test_cut_points_snap_to_frames_and_sub_frame_slivers_vanish() -> None:
+    units = original_units([_keep(2)], [_drop(0.98, 1.0), _drop(1.004, 1.03)], fps=10)
+    assert [p.src for u in units for p in u.pieces] == [(0.0, 1.0), (1.0, 2.0)]
+
+
+def test_ai_voice_pairs_each_block_with_its_clip_and_pads_or_holds() -> None:
+    ctx = _ctx(1, cuttable=False, span=4)
+    long_picture = narrated_units([_keep(4)], [ctx], {"b": 2.5}, fps=10)
+    assert long_picture[0].audio == "clip" and long_picture[0].seconds == 4  # clip padded with silence
+    long_clip = narrated_units([_keep(4)], [ctx], {"b": 6.0}, fps=10)
+    assert long_clip[0].pieces[-1].freeze_s == 2 and long_clip[0].seconds == 6
+
+
+def test_ai_voice_trim_never_drops_a_must_keep_span() -> None:
+    ctx = _ctx(1, cuttable=True, span=10, must_keep=[(5.0, 7.0)])
+    [unit] = narrated_units([_keep(10)], [ctx], {"b": 3.0}, fps=10)
+    assert unit.pieces[0].src == (0.0, 7.0)
+
+
+def test_ai_voice_entries_without_a_block_play_silence() -> None:
+    ctx = _ctx(1, cuttable=True, span=10)
+    units = narrated_units([_keep(2, block_id=None), _keep(2, start=2.0)], [ctx], {"b": 2.0}, fps=10)
+    assert [(u.audio, u.block_id) for u in units] == [("silence", None), ("clip", "b")]
 
 
 def test_segment_worked_example() -> None:
