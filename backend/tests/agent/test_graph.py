@@ -167,14 +167,17 @@ class Scripted:
         self.spot_ideas = list(spot_ideas or [])
         self.log: list[str] = []
         self.messages: list[Any] = []
+        self.schemas: list[str] = []
         self.tools: list[Any] = []
         self.describes: list[dict[str, Any]] = []
 
     def describe(
-        self, call: Any, frame_uris: list[str], transcript: str, hints: dict[str, Any]
+        self, call: Any, frame_uris: list[str], transcript: str, hints: dict[str, Any], *, instructions: str
     ) -> SegContext:
         self.log.append("describe")
-        self.describes.append({"frames": frame_uris, "transcript": transcript, "hints": hints})
+        self.describes.append(
+            {"frames": frame_uris, "transcript": transcript, "hints": hints, "instructions": instructions}
+        )
         return self.seg.model_copy(update={"seg_id": hints["seg_id"]})
 
     def complete(
@@ -182,6 +185,7 @@ class Scripted:
     ) -> Any:
         self.log.append(schema.__name__)
         self.messages.append(messages)
+        self.schemas.append(schema.__name__)
         self.tools.append(tools)
         if schema.__name__ == "TranscriptContext":
             return self.transcripts.pop(0)
@@ -271,6 +275,21 @@ def test_accepts_at_the_default_threshold() -> None:
     # No tool is offered: the client has no tool-call loop, and a tool-call answer would not parse.
     assert bound == []
     assert bundle.describes[0]["frames"] == ["gs://b/f1.jpg"]
+
+
+def test_vlm_and_reviewer_calls_carry_instructions() -> None:
+    """The VLM gets the field definitions; a rejected draft's critique gets the reviewer rubric."""
+    pre = clip()
+    bundle = Scripted(
+        script=good_script(pre), plan=good_plan(pre), p_yes={"script_writer": 0.1, "video_editor": 0.9}
+    )
+    _run(bundle, initial_state(REF, pre))
+    assert bundle.describes[0]["instructions"].startswith("You are the screen analyst")
+    critique = next(
+        m for m, schema in zip(bundle.messages, bundle.schemas, strict=True) if schema == "Critique"
+    )
+    assert critique[0]["role"] == "system" and critique[0]["content"].startswith("You are the reviewer")
+    assert '"allowed_fixes"' in critique[1]["content"]
 
 
 def test_disallowed_filler_drop_retries_transcript_context() -> None:

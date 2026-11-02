@@ -97,6 +97,8 @@ class Providers:
         frame_uris: list[str],
         transcript: str,
         hints: dict[str, Any],
+        *,
+        instructions: str,
     ) -> SegContext:
         started = time.perf_counter()
         ok = False
@@ -110,6 +112,7 @@ class Providers:
                 model=self._settings.gemma_model,
                 transcript=transcript,
                 hints=hints,
+                instructions=instructions,
             )
             ok = True
             return result
@@ -167,7 +170,8 @@ class Providers:
             self._log(call, provider, model, ok, started)
 
     def yes_no(self, call: Call, question: str, ctx: str) -> Decision:
-        return self.complete(call, [{"role": "user", "content": f"{question}\n\n{ctx}"}], Decision)
+        messages = [{"role": "system", "content": question}, {"role": "user", "content": ctx}]
+        return self.complete(call, messages, Decision)
 
     def _log(self, call: Call, provider: str, model: str, ok: bool, started: float) -> None:
         try:

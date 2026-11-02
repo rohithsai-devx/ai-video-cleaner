@@ -146,14 +146,17 @@ def test_gemma_uses_its_own_key_and_embeds_gcs_frame_data() -> None:
         frame_reader=lambda uri: loaded.append(uri) or image,
     )
 
-    result = providers.describe(_call(), ["gs://avc-local/frame.jpg"], "word", {"seg_id": "s1"})
+    result = providers.describe(
+        _call(), ["gs://avc-local/frame.jpg"], "word", {"seg_id": "s1"}, instructions="describe it"
+    )
 
     assert result == seg
     assert loaded == ["gs://avc-local/frame.jpg"]
     assert seen[0].headers["authorization"] == "Bearer modal-proxy-secret"
     body = json.loads(seen[0].content)
     assert body["model"] == "gemma4-e4b-vlm"
-    image_url = body["messages"][0]["content"][1]["image_url"]["url"]
+    assert body["messages"][0] == {"role": "system", "content": "describe it"}
+    image_url = body["messages"][1]["content"][1]["image_url"]["url"]
     assert image_url == f"data:image/jpeg;base64,{base64.b64encode(image).decode()}"
 
 
@@ -180,12 +183,17 @@ def test_modal_proxy_token_pair_authenticates_gemma_request() -> None:
         frame_reader=lambda _uri: b"jpeg-frame",
     )
 
-    assert providers.describe(_call(), ["gs://avc-local/frame.jpg"], "What color is the button?", {}) == seg
+    assert (
+        providers.describe(
+            _call(), ["gs://avc-local/frame.jpg"], "What color is the button?", {}, instructions="i"
+        )
+        == seg
+    )
     assert seen[0].headers["authorization"] == "Bearer wk-test-id.ws-test-secret"
     body = json.loads(seen[0].content)
     assert body["model"] == "Qwen/Qwen3.8-Max-VL-Thinking"
     assert body["response_format"]["type"] == "json_schema"
-    assert body["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert body["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
 
 def test_partial_modal_proxy_token_pair_fails_before_request() -> None:
@@ -198,14 +206,16 @@ def test_gemma_refuses_gcs_uri_without_a_frame_reader() -> None:
     providers = build(_settings(gemma_base_url="https://gemma.example/v1"), transport=transport)
 
     with pytest.raises(ProviderError, match="GCS frame reader"):
-        providers.describe(_call(), ["gs://avc-local/frame.jpg"], "word", {})
+        providers.describe(_call(), ["gs://avc-local/frame.jpg"], "word", {}, instructions="i")
     assert seen == []
 
 
 def test_empty_gemma_url_does_not_call_http() -> None:
     transport, seen = _transport(200, _chat({}))
     with pytest.raises(ProviderError, match="GEMMA_BASE_URL") as exc:
-        build(_settings(), transport=transport).describe(_call(), ["gs://bucket/f.jpg"], "hello", {})
+        build(_settings(), transport=transport).describe(
+            _call(), ["gs://bucket/f.jpg"], "hello", {}, instructions="i"
+        )
     assert exc.value.retryable is False
     assert seen == []
 
@@ -250,7 +260,7 @@ def test_recorder_gets_one_row_for_a_successful_complete() -> None:
     assert row.latency_ms >= 0
 
 
-def test_yes_no_is_one_chat_call_with_the_question_and_ctx() -> None:
+def test_yes_no_sends_the_question_as_instructions_and_ctx_as_data() -> None:
     rows: list[CallLog] = []
     transport, seen = _transport(200, _chat({"p_yes": 0.81}))
     got = build(_settings(), transport=transport, recorder=rows.append).yes_no(
@@ -261,7 +271,10 @@ def test_yes_no_is_one_chat_call_with_the_question_and_ctx() -> None:
     assert seen[0].url.path == "/v1/chat/completions"
     body = json.loads(seen[0].content)
     assert body["model"] == "gpt-6-luna"
-    assert body["messages"] == [{"role": "user", "content": "is this done?\n\nthe state"}]
+    assert body["messages"] == [
+        {"role": "system", "content": "is this done?"},
+        {"role": "user", "content": "the state"},
+    ]
     assert body["response_format"]["json_schema"]["name"] == "Decision"
     assert len(rows) == 1
     assert rows[0].provider == "openai"

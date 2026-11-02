@@ -60,6 +60,7 @@ def describe(
     model: str,
     transcript: str,
     hints: dict[str, Any],
+    instructions: str,
 ) -> SegContext:
     if not base_url.strip():
         raise ProviderError("GEMMA_BASE_URL is empty", retryable=False)
@@ -71,7 +72,7 @@ def describe(
         client,
         base_url=base_url,
         model=model,
-        messages=[{"role": "user", "content": content}],
+        messages=[{"role": "system", "content": instructions}, {"role": "user", "content": content}],
         schema=SegContext,
         reasoning=False,
     )

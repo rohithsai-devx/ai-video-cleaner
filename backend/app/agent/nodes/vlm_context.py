@@ -4,6 +4,7 @@ from typing import Any
 
 from langgraph.runtime import Runtime
 
+from app.agent.prompts import VLM_CONTEXT
 from app.agent.state import Ctx, make_call
 from app.contracts.pipeline import AgentState, SegContext
 from app.runs.checks import MAX_SPEED
@@ -35,6 +36,7 @@ def vlm_context(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
             uris,
             spoken,
             {"seg_id": seg.seg_id, "start": seg.start, "end": seg.end},
+            instructions=VLM_CONTEXT.format(max_speed=MAX_SPEED),
         )
         contexts.append(described.model_copy(update={"seg_id": seg.seg_id, "by": "vlm"}))
     return {"seg_contexts": contexts}

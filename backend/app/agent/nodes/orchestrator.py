@@ -1,5 +1,6 @@
 """The only router. Code checks, then a yes/no verdict, then a critique only on rejection."""
 
+import json
 from typing import Any, Literal
 
 from langgraph.graph import END
@@ -7,6 +8,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.agent.prompts import REVIEWER
 from app.agent.state import Ctx, make_call
 from app.contracts.pipeline import AgentState, CheckResult
 from app.runs import checks as code_checks
@@ -59,12 +61,15 @@ def _review(state: AgentState, runtime: Runtime[Ctx]) -> Command[Any]:
         "script_writer" if state.stage == "script" else "video_editor"
     )
     call = make_call(runtime.context.workspace_id, state.run_id, target)
-    verdict = runtime.context.bundle.yes_no(call, _QUESTION[target], _summary(state))
+    verdict = runtime.context.bundle.yes_no(call, f"{REVIEWER}\n\n{_QUESTION[target]}", _summary(state))
     if verdict.p_yes >= runtime.context.accept_threshold:
         return _accept(state, results)
     critique = runtime.context.bundle.complete(
         call,
-        [{"role": "user", "content": f"Critique this {target}. {_summary(state)}"}],
+        [
+            {"role": "system", "content": f"{REVIEWER}\n\nSay in a few plain sentences what to fix."},
+            {"role": "user", "content": _summary(state)},
+        ],
         Critique,
     )
     return _redo(state, target, [critique.text], results, runtime)
@@ -148,8 +153,14 @@ def _redo(
 
 
 def _summary(state: AgentState) -> str:
+    """The draft under review plus what the reviewer needs to judge it."""
+    draft: dict[str, Any] = {
+        "allowed_fixes": state.fix_options.model_dump(mode="json"),
+        "segments": [
+            ctx.model_dump(mode="json", include={"seg_id", "label", "cuttable"}) for ctx in state.seg_contexts
+        ],
+        "script": None if state.script is None else state.script.model_dump(mode="json"),
+    }
     if state.stage == "edit" and state.edit_plan is not None:
-        return state.edit_plan.model_dump_json()
-    if state.script is not None:
-        return state.script.model_dump_json()
-    return ""
+        draft["edit_plan"] = state.edit_plan.model_dump(mode="json")
+    return json.dumps(draft)
