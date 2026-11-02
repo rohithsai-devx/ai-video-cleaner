@@ -36,7 +36,6 @@ when reviewing it; quality across rounds is not monotonic.
 ## Non-goals
 
 - Best-of-N sampling on the first attempt (possible later).
-- Choosing the reviewer model (configurable; the owner picks later).
 - Changes to render, the voice preview (problem 3), or the review editor's manual edits.
 
 ## Anti-goals
@@ -128,8 +127,8 @@ def review(state, runtime, node):
     else:                           accept(best(log), flags=["max_attempts"])   # best, not last
 ```
 
-- **Reviewer:** a separate chat model setting (`REVIEWER_MODEL`, default a different model from
-  the writer's; the owner chooses which). The prompt does not say who wrote the draft. It returns
+- **Reviewer:** a separate chat model setting, `REVIEWER_MODEL`, default `gpt-6-sol` (the writer
+  is `gpt-6-luna`). The prompt does not say who wrote the draft. It returns
   `p_yes` plus structured `issues` (same `Issue` shape, `source="reviewer"`), judged against the
   rendered scenes with the rubric from problem 1's spec.
 - `max_attempts` stays 3. When the cap is hit, the best-scoring attempt ships; its open issues are
@@ -198,9 +197,9 @@ def review(state, runtime, node):
 - **Original voice** (Claude's call; owner did not decide): Fix with AI acts on the video cut
   (`video_editor`: cut, speed, keep) and on regrouping script blocks, never on the words (the
   script is exactly what is heard). The instruction box says so in that mode.
-- **Default reviewer model** (Claude's call; owner did not decide): the writer's model with
-  authorship hidden, until `REVIEWER_MODEL` is set. The research recommends a different model; this
-  default only avoids new provider wiring. CI asserts the configured value is used.
+- **Default reviewer model** (owner, 2026-11-02): `REVIEWER_MODEL` defaults to `gpt-6-sol` on the
+  same OpenAI wire and key as the writer (`gpt-6-luna`), so writer and reviewer are different models.
+  Authorship is still hidden in the prompt. CI asserts the configured value is used.
 
 ## Constraints
 
