@@ -1,34 +1,42 @@
 {
  "schemaVersion": 2,
  "source": {
-  "commit": "4ea149ff401dc017603e19612f7c21ef00e0dda6",
-  "dirty": false,
-  "statusHash": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c",
-  "verifiedAt": "2026-11-01T19:29:54.041Z"
+  "commit": "1cc3d12098c34a971696a459b032ca2798bd0f42",
+  "dirty": true,
+  "statusHash": "34ead8e28d3f203418129c9a66dd8ad0e61eed0b16d54c4cdea0596c294fb729",
+  "taskPaths": [
+   "backend/app",
+   "backend/tests",
+   "frontend/src/features/review",
+   "frontend/src/api/generated/schema.d.ts",
+   "backend/openapi.json",
+   "docs/design/hld-lld.md"
+  ],
+  "taskHash": "97bbd104fea25b3ec69a023c8e98f1f1e1c00ee65dce2ec7a927431d6839c2a6",
+  "verifiedAt": "2026-11-04T11:19:53.087Z"
  },
  "active": {
-  "task": "Post-upload quality series specs 1-3 (scene packet, revise loop + Fix with AI, review voice preview)",
-  "spec": ".coding-powers/specs/ (script-writer-context, revise-loop-and-fix-with-ai, review-voice-preview)",
+  "task": "Review freeze: no unsavable agent choice, and no dead-end review screen",
+  "spec": "none (owner-reported defect: review screen froze after Fix with AI)",
   "decisions": [
-   "fixing status via migrations 12+13",
-   "shared plan in app/runs/timeline.py + voice_clips.py (runs may not import pipeline)",
-   "Undo via POST /proposal/restore",
-   "fix task id fix:v{n}:{request}",
-   "user instruction = structural",
-   "header Cleaned | Full recording; voice AI voice | My voice (owner default)"
+   "Spot fixes are judged by the same recheck a viewer's save runs: source user, review word rate",
+   "A fix that opens a new failing (check, where) pair is dropped; a spot with no fixes is dropped",
+   "issues_of returns one card per issue_id; structural wins on duplicates",
+   "Approve defaults patch entries in place, never collapsing split scenes",
+   "Cards and the blocking count follow the unsaved draft via PreviewDraft {units, issues}",
+   "Every unavailable Render or Fix with AI states one reason and one unblocking action"
   ],
   "blockers": [
-   "owner live check: s1-live, s2-live, s3-live need the real OpenAI/Qwen stack"
+   "live-recovery needs the owner: new recording, API + worker + next dev running"
   ],
-  "nextAction": "Owner live check (s1/s2/s3-live) per docs/plan/quality-series/implementation-prompt.md",
+  "nextAction": "Owner browser check of the recovery path on a new recording, then decide the commit split for the uncommitted tree",
   "paths": [
-   "backend/app/agent",
-   "backend/app/runs",
-   "backend/app/pipeline",
-   "backend/app/contracts",
-   "docs/design/sql",
+   "backend/app",
+   "backend/tests",
    "frontend/src/features/review",
-   "frontend/src/ui"
+   "frontend/src/api/generated/schema.d.ts",
+   "backend/openapi.json",
+   "docs/design/hld-lld.md"
   ],
   "nodeIds": [],
   "edgeIds": [],
@@ -38,7 +46,45 @@
  "nodes": [],
  "edges": [],
  "queries": [],
- "facts": [],
+ "facts": [
+  {
+   "id": "f1",
+   "text": "Live freeze cause: spot option 10.5 s narration for 7-9.8 s picture; save refused by checks; draft blocked render and Fix with AI",
+   "paths": [
+    "backend/app/agent/nodes/spot_writer.py"
+   ],
+   "status": "current",
+   "verifiedAt": "2026-11-04T11:19:53.087Z"
+  },
+  {
+   "id": "f2",
+   "text": "Duplicate issue_id (same problem text, two reviewer rounds) produced a duplicate React key that dropped one card",
+   "paths": [
+    "backend/app/runs/review.py",
+    "frontend/src/features/review/issues-panel.tsx"
+   ],
+   "status": "current",
+   "verifiedAt": "2026-11-04T11:19:53.087Z"
+  },
+  {
+   "id": "f3",
+   "text": "_apply_default_fixes rebuilt entries from a seg_id dict, collapsing split scenes at approve",
+   "paths": [
+    "backend/app/runs/review.py"
+   ],
+   "status": "current",
+   "verifiedAt": "2026-11-04T11:19:53.087Z"
+  },
+  {
+   "id": "f4",
+   "text": "recheck applies fix_options_respected only for source=agent; saves pass user",
+   "paths": [
+    "backend/app/runs/checks.py"
+   ],
+   "status": "current",
+   "verifiedAt": "2026-11-04T11:19:53.087Z"
+  }
+ ],
  "risks": [],
  "archive": ".coding-powers/context-archive.jsonl"
 }

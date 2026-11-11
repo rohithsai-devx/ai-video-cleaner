@@ -9,6 +9,7 @@ from app.agent.prompts import SCRIPT_WRITER_AI, SCRIPT_WRITER_NO_SPEECH, SCRIPT_
 from app.agent.revise import NodeSpec, ScriptPatch, merge_script, run_node
 from app.agent.state import Ctx
 from app.contracts.pipeline import AgentState, Script
+from app.runs.checks import estimate_script
 from app.runs.packet import packet_for, render_scenes
 
 
@@ -36,4 +37,6 @@ SCRIPT_WRITER = NodeSpec(
 
 
 def script_writer(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
-    return {"script": run_node(SCRIPT_WRITER, state, runtime)}
+    script = run_node(SCRIPT_WRITER, state, runtime)
+    assert isinstance(script, Script)
+    return {"script": estimate_script(script, state.voice_wps)}

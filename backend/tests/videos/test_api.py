@@ -1,6 +1,7 @@
 """C-api: routers against the compose Postgres, with a storage double and recorded SSE publishes."""
 
 import json
+import math
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -140,6 +141,41 @@ async def test_start_run_and_second_live_run_conflicts(
     assert (await api.post(f"/runs/{run_id}/cancel", headers=h)).status_code == 409
 
 
+async def test_start_run_stores_the_intent(api: httpx.AsyncClient, storage: FakeStorage) -> None:
+    h = await _user(api)
+    video = await _uploaded_video(api, h, storage)
+    intent = "A quick demo for the sales team, under a minute."
+    r = await api.post(
+        f"/videos/{video['id']}/runs",
+        json={"mode": "auto", "voice": "original", "intent": intent},
+        headers=h,
+    )
+    assert r.status_code == 202, r.text
+    run = (await api.get(f"/runs/{r.json()['run_id']}", headers=h)).json()
+    assert run["intent"] == intent
+    assert run["summary"] is None  # written by the agent stage, never at creation
+
+    # Whitespace-only input is no intent: stored as null, never blocking the run.
+    assert (await api.post(f"/runs/{run['id']}/cancel", headers=h)).status_code == 202
+    r = await api.post(
+        f"/videos/{video['id']}/runs",
+        json={"mode": "auto", "voice": "original", "intent": "   "},
+        headers=h,
+    )
+    assert r.status_code == 202, r.text
+    run = (await api.get(f"/runs/{r.json()['run_id']}", headers=h)).json()
+    assert run["intent"] is None
+
+    # A novel-length intent is rejected up front, so the packet line stays a line.
+    assert (await api.post(f"/runs/{run['id']}/cancel", headers=h)).status_code == 202
+    r = await api.post(
+        f"/videos/{video['id']}/runs",
+        json={"mode": "auto", "voice": "original", "intent": "x" * 1001},
+        headers=h,
+    )
+    assert r.status_code == 422
+
+
 async def test_run_history_is_newest_first_and_tenant_scoped(
     api: httpx.AsyncClient, storage: FakeStorage
 ) -> None:
@@ -223,6 +259,111 @@ async def test_video_estimate_uses_median_workspace_run_rate(
     assert response.json()["estimated_run_seconds"] == 78
 
     missing_duration = await uploaded(None)
+    response = await api.get(f"/videos/{missing_duration['id']}", headers=h)
+    assert response.status_code == 200, response.text
+    assert response.json()["estimated_run_seconds"] is None
+
+
+async def _upload_video_with_duration(
+    api: httpx.AsyncClient, h: dict[str, str], storage: FakeStorage, duration_s: float | None
+) -> dict[str, Any]:
+    video_id = (await api.post("/videos", json={}, headers=h)).json()["video_id"]
+    storage.objects.add(storage.raw_uri(video_id))
+    response = await api.post(
+        f"/videos/{video_id}/uploaded",
+        json={"duration_s": duration_s} if duration_s is not None else {},
+        headers=h,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _complete_run_with_elapsed(
+    api: httpx.AsyncClient,
+    storage: FakeStorage,
+    h: dict[str, str],
+    video: dict[str, Any],
+    elapsed_s: float,
+    day: int,
+) -> None:
+    response = await api.post(
+        f"/videos/{video['id']}/runs",
+        json={"mode": "auto", "voice": "original"},
+        headers=h,
+    )
+    assert response.status_code == 202, response.text
+    run_id = uuid.UUID(response.json()["run_id"])
+    output_uri = f"gs://test-bucket/runs/{run_id}/final.mp4"
+    storage.objects.add(output_uri)
+    async with worker_tx(video["workspace_id"]) as worker:
+        for target in ("preprocessing", "agent_running", "approved", "postprocessing", "done"):
+            run = await lifecycle.load(worker, run_id)
+            assert run is not None
+            kwargs = {"output_uri": output_uri} if target == "done" else {}
+            await lifecycle.advance(worker, run, target, **kwargs)  # type: ignore[arg-type]
+        started = datetime(2025, 1, day, tzinfo=UTC)
+        await worker.execute(
+            "update runs set started_at = %s, finished_at = %s where id = %s",
+            (started, started + timedelta(seconds=elapsed_s), run_id),
+        )
+
+
+async def test_video_estimate_is_null_when_all_prior_runs_are_implausible(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    h = await _user(api)
+    # An overnight run: ~22.8 h of wall clock on a 47.82 s recording (rate ~1720).
+    overnight = await _upload_video_with_duration(api, h, storage, 47.82)
+    await _complete_run_with_elapsed(api, storage, h, overnight, 82_250.0, day=1)
+    # Sub-second e2e/fixture runs on 60 s recordings (rate ~0.0005).
+    for day in (2, 3):
+        fixture = await _upload_video_with_duration(api, h, storage, 60.0)
+        await _complete_run_with_elapsed(api, storage, h, fixture, 0.03, day=day)
+
+    target = await _upload_video_with_duration(api, h, storage, 62.0)
+    response = await api.get(f"/videos/{target['id']}", headers=h)
+    assert response.status_code == 200, response.text
+    assert response.json()["estimated_run_seconds"] is None
+
+
+async def test_video_estimate_drops_a_run_that_waited_in_the_queue(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    """A run that sat queued for half an hour is idle time, not pipeline speed.
+
+    Observed in a real workspace: a 15.1 s recording whose run took 29.5 min of wall
+    clock (rate 117.3) next to a normal run (rate 9.2). Only the normal run may count.
+    """
+    h = await _user(api)
+    queued = await _upload_video_with_duration(api, h, storage, 15.1)
+    await _complete_run_with_elapsed(api, storage, h, queued, 29.5 * 60, day=1)
+    real = await _upload_video_with_duration(api, h, storage, 50.0)
+    await _complete_run_with_elapsed(api, storage, h, real, 460.0, day=2)
+
+    target = await _upload_video_with_duration(api, h, storage, 62.0)
+    response = await api.get(f"/videos/{target['id']}", headers=h)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["estimated_run_seconds"] == math.ceil(62.0 * 9.2) == 571
+
+
+async def test_video_estimate_uses_only_real_runs_when_one_prior_run_is_implausible(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    h = await _user(api)
+    overnight = await _upload_video_with_duration(api, h, storage, 47.82)
+    await _complete_run_with_elapsed(api, storage, h, overnight, 82_250.0, day=1)
+    # A real run: 460 s of wall clock on a 50 s recording -> rate 9.2.
+    real = await _upload_video_with_duration(api, h, storage, 50.0)
+    await _complete_run_with_elapsed(api, storage, h, real, 460.0, day=2)
+
+    target = await _upload_video_with_duration(api, h, storage, 62.0)
+    response = await api.get(f"/videos/{target['id']}", headers=h)
+    assert response.status_code == 200, response.text
+    # Only the real run feeds the median, not the overnight one.
+    assert response.json()["estimated_run_seconds"] == math.ceil(62.0 * 9.2) == 571
+
+    missing_duration = await _upload_video_with_duration(api, h, storage, None)
     response = await api.get(f"/videos/{missing_duration['id']}", headers=h)
     assert response.status_code == 200, response.text
     assert response.json()["estimated_run_seconds"] is None

@@ -1,0 +1,216 @@
+"""Spot fixes are validated with the review recheck before the agent offers them.
+
+A fix is dropped when applying it would open an issue the draft does not already have, so a
+viewer can never pick an option that fails a mechanical check. Pure code, no model, no I/O.
+"""
+
+from typing import Any, Literal
+
+from app.agent.nodes.spot_writer import FixIdea, SpotIdea, SpotIdeas, _open_pairs, _spots, _with_patch
+from app.contracts.pipeline import (
+    AgentState,
+    BlockPatch,
+    CheckResult,
+    EditPlan,
+    EDLEntry,
+    EDLEntryPatch,
+    FixOptions,
+    FixPatch,
+    Keyframe,
+    PreprocessResult,
+    Script,
+    ScriptBlock,
+    SegContext,
+    Segment,
+    TranscriptContext,
+    Word,
+)
+from app.runs.checks import recheck
+
+BAND = (7.0, 9.8)  # narration seconds the scene can play
+WPS = 2.0  # words per second of the AI voice
+# 19 words -> 9.5 s of narration: inside the 7–9.8 s band. The fitter holds the 9.8 s picture.
+FITTING = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
+# 21 words -> 10.5 s: over the band. The fitter still holds the picture, so only the length check fails.
+OVER_LONG = FITTING + " upsilon phi"
+# 20 words -> 10.0 s: inside the band (tolerance 0.25 at 2 words per second).
+REWORDED = FITTING + " upsilon"
+
+
+def _pre() -> PreprocessResult:
+    return PreprocessResult(
+        mezz_uri="gs://b/m.mp4",
+        audio_uri="gs://b/a.wav",
+        duration=9.8,
+        fps=1.0,
+        width=8,
+        height=8,
+        words=[Word(w="alpha", start=0.2, end=0.4), Word(w="beta", start=0.5, end=0.7)],
+        keyframes=[Keyframe(frame_id="f1", t=0.2, uri="gs://b/f1.jpg", diff=0.42)],
+        segments=[Segment(seg_id="s1", start=0.0, end=9.8, frame_ids=["f1"], active=True)],
+    )
+
+
+def _context() -> SegContext:
+    return SegContext(
+        seg_id="s1",
+        label="the export dialog",
+        reasoning="shown",
+        cuttable=False,
+        min_dur=BAND[0],
+        max_dur=BAND[1],
+        max_speed=2.0,
+        by="vlm",
+    )
+
+
+def _state(text: str = FITTING, **update: Any) -> AgentState:
+    script = Script(
+        blocks=[
+            ScriptBlock(
+                block_id="b1",
+                text=text,
+                seg_ids=["s1"],
+                source_span=(0.0, 9.8),
+                target_min=BAND[0],
+                target_max=BAND[1],
+                est_dur=len(text.split()) / WPS,
+            )
+        ]
+    )
+    plan = EditPlan(
+        entries=[
+            EDLEntry(
+                seg_id="s1",
+                src=(0.0, 9.8),
+                action="keep",
+                speed=1.0,
+                block_id="b1",
+                reasoning="kept",
+            )
+        ]
+    )
+    state = AgentState(
+        run_id="r1",
+        mode="review",
+        voice="ai",
+        voice_wps=WPS,
+        pre=_pre(),
+        fix_options=FixOptions(),
+        seg_contexts=[_context()],
+        transcript_ctx=TranscriptContext(steps=[], key_terms=[], drops=[]),
+        script=script,
+        edit_plan=plan,
+    )
+    return state.model_copy(update=update)
+
+
+def _spot_idea(*fixes: FixIdea) -> SpotIdea:
+    return SpotIdea(span=(0.0, 9.8), question="Keep the warning?", fixes=list(fixes))
+
+
+def _block_fix(text: str, label: str = "Keep the warning") -> FixIdea:
+    return FixIdea(label=label, patch=FixPatch(block=BlockPatch(block_id="b1", text=text)))
+
+
+def _entry_fix(action: Literal["keep", "cut", "speed"] = "keep", speed: float = 1.0) -> FixIdea:
+    return FixIdea(
+        label="Speed this part up",
+        patch=FixPatch(entry=EDLEntryPatch(seg_id="s1", action=action, speed=speed)),
+    )
+
+
+def _draft(state: AgentState) -> tuple[Script, EditPlan]:
+    """The state's current draft, narrowed: the tests always build one."""
+    assert state.script is not None and state.edit_plan is not None
+    return state.script, state.edit_plan
+
+
+def _rechecked(state: AgentState, script: Script, plan: EditPlan) -> list[CheckResult]:
+    assert state.transcript_ctx is not None
+    return recheck(
+        script,
+        plan,
+        state.seg_contexts,
+        state.transcript_ctx,
+        state.pre.words,
+        state.pre.segments,
+        state.pre.duration,
+        state.voice,
+        state.voice_wps,
+        state.fix_options,
+        for_review=True,
+    )
+
+
+def test_an_over_long_fix_is_dropped_and_takes_its_spot_with_it() -> None:
+    state = _state()
+    assert _open_pairs(state, *_draft(state)) == set()  # a clean base allows nothing new
+
+    script, plan = _with_patch(state, _block_fix(OVER_LONG).patch)
+    length = next(check for check in _rechecked(state, script, plan) if check.name == "length_fit")
+    assert length.issues[0].problem == "10.5 s of narration for 7–9.8 s of picture."
+    covers = next(check for check in _rechecked(state, script, plan) if check.name == "edl_covers_script")
+    assert covers.passed is True
+
+    assert _spots(state, SpotIdeas(spots=[_spot_idea(_block_fix(OVER_LONG))])) == []
+
+
+def test_a_speed_the_fitter_resets_stays_offered() -> None:
+    state = _state()
+    spots = _spots(state, SpotIdeas(spots=[_spot_idea(_entry_fix(action="speed", speed=2.0))]))
+
+    assert len(spots) == 1 and len(spots[0].fixes) == 1
+    entry = spots[0].fixes[0].patch.entry
+    assert entry is not None and entry.speed == 2.0
+
+
+def test_a_fix_that_fits_survives() -> None:
+    state = _state()
+    ideas = SpotIdeas(spots=[_spot_idea(_block_fix(REWORDED, label="Reword the line"))])
+
+    spots = _spots(state, ideas)
+
+    assert len(spots) == 1
+    (fix,) = spots[0].fixes
+    assert fix.label == "Reword the line"
+    assert fix.fix_id and fix.patch.block is not None and fix.patch.block.text == REWORDED
+    assert spots[0].chosen_fix_id is None and spots[0].chosen_by is None
+
+
+def test_a_fix_that_resolves_an_open_issue_survives() -> None:
+    state = _state(text="alpha beta gamma")  # 1.5 s for a 7–9.8 s band; the uncuttable picture still plays
+    assert _open_pairs(state, *_draft(state)) == {("length_fit", "b1")}
+
+    spots = _spots(state, SpotIdeas(spots=[_spot_idea(_block_fix(FITTING))]))
+
+    assert len(spots) == 1 and len(spots[0].fixes) == 1
+
+
+def test_a_speed_fix_is_judged_as_the_viewers_choice_not_the_agents() -> None:
+    # The run allows no slow-part fixes, so the agent may not propose a speed change; the viewer may
+    # still choose one, and save_edit rechecks it with source="user". Validation must judge the same way.
+    state = _state(fix_options=FixOptions(pauses=True, filler=True, retakes=True, slow_parts=False))
+    assert _open_pairs(state, *_draft(state)) == set()
+
+    spots = _spots(state, SpotIdeas(spots=[_spot_idea(_entry_fix(action="speed", speed=1.03))]))
+
+    assert len(spots) == 1 and len(spots[0].fixes) == 1
+
+
+def test_a_spot_keeps_only_the_fixes_that_pass_validation_in_order() -> None:
+    state = _state()
+    ideas = SpotIdeas(
+        spots=[
+            _spot_idea(
+                _block_fix(OVER_LONG, label="Keep the warning"),
+                _entry_fix(action="speed", speed=2.0),
+                _block_fix(REWORDED, label="Reword the line"),
+            )
+        ]
+    )
+
+    spots = _spots(state, ideas)
+
+    assert len(spots) == 1
+    assert [fix.label for fix in spots[0].fixes] == ["Speed this part up", "Reword the line"]

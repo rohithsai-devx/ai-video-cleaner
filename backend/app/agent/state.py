@@ -1,5 +1,6 @@
 """Runtime context for the graph. It is not checkpointed."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -18,6 +19,7 @@ class Ctx:
     reviewer: "Bundle | None" = None  # REVIEWER_MODEL; a different model from the writer
     accept_threshold: float = 0.7
     max_attempts: int = 3
+    speak: Callable[[str], float] | None = None  # AI voice: store the line and return its measured seconds
 
 
 class Bundle(Protocol):

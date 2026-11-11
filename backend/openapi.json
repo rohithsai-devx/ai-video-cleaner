@@ -755,6 +755,30 @@
         "title": "PreviewClip",
         "type": "object"
       },
+      "PreviewDraft": {
+        "description": "POST /runs/{id}/preview reply: the draft's dry-run plan plus its would-be review issues.\n\n``issues`` are the cards a save of this draft would store (same checks, same ids), so the\nreview screen can show the draft's problems before it is saved. Empty when it passes.",
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewUnit"
+            },
+            "title": "Units",
+            "type": "array"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "title": "PreviewDraft",
+        "type": "object"
+      },
       "PreviewPiece": {
         "description": "One source span of the picture at ``speed``, then its last frame held for ``freeze_s``.",
         "properties": {
@@ -1118,6 +1142,17 @@
             "title": "Id",
             "type": "string"
           },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
           "mode": {
             "enum": [
               "review",
@@ -1165,6 +1200,17 @@
             "title": "Status",
             "type": "string"
           },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
           "video_id": {
             "title": "Video Id",
             "type": "string"
@@ -1205,6 +1251,19 @@
         "properties": {
           "fix_options": {
             "$ref": "#/components/schemas/FixOptions"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What this video is for, in the maker's words.",
+            "title": "Intent"
           },
           "mode": {
             "enum": [
@@ -2869,7 +2928,7 @@
     },
     "/runs/{run_id}/preview": {
       "post": {
-        "description": "Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths.",
+        "description": "Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths.\n\nThe reply also carries the review issues a save of this draft would store, so the cards can\nfollow the draft instead of the saved version. Nothing is written and no voice is made.",
         "operationId": "preview_draft_runs__run_id__preview_post",
         "parameters": [
           {
@@ -2898,11 +2957,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PreviewUnit"
-                  },
-                  "title": "Response Preview Draft Runs  Run Id  Preview Post",
-                  "type": "array"
+                  "$ref": "#/components/schemas/PreviewDraft"
                 }
               }
             },

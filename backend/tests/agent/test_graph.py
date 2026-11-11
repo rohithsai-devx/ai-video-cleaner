@@ -34,6 +34,7 @@ from app.contracts.pipeline import (
 from app.pipeline.engines import AgentOutput
 from app.pipeline.media_engines import MediaEngines
 from app.providers import Providers
+from app.providers.bundle import Clip
 from app.runs.changes import changes
 from app.runs.checks import edl_valid
 from app.runs.lifecycle import RunRef
@@ -116,13 +117,13 @@ def good_script(
     )
 
 
-def good_plan(pre: PreprocessResult, *, speed: float = 1.0) -> EditPlan:
+def good_plan(pre: PreprocessResult, *, speed: float = 1.0, seconds: float | None = None) -> EditPlan:
     seg = _active(pre)
     return EditPlan(
         entries=[
             EDLEntry(
                 seg_id=seg.seg_id,
-                src=(seg.start, seg.end),
+                src=(seg.start, seg.end if seconds is None else seg.start + seconds),
                 action="keep",
                 speed=speed,
                 freeze_s=0.0,
@@ -158,6 +159,7 @@ class Scripted:
         seg: SegContext | None = None,
         transcripts: list[TranscriptContext] | None = None,
         spot_ideas: list[dict[str, Any]] | None = None,
+        summary: str = "",
     ) -> None:
         self.script = script
         self.plan = plan
@@ -165,12 +167,15 @@ class Scripted:
         self.seg = seg or fresh_segment()
         self.transcripts = list(transcripts or [TranscriptContext(steps=[], key_terms=[], drops=[])])
         self.spot_ideas = list(spot_ideas or [])
+        self.summary = summary
         self.log: list[str] = []
         self.messages: list[Any] = []
         self.schemas: list[str] = []
+        self.stages: list[str] = []
         self.tools: list[Any] = []
         self.describes: list[dict[str, Any]] = []
         self.verdicts: list[tuple[str, str]] = []  # (system, user) of each reviewer call
+        self.spoken: list[str] = []
 
     def describe(
         self, call: Any, frame_uris: list[str], transcript: str, hints: dict[str, Any], *, instructions: str
@@ -184,6 +189,7 @@ class Scripted:
     def complete(
         self, call: Any, messages: list[Any], schema: type[Any], tools: list[Any] | None = None
     ) -> Any:
+        self.stages.append(call.stage)
         name = _BASE.get(schema.__name__, schema.__name__)
         if name == "Verdict":
             node = call.stage.split(":", 1)[1]
@@ -198,6 +204,8 @@ class Scripted:
         self.messages.append(messages)
         self.schemas.append(name)
         self.tools.append(tools)
+        if schema.__name__ == "VideoSummary":
+            return schema(summary=self.summary)
         if schema.__name__ == "ScriptPatch":
             return schema(blocks=[{"block_id": b.block_id, "text": b.text} for b in self.script.blocks])
         if schema.__name__ == "PlanPatch":
@@ -216,6 +224,11 @@ class Scripted:
             return schema(text="shorten the opening")
         raise AssertionError(schema.__name__)
 
+    def synthesize(self, call: Any, text: str, voice_id: str) -> Clip:
+        del call, voice_id
+        self.spoken.append(text)
+        return Clip(audio=b"wav", duration_s=len(text.split()) / 2.0)
+
     def transcribe(self, call: Any, audio_uri: str) -> list[Word]:
         raise AssertionError("graph nodes must not transcribe")
 
@@ -231,6 +244,12 @@ _BASE = {"ScriptPatch": "Script", "PlanPatch": "EditPlan", "TranscriptPatch": "T
 
 def _graph():
     return build_graph(checkpointer())
+
+
+def _local_clips(storage: GcsStorage) -> None:
+    """The graph speaks before planning. These tests do not run a storage emulator."""
+    storage.exists_sync = lambda _uri: False  # type: ignore[method-assign]
+    storage.put_bytes = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
 
 
 def _run(bundle: Scripted, state: Any, *, graph: Any = None, interrupt_after: list[str] | None = None) -> Any:
@@ -373,7 +392,7 @@ def test_no_speech_writes_from_the_video_and_flags_it() -> None:
     """Zero words: no transcript call, the writer is told to narrate from screen, the run is flagged."""
     spoken = clip()
     pre = spoken.model_copy(update={"words": []})
-    bundle = Scripted(script=good_script(spoken), plan=good_plan(spoken), p_yes=0.7)
+    bundle = Scripted(script=good_script(spoken), plan=good_plan(spoken, seconds=1), p_yes=0.7)
     _compiled, raw = _run(bundle, initial_state(REF, pre, voice="ai"))
     assert "TranscriptContext" not in bundle.log
     assert "Script" in bundle.log
@@ -626,8 +645,9 @@ def test_edit_stage_check_can_return_to_script_writer() -> None:
     bundle = Scripted(script=state.script, plan=state.edit_plan, p_yes=0.99)  # type: ignore[arg-type]
     _compiled, raw = _run(bundle, state)
     assert bundle.log.count("describe") == 0
-    # The writer redo flips the stage back to script, so its cap now routes through the editor.
-    assert bundle.log.count("EditPlan") == 1
+    # The writer's cap rechecks the existing plan instead of rebuilding valid cuts.
+    assert bundle.log.count("EditPlan") == 0
+    assert raw["edit_plan"] == state.edit_plan
     assert bundle.log.count("Script") == 2
     assert not any(item.startswith("yes_no:") for item in bundle.log)
     assert len(raw["attempts_log"]["script_writer"]) == 4
@@ -687,8 +707,11 @@ def test_fixture_json_loads_with_accepted_true() -> None:
 
 async def test_propose_returns_a_plan_the_edit_check_accepts() -> None:
     pre = clip()
-    bundle = Scripted(script=good_script(pre, text="alpha bright beta"), plan=good_plan(pre), p_yes=0.7)
+    bundle = Scripted(
+        script=good_script(pre, text="alpha bright beta"), plan=good_plan(pre, seconds=1.5), p_yes=0.7
+    )
     storage = GcsStorage(bucket="b", emulator_host="localhost:9")
+    _local_clips(storage)
     out = await MediaEngines(storage, bundle=cast(Providers, bundle)).propose(
         REF, pre, voice="ai", fix_options=FixOptions(slow_parts=False)
     )
@@ -797,9 +820,9 @@ async def test_propose_publishes_progress_totals_matching_the_proposal(
         published.append((name, payload))
 
     monkeypatch.setattr(shared_events, "publish", capture)
-    out = await MediaEngines(
-        GcsStorage(bucket="b", emulator_host="localhost:9"), bundle=cast(Providers, bundle)
-    ).propose(REF, pre)
+    storage = GcsStorage(bucket="b", emulator_host="localhost:9")
+    _local_clips(storage)
+    out = await MediaEngines(storage, bundle=cast(Providers, bundle)).propose(REF, pre)
 
     assert out.accepted is True
     assert [name for name, _ in published] == ["run.progress"] * 3
@@ -833,6 +856,7 @@ async def test_propose_uses_fresh_checkpoint_threads_per_attempt(
     monkeypatch.setattr(agent_run, "checkpointer", lambda: saver)
     pre = clip()
     storage = GcsStorage(bucket="b", emulator_host="localhost:9")
+    _local_clips(storage)
 
     for attempt in (1, 2):
         bundle = Scripted(script=good_script(pre), plan=good_plan(pre), p_yes=0.7)

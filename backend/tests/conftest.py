@@ -8,6 +8,7 @@ import pytest
 from app.main import create_app
 from app.shared import db
 from app.shared.config import get_settings
+from app.shared.events import close_redis
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -15,6 +16,7 @@ async def pool() -> AsyncIterator[None]:
     # One connection, so consecutive transactions provably reuse the same backend (identity-leak test).
     await db.open_pool(get_settings().database_url_api, min_size=1, max_size=1)
     yield
+    await close_redis()
     await db.close_pool()
 
 

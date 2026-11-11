@@ -10,7 +10,7 @@ import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from app.contracts.pipeline import SegContext, Word
-from app.providers.errors import ProviderError
+from app.providers.errors import InvalidResponse, ProviderError
 from app.providers.http import post
 
 # A 15-minute recording uploads ~2.7 MB and transcribes for minutes, not the 60 s chat budget.
@@ -127,15 +127,20 @@ def _parse[T: BaseModel](response: httpx.Response, schema: type[T]) -> T:
         payload = response.json()
         content = payload["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise ProviderError("response is not the schema", retryable=False) from exc
+        raise InvalidResponse(
+            "Expected choices[0].message.content containing the requested JSON.", response.text
+        ) from exc
     if isinstance(content, list):
-        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        if any(not isinstance(part, dict) or not isinstance(part.get("text"), str) for part in content):
+            raise InvalidResponse("Each content block must contain string text.", json.dumps(content))
+        content = "".join(part["text"] for part in content)
     try:
         if isinstance(content, str):
             return schema.model_validate_json(content)
         return schema.model_validate(content)
     except ValidationError as exc:
-        raise ProviderError("response is not the schema", retryable=False) from exc
+        feedback = json.dumps(exc.errors(include_input=False, include_url=False), default=str)
+        raise InvalidResponse(feedback, content if isinstance(content, str) else json.dumps(content)) from exc
 
 
 def _wav_seconds(audio: bytes) -> float:

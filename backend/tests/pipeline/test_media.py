@@ -848,6 +848,14 @@ class _Mem(GcsStorage):
     def download_bytes(self, uri: str) -> bytes:
         return self.objects[uri]
 
+    def exists_sync(self, uri: str) -> bool:
+        return uri in self.objects
+
+    def put_bytes(self, uri: str, data: bytes, content_type: str) -> None:
+        del content_type
+        self.objects[uri] = data
+        self.uploads.append(uri)
+
 
 def _quiet_render(monkeypatch: pytest.MonkeyPatch, seen: dict[str, Any]) -> None:
     async def encode(mezz: Path, audio: dict[str, Path], units: list[Any], out: Path, fps: float) -> None:
@@ -1090,6 +1098,22 @@ async def test_voice_writes_one_clip_per_block_and_only_new_lines_on_a_new_versi
     await _engines(storage, speech).voice(_RUN, v2)
     assert speech.texts == ["alpha", "beta", "gamma"]
     assert len([uri for uri in storage.objects if uri.endswith(".wav")]) == 3
+
+
+def test_speak_block_stores_the_wav_and_reuses_it() -> None:
+    storage = _Mem()
+    calls: list[str] = []
+
+    def speaker(text: str) -> tuple[bytes, float]:
+        calls.append(text)
+        return b"RIFFwav", 1.25
+
+    first = media.speak_block(storage, _RUN.id, "coral", speaker, "Hello")
+    second = media.speak_block(storage, _RUN.id, "coral", speaker, "Hello")
+    uri = media.clip_uri(storage, _RUN.id, "coral", "Hello")
+    assert (first, second, calls) == (1.25, 1.25, ["Hello"])
+    assert storage.objects[uri] == b"RIFFwav"
+    assert json.loads(storage.objects[uri.removesuffix(".wav") + ".json"])["duration_s"] == 1.25
 
 
 async def test_render_reuses_existing_clips_without_calling_tts(monkeypatch: pytest.MonkeyPatch) -> None:

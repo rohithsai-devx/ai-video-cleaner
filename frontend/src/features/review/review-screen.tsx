@@ -18,7 +18,13 @@ import { MediaPlayer, type PlayerVoice } from "@/ui/media-player";
 import { Timeline } from "@/ui/timeline";
 import { SegmentedControl } from "@/ui/segmented-control";
 import { DoneByAiPanel } from "./done-by-ai-panel";
-import { blockingCount, blockingMessage, fixOutcome } from "./issue-model";
+import {
+  blockingCount,
+  blockingMessage,
+  fixOutcome,
+  refusedSaveMessage,
+  renderBlockedReason,
+} from "./issue-model";
 import { IssuesPanel } from "./issues-panel";
 import {
   conflictCode,
@@ -207,13 +213,13 @@ export function ReviewScreen({ id }: { id: string }) {
           seg_contexts: draftBody.seg_contexts ?? [],
         },
       });
-      return r.data ?? null;
+      return r.data ? asSchema("PreviewDraft", r.data) : null;
     },
     enabled: Boolean(draftBody && preview),
     staleTime: Infinity,
     retry: false,
   });
-  const plan = (dirty ? draftPlan.data : null) ?? preview?.units;
+  const plan = (dirty ? draftPlan.data?.units : null) ?? preview?.units;
   const changedBlocks = proposal
     ? proposal.script.blocks
         .filter(
@@ -235,7 +241,9 @@ export function ReviewScreen({ id }: { id: string }) {
         (preview?.failure_counts?.[blockId] ?? 0) <= voiceRetries.counts[blockId]!
       ),
   );
-  const issues = proposal?.issues ?? [];
+  // While the draft is dirty its cards come from the same dry run as its plan, so they show the
+  // draft's problems, not the saved version's. Until that run lands, the saved cards stay up.
+  const issues = (dirty ? draftPlan.data?.issues : undefined) ?? proposal?.issues ?? [];
   const blocking = blockingCount(issues);
   const fixing = run.data?.status === "fixing" || fixBase !== null;
   const tracks = buildReviewTracks({
@@ -365,7 +373,9 @@ export function ReviewScreen({ id }: { id: string }) {
       setNotice("This run is no longer waiting for review. Your edits were not saved.");
       await queryClient.invalidateQueries({ queryKey: runKey });
     } else {
-      setFailures(r ? blockedText(r.status) : "Could not save. Try again.");
+      setFailures(
+        r?.status === 422 ? refusedSaveMessage(r.error?.detail) : "Could not save. Try again.",
+      );
     }
   }
 
@@ -496,6 +506,9 @@ export function ReviewScreen({ id }: { id: string }) {
     children: {
       "needs-you": (
         <>
+          {editable && dirty && (
+            <p className="m-0 mb-2 text-sm text-muted">Save your edits first to use Fix with AI.</p>
+          )}
           {issues.length > 0 || editable || fixing ? (
             <IssuesPanel
               issues={issues}
@@ -509,16 +522,18 @@ export function ReviewScreen({ id }: { id: string }) {
               onFix={(issueIds, instruction) => void onFix(issueIds, instruction)}
             />
           ) : null}
-          <NeedsYouPanel
-            spots={spots}
-            chapters={chapters}
-            chosenFixes={draft.chosenFixes ?? {}}
-            editable={editable}
-            playhead={playhead}
-            onChooseFix={chooseFix}
-            activeId={activeFollowId}
-            onSelect={(spotId, start) => selectAndSeek(`spot-${spotId}`, start, "needs-you")}
-          />
+          {spots.length > 0 || issues.length === 0 ? (
+            <NeedsYouPanel
+              spots={spots}
+              chapters={chapters}
+              chosenFixes={draft.chosenFixes ?? {}}
+              editable={editable}
+              playhead={playhead}
+              onChooseFix={chooseFix}
+              activeId={activeFollowId}
+              onSelect={(spotId, start) => selectAndSeek(`spot-${spotId}`, start, "needs-you")}
+            />
+          ) : null}
         </>
       ),
       "done-by-ai": (
@@ -553,6 +568,14 @@ export function ReviewScreen({ id }: { id: string }) {
   };
 
   const busy = save.isPending || approve.isPending;
+  // The render button explains itself with one line; only the first reason in the order shows.
+  const renderReason = renderBlockedReason({
+    saving: save.isPending,
+    rendering: approve.isPending,
+    fixing,
+    dirty,
+    blocking,
+  });
   const [confirmApprove, setConfirmApprove] = useState(false);
 
   return (
@@ -646,11 +669,7 @@ export function ReviewScreen({ id }: { id: string }) {
             {failures}
           </p>
         )}
-        {editable && blocking > 0 && (
-          <p className="m-0 text-sm text-muted">
-            {blockingMessage(blocking)}. Fix them from the cards under Needs you.
-          </p>
-        )}
+        {editable && renderReason && <p className="m-0 text-sm text-muted">{renderReason}</p>}
         {fixing && (
           <p role="status" className="m-0 rounded-xl bg-accent-soft px-4 py-3 text-sm font-medium">
             Fixing… The preview keeps playing this version. Editing and rendering wait until the fix
@@ -662,9 +681,9 @@ export function ReviewScreen({ id }: { id: string }) {
             This proposal can no longer be edited.
           </p>
         )}
-        {editable && dirty && (
-          <p className="m-0 text-sm text-muted">
-            You have unsaved edits. Save them before rendering.
+        {proposal?.flags.includes("spot_generation_failed") && (
+          <p role="status" className="m-0 rounded-xl bg-warning-soft px-4 py-3 text-sm">
+            The AI could not prepare review questions. Review the script and cuts before rendering.
           </p>
         )}
       </div>

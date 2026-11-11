@@ -39,6 +39,49 @@ export function blockingMessage(count: number): string {
   return count === 1 ? "1 problem blocks rendering" : `${count} problems block rendering`;
 }
 
+/** The trust rule refusal: plain words only, never the field paths the backend names. */
+const TRUST_REFUSAL =
+  "These edits change something that cannot be edited in review. Your changes are still here.";
+
+/**
+ * Why a save was refused (422): open issues keep the backend's message (it already points at the
+ * cards), the trust rule's field paths are never shown, anything else stays generic. The draft
+ * is kept in every case; only the words change.
+ */
+export function refusedSaveMessage(detail: unknown): string {
+  if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
+    const { code, message } = detail as { code?: unknown; message?: unknown };
+    if (code === "open_issues" && typeof message === "string" && message !== "") {
+      return message;
+    }
+  }
+  return typeof detail === "string"
+    ? TRUST_REFUSAL
+    : "These edits could not be saved. Your changes are still here.";
+}
+
+/** The render button names its one blocking reason, in this order; null when it can render. */
+export function renderBlockedReason({
+  saving,
+  rendering,
+  fixing,
+  dirty,
+  blocking,
+}: {
+  saving: boolean;
+  rendering: boolean;
+  fixing: boolean;
+  dirty: boolean;
+  blocking: number;
+}): string | null {
+  if (saving) return "Saving is in progress. Rendering waits until it finishes.";
+  if (rendering) return "Rendering is starting. Editing waits until it finishes.";
+  if (fixing) return "Fix with AI is running. Rendering waits until the fix lands.";
+  if (dirty) return "Save your edits to render this version.";
+  if (blocking > 0) return `${blockingMessage(blocking)}. Fix them from the cards under Needs you.`;
+  return null;
+}
+
 /**
  * Where a Fix with AI stands once the run is polled: still `fixing`, landed on a newer version,
  * or failed (the run left `fixing` without a new version).

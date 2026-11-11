@@ -8,15 +8,25 @@ import pytest
 from langgraph.runtime import Runtime
 
 from app.agent.agent import initial_state, to_output
-from app.agent.nodes.orchestrator import best, judge
+from app.agent.nodes.orchestrator import _results, best, judge
 from app.agent.nodes.script_writer import SCRIPT_WRITER
-from app.agent.nodes.video_editor import VIDEO_EDITOR_NODE
-from app.agent.revise import RETRY_PATCH, PlanPatch, ScriptPatch, merge_script, run_node
+from app.agent.nodes.video_editor import VIDEO_EDITOR_NODE, video_editor
+from app.agent.revise import RETRY_PATCH, PlanPatch, ScriptPatch, merge_plan, merge_script, run_node
 from app.agent.run import fix_node, fix_state
 from app.agent.state import Ctx
-from app.contracts.agent_loop import Attempt, Issue
-from app.contracts.pipeline import BlockPatch, EditPlan, Proposal, Script, TranscriptContext
+from app.contracts.pipeline import (
+    Attempt,
+    BlockPatch,
+    EditPlan,
+    FixOptions,
+    Issue,
+    Proposal,
+    Script,
+    TranscriptContext,
+)
+from app.providers.errors import InvalidResponse
 from app.runs.packet import packet_for
+from app.runs.review import fix_issues
 from tests.agent.test_graph import REF, Scripted, _run, clip, fresh_segment, good_plan, good_script
 
 
@@ -41,9 +51,10 @@ class _Recorder:
         return self.answer
 
 
-def _runtime(bundle: Any, reviewer: Any = None) -> Runtime[Ctx]:
+def _runtime(bundle: Any, reviewer: Any = None, speak: Any = None) -> Runtime[Ctx]:
     return cast(
-        Runtime[Ctx], SimpleNamespace(context=Ctx(bundle=bundle, workspace_id="ws", reviewer=reviewer))
+        Runtime[Ctx],
+        SimpleNamespace(context=Ctx(bundle=bundle, workspace_id="ws", reviewer=reviewer, speak=speak)),
     )
 
 
@@ -53,6 +64,36 @@ def _state(**update: Any) -> Any:
         update={"transcript_ctx": TranscriptContext(steps=[], key_terms=[], drops=[])}
     )
     return base.model_copy(update=update)
+
+
+def test_the_ai_editor_speaks_each_line_before_planning() -> None:
+    pre = clip()
+    spoken: list[str] = []
+
+    def speak(text: str) -> float:
+        spoken.append(text)
+        return 3.25
+
+    state = _state(script=good_script(pre), seg_contexts=[fresh_segment()])
+    bundle = Scripted(script=good_script(pre), plan=good_plan(pre))
+    out = video_editor(state, _runtime(bundle, speak=speak))
+    assert spoken == ["alpha beta"]
+    assert out["clip_seconds"] == {"b1": 3.25}
+    body = json.loads(bundle.messages[-1][1]["content"])
+    assert body["narration_s"] == {"b1": 3.25}
+
+
+def test_the_original_voice_editor_does_not_speak() -> None:
+    pre = clip()
+
+    def speak(_text: str) -> float:
+        raise AssertionError("original voice must not be spoken")
+
+    state = _state(voice="original", script=good_script(pre), seg_contexts=[fresh_segment()])
+    bundle = Scripted(script=good_script(pre), plan=good_plan(pre))
+    video_editor(state, _runtime(bundle, speak=speak))
+    body = json.loads(bundle.messages[-1][1]["content"])
+    assert "narration_s" not in body
 
 
 def test_attempt_one_sends_system_and_task_only() -> None:
@@ -88,6 +129,33 @@ def test_retry_sends_one_consolidated_message_with_the_draft_and_exactly_the_ope
     assert body["current_draft"] == draft.model_dump(mode="json")
     assert [i["problem"] for i in body["open_issues"]] == ["too short"]
     assert "fail" not in RETRY_PATCH.casefold() and "attempt" not in RETRY_PATCH.casefold()
+
+
+def test_script_retry_applies_a_patch_addressed_by_scene_id() -> None:
+    pre = clip()
+    first = good_script(pre).blocks[0]
+    other = first.model_copy(
+        update={"block_id": "b2", "seg_ids": ["s2"], "text": "leave me", "source_span": (4.0, 8.0)}
+    )
+    draft = Script(blocks=[first, other])
+    log = [
+        Attempt(
+            n=1,
+            draft=draft.model_dump(mode="json"),
+            issues=[_issue("s1", "rewrite this scene")],
+            score=0.5,
+        )
+    ]
+    patch = ScriptPatch(
+        blocks=[
+            BlockPatch(block_id="b1", text="new words for the scene"),
+            BlockPatch(block_id="b2", text="should not apply"),
+        ]
+    )
+    result = run_node(SCRIPT_WRITER, _state(attempts_log={"script_writer": log}), _runtime(_Recorder(patch)))
+    assert isinstance(result, Script)
+    assert result.blocks[0].text == "new words for the scene"
+    assert result.blocks[1].text == "leave me"
 
 
 def test_structural_issue_asks_for_the_full_draft_without_merge() -> None:
@@ -171,7 +239,7 @@ def test_successful_fix_runs_the_spot_writer() -> None:
         version=1,
         source="agent",
         script=good_script(pre),
-        edit_plan=good_plan(pre),
+        edit_plan=good_plan(pre, seconds=1),
         seg_contexts=[fresh_segment()],
         transcript_ctx=TranscriptContext(steps=[], key_terms=[], drops=[]),
         checks=[],
@@ -189,6 +257,160 @@ def test_successful_fix_runs_the_spot_writer() -> None:
     _, raw = _run(bundle, state)
     assert to_output(raw).accepted
     assert bundle.log.count("SpotIdeas") == 1
+    assert raw["edit_plan"] == proposal.edit_plan
+    assert "EditPlan" not in bundle.log
+
+
+def test_plan_patch_identifies_one_entry_inside_a_split_scene() -> None:
+    original = good_plan(clip()).entries[0]
+    plan = EditPlan(
+        entries=[
+            original.model_copy(update={"src": (0, 1)}),
+            original.model_copy(update={"src": (1, 2), "action": "cut", "block_id": None}),
+            original.model_copy(update={"src": (2, 4)}),
+        ]
+    )
+    patch = PlanPatch.model_validate(
+        {"entries": [{"entry_index": 1, "seg_id": "s1", "src": [1, 2], "action": "keep", "block_id": "b1"}]}
+    )
+    result = merge_plan(plan, patch)
+    assert isinstance(result, EditPlan)
+    assert result.entries[1].action == "keep"
+    assert result.entries[0] == plan.entries[0] and result.entries[2] == plan.entries[2]
+    with pytest.raises(InvalidResponse):
+        merge_plan(plan, PlanPatch.model_validate({"entries": [{"seg_id": "s1", "action": "keep"}]}))
+
+
+def test_fix_instruction_includes_and_scopes_the_current_problem() -> None:
+    pre = clip()
+    selected = _issue("b1", "too long")
+    proposal = Proposal(
+        run_id=str(REF.id),
+        version=1,
+        source="agent",
+        script=good_script(pre),
+        edit_plan=good_plan(pre),
+        seg_contexts=[],
+        transcript_ctx=TranscriptContext(steps=[], key_terms=[], drops=[]),
+        checks=[],
+        flags=[],
+        issues=[selected],
+    )
+    issues = fix_issues(proposal, {"instruction": "shorten it", "issue_ids": []}, pre.duration)
+    assert issues[0] == selected
+    assert issues[-1].where == "b1" and not issues[-1].structural
+
+
+def test_plan_patch_cannot_change_another_block_on_the_same_scene() -> None:
+    first = good_plan(clip()).entries[0].model_copy(update={"src": (0, 2)})
+    plan = EditPlan(entries=[first, first.model_copy(update={"src": (2, 4), "block_id": "b2"})])
+    seed = Attempt(n=0, draft=plan.model_dump(mode="json"), issues=[_issue("b1", "too short")], score=-1)
+    patch = PlanPatch.model_validate({"entries": [{"seg_id": "s1", "entry_index": 1, "action": "cut"}]})
+    result = run_node(
+        VIDEO_EDITOR_NODE,
+        _state(script=good_script(clip()), attempts_log={"video_editor": [seed]}),
+        _runtime(_Recorder(patch)),
+    )
+    assert result == plan
+
+
+def test_a_rewritten_line_goes_back_to_the_editor_before_the_old_clip_is_kept() -> None:
+    from app.agent.nodes.orchestrator import _edit_after_script
+
+    script = good_script(clip())
+    previous = script.model_dump(mode="json")
+    previous["blocks"][0]["text"] = "alpha beta extra"
+    same = script.model_dump(mode="json")
+    state = _state(
+        script=script,
+        edit_plan=good_plan(clip()),
+        seg_contexts=[fresh_segment()],
+        clip_seconds={"b1": 1.0},
+    )
+    rewritten = _edit_after_script(
+        state,
+        {
+            "attempts_log": {
+                "script_writer": [
+                    Attempt(n=1, draft=previous, issues=[], score=1.0),
+                    Attempt(n=2, draft=same, issues=[], score=1.0),
+                ]
+            }
+        },
+    )
+    unchanged = _edit_after_script(
+        state,
+        {
+            "attempts_log": {
+                "script_writer": [
+                    Attempt(n=1, draft=same, issues=[], score=1.0),
+                    Attempt(n=2, draft=same, issues=[], score=1.0),
+                ]
+            }
+        },
+    )
+    assert rewritten.goto == "video_editor"
+    assert unchanged.goto == "orchestrator"
+
+
+def test_renamed_script_block_rebuilds_incompatible_plan_and_cannot_render_silence() -> None:
+    from app.agent.nodes.orchestrator import _edit_after_script
+    from app.runs.checks import edl_covers_script
+    from app.runs.timeline import narrated_units
+
+    script = good_script(clip())
+    script.blocks[0].block_id = "b9"
+    plan = good_plan(clip())
+    assert not edl_covers_script(script, plan).passed
+    state = _state(script=script, edit_plan=plan, seg_contexts=[fresh_segment()])
+    command = _edit_after_script(state, {"attempts_log": {}})
+    assert command.goto == "video_editor"
+    assert isinstance(command.update, dict) and command.update["edit_plan"] is None
+    plan.entries[0].block_id = "b9"
+    assert edl_covers_script(script, plan).passed
+    units = narrated_units(plan.entries, state.seg_contexts, {"b9": 1}, 30)
+    assert [unit.audio for unit in units] == ["clip"]
+
+
+def test_all_cut_block_keeps_its_existing_plan_as_the_repair_draft() -> None:
+    from app.agent.nodes.orchestrator import _edit_after_script
+
+    plan = good_plan(clip())
+    plan.entries[0].action = "cut"
+    state = _state(script=good_script(clip()), edit_plan=plan, seg_contexts=[fresh_segment()])
+    command = _edit_after_script(state, {"attempts_log": {}})
+    assert command.goto == "video_editor"
+    assert isinstance(command.update, dict)
+    assert "edit_plan" not in command.update
+    seed = command.update["attempts_log"]["video_editor"][0]
+    assert seed.n == 0 and seed.draft == plan.model_dump(mode="json")
+
+
+def test_fix_allows_three_new_writer_attempts_beyond_its_seed() -> None:
+    pre = clip()
+    proposal = Proposal(
+        run_id=str(REF.id),
+        version=1,
+        source="agent",
+        script=good_script(pre),
+        edit_plan=good_plan(pre, seconds=1),
+        seg_contexts=[fresh_segment()],
+        transcript_ctx=TranscriptContext(steps=[], key_terms=[], drops=[]),
+        checks=[],
+        flags=[],
+    )
+    state = fix_state(
+        REF,
+        pre,
+        proposal,
+        [_issue("b1", "short")],
+        voice="ai",
+        fix_options=initial_state(REF, pre).fix_options,
+    )
+    bundle = Scripted(script=proposal.script, plan=proposal.edit_plan, p_yes=0.1)
+    _, raw = _run(bundle, state)
+    assert state.attempts_log["script_writer"][0].n == 0
+    assert len([a for a in raw["attempts_log"]["script_writer"] if a.n > 0]) == 3
 
 
 def test_best_attempt_wins_at_the_cap_not_the_last() -> None:
@@ -243,6 +465,53 @@ def test_reviewer_model_defaults_to_a_different_model_than_the_writer() -> None:
 
     settings = Settings.model_validate({"database_url_api": "postgresql://x", "jwt_secret": "x" * 32})
     assert settings.reviewer_model == "gpt-6-sol" != settings.openai_chat_model
+
+
+def test_fix_with_ai_judges_a_speed_up_as_the_viewers_draft() -> None:
+    from app.runs.checks import recheck
+
+    pre = clip()
+    script = good_script(pre)
+    plan = good_plan(pre, speed=1.5)
+    plan.entries[0].action = "speed"
+    options = FixOptions(slow_parts=False)
+    contexts = [fresh_segment()]
+    transcript = TranscriptContext(steps=[], key_terms=[], drops=[])
+    agent = recheck(
+        script, plan, contexts, transcript, pre.words, pre.segments, pre.duration, "ai", 2.0, options, "agent"
+    )
+    user = recheck(
+        script, plan, contexts, transcript, pre.words, pre.segments, pre.duration, "ai", 2.0, options, "user"
+    )
+    assert next(check for check in agent if check.name == "fix_options_respected").passed is False
+    assert next(check for check in user if check.name == "fix_options_respected").passed is True
+
+    proposal = Proposal(
+        run_id=str(REF.id),
+        version=1,
+        source="user",
+        script=script,
+        edit_plan=plan,
+        seg_contexts=contexts,
+        transcript_ctx=transcript,
+        checks=[],
+        flags=[],
+    )
+    state = fix_state(REF, pre, proposal, [_issue("b1", "shorten")], voice="ai", fix_options=options)
+    state = state.model_copy(update={"script": script, "edit_plan": plan, "stage": "edit"})
+    judged = _results(state, packet_for(state))
+    assert next(check for check in judged if check.name == "fix_options_respected").passed is True
+    proposed = initial_state(REF, pre, voice="ai", fix_options=options).model_copy(
+        update={
+            "script": script,
+            "edit_plan": plan,
+            "stage": "edit",
+            "seg_contexts": contexts,
+            "transcript_ctx": transcript,
+        }
+    )
+    again = _results(proposed, packet_for(proposed))
+    assert next(check for check in again if check.name == "fix_options_respected").passed is False
 
 
 def test_fix_seeds_the_chosen_node_with_the_current_draft_and_the_issues() -> None:

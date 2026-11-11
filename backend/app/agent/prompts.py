@@ -17,12 +17,19 @@ LIMITS), the key terms worth keeping, and any feedback from a previous attempt.
 
 Write the script as ordered blocks:
 
+- Copy seg_ids exactly from the seg_id fields, never the scene numbers. Copy exact source times in
+  seconds, not the rounded clock labels.
 - A block covers one or more consecutive scenes: seg_ids are those scenes, source_span runs from
   the first scene's start to the last scene's end. Start a new block where the step changes; a
   sentence that runs across a scene change belongs to the block where it starts. IDLE scenes are
   cut, so put them in a neighbouring block; they add no time.
 - Never summarise or describe the recording or the speaker: no "Introduces...", "Comments
   that...", "Explains...", "The speaker...", "This video...".
+- Serve the INTENT line at the top of the scenes: it says what this video is for and how it should
+  come across. Write what serves that purpose, not a description of the screen. If the recording
+  cannot serve the intent, say so in one short line instead of inventing.
+- A SUMMARY line may appear above the scenes. It says what the video shows as a whole: use it to
+  decide what matters in each block, never to write a recap of it.
 - Never repeat a phrase or a sentence, and never add filler to reach a length.
 - Feedback lists what a check rejected on the last attempt. Fix exactly that, keep the rest."""
 )
@@ -40,7 +47,7 @@ the landing page. The menu has Solutions, Products and Insights; let's open the 
 - Length is measured: a block's narration runs its word count divided by {voice_wps} words per
   second, and must land inside the band its scenes can play. Set target_min and target_max to the
   sums of the covered scenes' narration limits (LIMITS: narration a-b s) and est_dur to the word
-  count divided by {voice_wps}.
+  count divided by {voice_wps}. Code recomputes est_dur; this estimate cannot override timing checks.
 - Fill each band with real content from its scenes: what is on screen, what was done, what was
   said. Repeating yourself fails a check just like a short block. If a scene has too little to
   say, give it to a block with its neighbours."""
@@ -89,6 +96,8 @@ Your plan is what the renderer stitches, so it decides what the viewer sees and 
   so use it only where little is said.
 - With AI voice, each script block's narration plays over the kept entries that carry its
   block_id; the picture is trimmed toward the narration's length or holds its last frame.
+  When narration_s is included, those are the measured seconds of each spoken line. Fit the
+  picture to them.
 - Never cut a segment's must_keep span.
 
 Write the edit plan the renderer will cut with:
@@ -147,7 +156,22 @@ Describe the segment so an editor can shorten the recording without losing what 
 - screen_text: meaningful visible labels, button names, headings and values, exactly as shown. The
   narration may only name things listed here or spoken, so include every term a viewer would need.
   Leave out browser chrome (tabs, address bar, bookmarks), operating system UI and the screen
-  recorder's own controls: they are not part of what is being shown."""
+  recorder's own controls: they are not part of what is being shown.
+- Leave out anything about the recording session itself (starting or stopping sharing, recorder
+  controls or overlays, camera or mic indicators, browser or operating-system chrome); those are
+  not actions. This holds for label and actions too, not only screen_text.
+- Name an action only when the frames show it changing. If nothing changes, say so instead of
+  inventing one.
+- Write in English only.
+- The hints may carry a story of earlier scenes; continue from it, do not restate it."""
+
+VIDEO_SUMMARY = """You are the screen analyst for a screen-recording cleaner. You are given the maker's
+intent for the recording (possibly empty) and one compact line per scene: what it was, what the
+person did, and what they said.
+
+Write ONE or TWO sentences saying what this video shows as a whole and what it is for, in the
+maker's terms. Do not recap the scenes one by one. Do not mention the camera, the recording or the
+recorder. Invent nothing that the intent and the scene lines do not contain. Write in English only."""
 
 REVIEWER = (
     """You are the reviewer for a screen-recording cleaner. You judge one draft against the

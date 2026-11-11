@@ -15,6 +15,12 @@ const mock = vi.hoisted(() => ({
     playback_url: null as string | null,
     original_url: null as string | null,
     poster_url: null as string | null,
+    current_run: null as null | { run_id: string; status: string; stage: string | null },
+  },
+  run: {
+    isPending: false,
+    isError: false,
+    data: null as null | { intent: string | null },
   },
   voices: {
     isPending: true,
@@ -33,6 +39,7 @@ vi.mock("@/api/client", () => ({
     useQuery: (_method: string, path: string) => {
       if (path === "/voices") return mock.voices;
       if (path === "/videos/{video_id}/runs") return mock.runs;
+      if (path === "/runs/{run_id}") return mock.run;
       return { isPending: false, isError: false, data: mock.video };
     },
     useMutation: () => ({ mutate: mock.mutate, isPending: false, isError: false }),
@@ -69,11 +76,13 @@ describe("VideoScreen start run", () => {
       height: 1080,
       playback_url: null,
       original_url: null,
+      current_run: null,
     });
     mock.voices.isPending = true;
     mock.voices.isError = false;
     mock.voices.data = null;
     mock.runs = { isPending: false, isError: false, data: [] };
+    mock.run = { isPending: false, isError: false, data: null };
   });
 
   it("shows the clean panel and explains the review switch", () => {
@@ -233,6 +242,32 @@ describe("VideoScreen start run", () => {
     expect(play).toHaveBeenCalledTimes(2);
     unmount();
     vi.restoreAllMocks();
+  });
+
+  it("sends the typed intent with the run request", () => {
+    renderScreen();
+    fireEvent.change(screen.getByLabelText("What is this video for?"), {
+      target: { value: "  A quick demo for the sales team.  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clean this video" }));
+
+    expect(mock.mutate.mock.calls[0][0].body.intent).toBe("A quick demo for the sales team.");
+  });
+
+  it("prefills the intent from the video's current run and posts it again", () => {
+    mock.video.current_run = { run_id: "r1", status: "failed", stage: null };
+    mock.run = {
+      isPending: false,
+      isError: false,
+      data: { intent: "Onboard new teammates fast." },
+    };
+    renderScreen();
+
+    expect(screen.getByLabelText("What is this video for?")).toHaveValue(
+      "Onboard new teammates fast.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clean this video" }));
+    expect(mock.mutate.mock.calls[0][0].body.intent).toBe("Onboard new teammates fast.");
   });
 
   it("sends no voice_id for my voice", () => {

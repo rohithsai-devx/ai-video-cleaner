@@ -1,4 +1,4 @@
-"""Apply docs/design/sql/NN_*.sql (except *_tests.sql) in order, as the admin role.
+"""Apply backend/migrations/NN_*.sql (except *_tests.sql) in order, as the admin role.
 
 Migrations only: DATABASE_URL_ADMIN is never used by the app. Applied files are recorded in
 migrations.schema_migrations (outside `public`, so app roles have no access and the RLS guard is unaffected).
@@ -18,7 +18,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 BACKEND = Path(__file__).resolve().parent.parent
-SQL_DIR = BACKEND.parent / "docs" / "design" / "sql"
+SQL_DIR = BACKEND / "migrations"
 MIGRATION_RE = re.compile(r"^\d{2}_.+\.sql$")
 # Roles are cluster-wide, so a second database in the same cluster (a fresh dev db, check_db's throwaway db)
 # finds them already there. Guard bare `create role` statements so they are skipped when the role exists.

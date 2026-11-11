@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from scripts.migrate import apply_migrations, drop_database, load_dotenv, recreate_database, with_dbname
 
 REPO = Path(__file__).resolve().parents[3]
-SQL_DIR = REPO / "docs" / "design" / "sql"
+SQL_DIR = REPO / "backend" / "migrations"
 
 
 def _copy_migrations(destination: Path, through: int) -> Path:

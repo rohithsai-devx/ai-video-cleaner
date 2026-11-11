@@ -7,9 +7,8 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from app.contracts.agent_loop import Issue
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import CheckResult, FixOptions, PreprocessResult, Proposal, Word
+from app.contracts.pipeline import CheckResult, FixOptions, Issue, PreprocessResult, Proposal, Word
 from app.pipeline import media
 from app.pipeline.engines import AgentOutput
 from app.runs.checks import FIX_OPTIONS_RESPECTED
@@ -113,8 +112,9 @@ class FixtureEngines:
         *,
         voice: VoiceMode = "original",
         fix_options: FixOptions | None = None,
+        voice_id: str | None = None,
     ) -> AgentOutput:
-        del voice
+        del voice, voice_id
         return _proposal_for_options(fix_options or FixOptions())
 
     async def fix(
@@ -126,9 +126,10 @@ class FixtureEngines:
         *,
         voice: VoiceMode = "original",
         fix_options: FixOptions | None = None,
+        voice_id: str | None = None,
     ) -> AgentOutput:
         """Fix with AI stand-in: records the issues and returns the stored draft (it passes the checks)."""
-        del pre, voice, fix_options
+        del pre, voice, fix_options, voice_id
         self.fixed.append(issues)
         if self.fix_error is not None:
             raise self.fix_error

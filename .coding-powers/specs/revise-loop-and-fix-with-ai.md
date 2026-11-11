@@ -47,7 +47,7 @@ when reviewing it; quality across rounds is not monotonic.
 
 ## Design (decided)
 
-### 1. Data — Pydantic, `backend/app/contracts/agent_loop.py`
+### 1. Data — Pydantic, `backend/app/contracts/pipeline.py`
 
 ```python
 class Issue(BaseModel):
@@ -102,8 +102,10 @@ def run_node(spec, state, runtime) -> BaseModel:
   the items you change; everything else stays exactly as it is." No pressure or attempt-count wording.
 - **Changed-items-only output + code merge**: passing items cannot regress because the model never
   returns them. Patch shapes: `script_writer` → `{blocks: [{block_id, text}]}`; `video_editor` →
-  `{entries: [{seg_id, action, speed, block_id, reasoning}]}`; `transcript_context` →
+  `{entries: [{entry_index?, seg_id, action, speed?, block_id?, reasoning?, src?}]}`; `transcript_context` →
   `{steps?, drops?, key_terms?}` (replace the listed lists); `spot_writer` uses the full schema.
+  An editor patch may extend a trimmed source span within its original scene; code rejects
+  source spans outside that scene.
 - **Nodes on the runner:** `script_writer`, `video_editor`, `transcript_context`, `spot_writer`.
   `vlm_context` keeps its per-segment call (no check targets it) but uses the same message shape.
   Node functions become `return {"script": run_node(SCRIPT_WRITER, state, runtime)}`.

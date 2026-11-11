@@ -155,6 +155,9 @@ export interface paths {
         /**
          * Preview Draft
          * @description Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths.
+         *
+         *     The reply also carries the review issues a save of this draft would store, so the cards can
+         *     follow the draft instead of the saved version. Nothing is written and no voice is made.
          */
         post: operations["preview_draft_runs__run_id__preview_post"];
         delete?: never;
@@ -697,6 +700,19 @@ export interface components {
             url: string;
         };
         /**
+         * PreviewDraft
+         * @description POST /runs/{id}/preview reply: the draft's dry-run plan plus its would-be review issues.
+         *
+         *     ``issues`` are the cards a save of this draft would store (same checks, same ids), so the
+         *     review screen can show the draft's problems before it is saved. Empty when it passes.
+         */
+        PreviewDraft: {
+            /** Issues */
+            issues?: components["schemas"]["Issue"][];
+            /** Units */
+            units: components["schemas"]["PreviewUnit"][];
+        };
+        /**
          * PreviewPiece
          * @description One source span of the picture at ``speed``, then its last frame held for ``freeze_s``.
          */
@@ -862,6 +878,8 @@ export interface components {
             flags: string[];
             /** Id */
             id: string;
+            /** Intent */
+            intent?: string | null;
             /**
              * Mode
              * @enum {string}
@@ -876,6 +894,8 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "preprocessing" | "agent_running" | "awaiting_review" | "approved" | "postprocessing" | "done" | "failed" | "cancelled" | "fixing";
+            /** Summary */
+            summary?: string | null;
             /** Video Id */
             video_id: string;
             /**
@@ -889,6 +909,11 @@ export interface components {
         /** RunCreate */
         RunCreate: {
             fix_options?: components["schemas"]["FixOptions"];
+            /**
+             * Intent
+             * @description What this video is for, in the maker's words.
+             */
+            intent?: string | null;
             /**
              * Mode
              * @enum {string}
@@ -1631,7 +1656,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PreviewUnit"][];
+                    "application/json": components["schemas"]["PreviewDraft"];
                 };
             };
             /** @description Validation Error */

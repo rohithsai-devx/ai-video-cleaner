@@ -73,6 +73,22 @@ async def test_start_queues_run_and_enqueues_pre_cpu(
     assert body["current_run"]["run_id"] == str(ref.id)
 
 
+async def test_the_run_row_round_trips_its_summary(api: httpx.AsyncClient, storage: FakeStorage) -> None:
+    """The agent stage writes runs.summary; both readers of the row carry it back."""
+    h = await _user(api)
+    video = await _uploaded_video(api, h, storage)
+    ref = await _start(_uid(h), UUID(video["id"]))
+    assert ref.summary is None  # nothing stored until the agent stage writes it
+
+    summary = "A tour of the dashboard ending with the report export."
+    async with worker_tx(video["workspace_id"]) as w:  # what _save_agent_output writes
+        await w.execute("update runs set summary = %s where id = %s", (summary, ref.id))
+        loaded = await lifecycle.load(w, ref.id)
+        current = await lifecycle.get(w, ref.id)
+    assert loaded is not None and loaded.summary == summary
+    assert current is not None and current.summary == summary
+
+
 async def test_start_refuses_a_video_without_an_upload(api: httpx.AsyncClient) -> None:
     h = await _user(api)
     vid = UUID((await api.post("/videos", json={"title": "x"}, headers=h)).json()["video_id"])

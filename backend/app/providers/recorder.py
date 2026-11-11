@@ -16,9 +16,18 @@ async def _insert(url: str, row: CallLog) -> None:
     async with await db.connect_as(url, db.WORKER_ROLE) as conn, conn.transaction():
         await conn.execute("select set_config('app.workspace_id', %s, true)", (row.workspace_id,))
         await conn.execute(
-            "insert into provider_calls (workspace_id, run_id, stage, provider, model, ok, latency_ms)"
-            " values (%s, %s, %s, %s, %s, %s, %s)",
-            (row.workspace_id, row.run_id, row.stage, row.provider, row.model, row.ok, row.latency_ms),
+            "insert into provider_calls (workspace_id, run_id, stage, provider, model, ok, latency_ms, error)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                row.workspace_id,
+                row.run_id,
+                row.stage,
+                row.provider,
+                row.model,
+                row.ok,
+                row.latency_ms,
+                row.error,
+            ),
         )
 
 

@@ -194,7 +194,10 @@ test("AI voice plays its clip over a muted video; My voice switches to the origi
     }
     await fulfillJson(route, view);
   });
-  await page.route(`**/api/runs/${RUN_ID}/preview`, (route) => fulfillJson(route, preview.units));
+  // POST /runs/{id}/preview answers with the draft plan and the draft's issues.
+  await page.route(`**/api/runs/${RUN_ID}/preview`, (route) =>
+    fulfillJson(route, { units: preview.units, issues: [] }),
+  );
   await page.route("**/fixture/*.wav", (route) =>
     route.fulfill({ status: 200, contentType: "audio/wav", body: "" }),
   );
@@ -259,88 +262,102 @@ test("a failed voice retry is polled until its new clip is ready", async ({ page
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
 });
 
-test("an issue card seeks, Fix with AI shows progress and lands on the new version with Undo", async ({
-  page,
-}) => {
-  const { run } = await openReview(page);
-  const issue = {
-    issue_id: "iss-e2e-1",
-    where: "block:b-e2e",
-    span: [10.04, 24.2],
-    problem: "The narration runs 3.14159 s past this screen.",
-    evidence: "est_dur=9.83",
-    fix: "Shorten the line.",
-    source: "check",
-    check: "narration_fits_window",
-    structural: false,
-  };
-  const before = structuredClone(demo);
-  before.proposal.run_id = RUN_ID;
-  before.proposal.issues = [issue as components["schemas"]["Issue"]];
-  const after = structuredClone(before);
-  after.proposal.version = before.proposal.version + 1;
-  after.proposal.issues = [];
-  let landed = false;
-  let fixBody: unknown = null;
+for (const action of ["card", "instruction"] as const) {
+  test(`an issue seeks, fixes through ${action}, and lands on the new version with Undo`, async ({
+    page,
+  }) => {
+    const { run } = await openReview(page);
+    const issue = {
+      issue_id: "iss-e2e-1",
+      where: "block:b-e2e",
+      span: [10.04, 24.2],
+      problem: "The narration runs 3.14159 s past this screen.",
+      evidence: "est_dur=9.83",
+      fix: "Shorten the line.",
+      source: "check",
+      check: "narration_fits_window",
+      structural: false,
+    };
+    const before = structuredClone(demo);
+    before.proposal.run_id = RUN_ID;
+    before.proposal.issues = [issue as components["schemas"]["Issue"]];
+    before.spots = [];
+    const after = structuredClone(before);
+    after.proposal.version = before.proposal.version + 1;
+    after.proposal.issues = [];
+    let landed = false;
+    let fixBody: unknown = null;
 
-  await page.route(`**/api/runs/${RUN_ID}/proposal`, (route) =>
-    fulfillJson(route, landed ? after : before),
-  );
-  await page.route(`**/api/runs/${RUN_ID}/fix`, async (route) => {
-    fixBody = route.request().postDataJSON();
-    run.status = "fixing";
-    await fulfillJson(route, {}, 202);
-  });
-  await page.route(`**/api/runs/${RUN_ID}`, async (route) => {
-    if (run.status === "fixing") {
+    await page.route(`**/api/runs/${RUN_ID}/proposal`, (route) =>
+      fulfillJson(route, landed ? after : before),
+    );
+    await page.route(`**/api/runs/${RUN_ID}/fix`, async (route) => {
+      fixBody = route.request().postDataJSON();
+      run.status = "fixing";
+      await fulfillJson(route, {}, 202);
+    });
+    await page.route(`**/api/runs/${RUN_ID}`, async (route) => {
+      if (run.status === "fixing") {
+        await fulfillJson(route, run);
+        run.status = "awaiting_review";
+        landed = true;
+        return;
+      }
       await fulfillJson(route, run);
-      run.status = "awaiting_review";
-      landed = true;
-      return;
+    });
+    await page.reload();
+    await expect(page.getByText("Post-upload review demo")).toBeVisible();
+
+    const cards = page.getByRole("region", { name: "Problems to fix" });
+    await expect(cards).toContainText("0:10-0:24");
+    await expect(cards).toContainText("The narration runs 3.1 s past this screen.");
+    await expect(cards).not.toContainText("iss-e2e-1");
+    await expect(cards).not.toContainText("narration_fits_window");
+    await expect(page.getByRole("button", { name: "Render video" })).toBeDisabled();
+    await expect(
+      page.getByText("1 problem blocks rendering. Fix them from the cards"),
+    ).toBeVisible();
+
+    await cards.getByRole("button", { name: /^0:10-0:24/ }).click();
+    await expect(page.getByText(/^0:10$/).first()).toBeVisible();
+
+    await expect(page.getByText("Nothing needs you.")).toHaveCount(0);
+    if (action === "instruction") {
+      await cards.getByLabel("Tell the AI what to change (optional)").fill("shorten it");
+      await cards.getByRole("button", { name: "Send to AI" }).click();
+    } else {
+      await cards.getByRole("button", { name: "Fix with AI: 0:10-0:24" }).click();
     }
-    await fulfillJson(route, run);
-  });
-  await page.reload();
-  await expect(page.getByText("Post-upload review demo")).toBeVisible();
+    await expect(page.getByText("Fixing… The preview keeps playing this version.")).toBeVisible();
+    expect(fixBody).toMatchObject({
+      base_version: before.proposal.version,
+      issue_ids: ["iss-e2e-1"],
+      ...(action === "instruction" ? { instruction: "shorten it" } : {}),
+    });
 
-  const cards = page.getByRole("region", { name: "Problems to fix" });
-  await expect(cards).toContainText("0:10-0:24");
-  await expect(cards).toContainText("The narration runs 3.1 s past this screen.");
-  await expect(cards).not.toContainText("iss-e2e-1");
-  await expect(cards).not.toContainText("narration_fits_window");
-  await expect(page.getByRole("button", { name: "Render video" })).toBeDisabled();
-  await expect(page.getByText("1 problem blocks rendering. Fix them from the cards")).toBeVisible();
+    await expect(page.getByText(`Fixed by AI as version ${after.proposal.version}.`)).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+    await expect(
+      page.getByText(`Version ${after.proposal.version}`, { exact: true }),
+    ).toBeVisible();
 
-  await cards.getByRole("button", { name: /^0:10-0:24/ }).click();
-  await expect(page.getByText(/^0:10$/).first()).toBeVisible();
-
-  await cards.getByRole("button", { name: "Fix with AI: 0:10-0:24" }).click();
-  await expect(page.getByText("Fixing… The preview keeps playing this version.")).toBeVisible();
-  expect(fixBody).toMatchObject({
-    base_version: before.proposal.version,
-    issue_ids: ["iss-e2e-1"],
+    // Undo restores the base version server-side (a fix changes fields a hand edit may not).
+    let restoreBody: unknown = null;
+    const restored = structuredClone(before);
+    restored.proposal.version = after.proposal.version + 1;
+    await page.route(`**/api/runs/${RUN_ID}/proposal/restore`, async (route) => {
+      restoreBody = route.request().postDataJSON();
+      await fulfillJson(route, restored);
+    });
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(
+      page.getByText(`Went back. Saved as version ${restored.proposal.version}.`),
+    ).toBeVisible();
+    expect(restoreBody).toEqual({
+      base_version: after.proposal.version,
+      version: before.proposal.version,
+    });
   });
-
-  await expect(page.getByText(`Fixed by AI as version ${after.proposal.version}.`)).toBeVisible({
-    timeout: 10_000,
-  });
-  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
-  await expect(page.getByText(`Version ${after.proposal.version}`, { exact: true })).toBeVisible();
-
-  // Undo restores the base version server-side (a fix changes fields a hand edit may not).
-  let restoreBody: unknown = null;
-  const restored = structuredClone(before);
-  restored.proposal.version = after.proposal.version + 1;
-  await page.route(`**/api/runs/${RUN_ID}/proposal/restore`, async (route) => {
-    restoreBody = route.request().postDataJSON();
-    await fulfillJson(route, restored);
-  });
-  await page.getByRole("button", { name: "Undo" }).click();
-  await expect(
-    page.getByText(`Went back. Saved as version ${restored.proposal.version}.`),
-  ).toBeVisible();
-  expect(restoreBody).toEqual({
-    base_version: after.proposal.version,
-    version: before.proposal.version,
-  });
-});
+}

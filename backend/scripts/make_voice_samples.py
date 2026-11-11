@@ -1,8 +1,11 @@
 """Generate static OpenAI voice previews; requires OPENAI_API_KEY and the ffmpeg CLI."""
 
 import subprocess
+import sys
 from pathlib import Path
 from shutil import which
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.providers.bundle import Call, build
 from app.shared.config import VOICES, get_settings

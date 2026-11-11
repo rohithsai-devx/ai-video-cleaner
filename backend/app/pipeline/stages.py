@@ -26,13 +26,12 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from app.contracts.agent_loop import Issue
 from app.contracts.enums import RunStatus, VoiceMode
 from app.contracts.events import RunDoneEvent, RunFailedEvent, RunProposalReadyEvent
-from app.contracts.pipeline import FixOptions, PreprocessResult, Proposal
+from app.contracts.pipeline import FixOptions, Issue, PreprocessResult, Proposal
 from app.pipeline.engines import AgentOutput, Engines
 from app.pipeline.media import RecordingTooLong
-from app.providers.errors import ProviderError
+from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError
 from app.runs import lifecycle, review
 from app.runs.lifecycle import Event, Lost, RunRef
 from app.shared.config import get_settings
@@ -43,8 +42,8 @@ log = logging.getLogger(__name__)
 
 _STEP_BY_QUEUE = {"pre-cpu": "1", "agent": "3", "post-io": "4"}
 _PROVIDER_MESSAGES = {
-    True: "The AI service didn't answer in time. Trying again usually works.",
-    False: "This step needs a service that isn't set up yet.",
+    True: "The AI service couldn't complete this request. Trying again may help.",
+    False: "The AI service rejected this request. Your recording is safe.",
 }
 _MEDIA_MESSAGE = "We couldn't read this recording's video or audio."
 _TOO_LONG_MESSAGE = "This recording is too long to clean."
@@ -83,7 +82,7 @@ async def handle(task: Task, engines: Engines, storage: GcsStorage) -> list[Even
         if task.queue == "post-io":
             return await _postprocess(task, engines, storage)
         if task.queue == "agent" and task.stage == "fix":
-            return await _fix(task, engines)
+            return await _fix(task, engines, storage)
         if task.queue == "agent":
             return await _agent(task, engines)
         log.info("no pipeline stage for queue %s (task %s)", task.queue, task.task_id)
@@ -143,7 +142,10 @@ async def _fail(task: Task, exc: Exception) -> list[Event]:
     if step is None:
         log.error("cannot map failure queue %s to a user step", task.queue)
         return []
-    if isinstance(exc, ProviderError):
+    cause = exc.last_error if isinstance(exc, NodeRetriesExhausted) else exc
+    if isinstance(cause, InvalidResponse):
+        message = "The AI returned an unusable response. Try again."
+    elif isinstance(exc, ProviderError):
         message = _PROVIDER_MESSAGES[exc.retryable]
     elif isinstance(exc, MediaStageError):
         message = _TOO_LONG_MESSAGE if exc.too_long else _MEDIA_MESSAGE
@@ -258,9 +260,10 @@ async def _agent(task: Task, engines: Engines) -> list[Event]:
             return []
         pre = await _pre_result(conn, run.id)
         voice = await _voice(conn, run.id)
+        voice_id = await _voice_id(conn, run.id)
         fix_options = await _fix_options(conn, run.id)
 
-    out = await engines.propose(run, pre, voice=voice, fix_options=fix_options)
+    out = await engines.propose(run, pre, voice=voice, fix_options=fix_options, voice_id=voice_id)
 
     async with worker_tx(task.workspace_id) as conn:
         run = await _still(conn, task, "agent_running")
@@ -294,7 +297,11 @@ async def _save_agent_output(
         ),
     )
     flags = list(out.flags)
-    await conn.execute("update runs set flags = %s where id = %s", (Jsonb(flags), run.id))
+    # Same transaction as the proposal: the summary is part of what this stage produced, and a
+    # replayed task re-seeds it from this row, so it is never paid for twice.
+    await conn.execute(
+        "update runs set flags = %s, summary = %s where id = %s", (Jsonb(flags), out.summary, run.id)
+    )
     approved = run.mode == "auto" and out.accepted and not out.spots
     events: list[Event] = [
         ("run.proposal_ready", RunProposalReadyEvent(version=1, flags=flags, auto_approved=approved))
@@ -311,7 +318,7 @@ async def _save_agent_output(
 _FIX_FAILED = "Fix with AI couldn't improve this version, so nothing changed. You can try again."
 
 
-async def _fix(task: Task, engines: Engines) -> list[Event]:
+async def _fix(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]:
     """Fix with AI: fixing -> awaiting_review with version n+1, or n unchanged.
 
     Same three beats as the agent stage: read in one transaction, run the graph with no connection
@@ -330,11 +337,14 @@ async def _fix(task: Task, engines: Engines) -> list[Event]:
         base = latest[1]
         pre = await _pre_result(conn, run.id)
         voice = await _voice(conn, run.id)
+        voice_id = await _voice_id(conn, run.id)
         fix_options = await _fix_options(conn, run.id)
     issues: list[Issue] = []
     try:
         issues = review.fix_issues(base, task.payload, pre.duration)
-        out = await engines.fix(run, pre, base, issues, voice=voice, fix_options=fix_options)
+        out = await engines.fix(
+            run, pre, base, issues, voice=voice, fix_options=fix_options, voice_id=voice_id
+        )
         failure = None
     except ProviderError as exc:
         if not exc.retryable:
@@ -348,7 +358,7 @@ async def _fix(task: Task, engines: Engines) -> list[Event]:
         if run is None:
             return []
         if out is not None and failure is None:
-            saved = await review.save_fix(conn, run, base, out, issues)
+            saved = await review.save_fix(conn, run, base, out, issues, storage=storage)
             if saved is not None:
                 events = await lifecycle.advance(conn, run, "awaiting_review", stage="review")
                 if voice == "ai":

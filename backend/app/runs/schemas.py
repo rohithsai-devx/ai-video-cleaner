@@ -12,6 +12,7 @@ from app.contracts.pipeline import (
     Chapter,
     EditPlan,
     FixOptions,
+    Issue,
     Proposal,
     Script,
     ScriptLine,
@@ -52,6 +53,9 @@ class RunCreate(BaseModel):
     mode: RunMode
     voice: VoiceMode
     voice_id: str | None = Field(default=None, min_length=1)
+    intent: str | None = Field(
+        default=None, max_length=1000, description="What this video is for, in the maker's words."
+    )
     fix_options: FixOptions = Field(default_factory=FixOptions)
 
     @model_validator(mode="after")
@@ -71,6 +75,8 @@ class Run(BaseModel):
     mode: RunMode
     voice: VoiceMode
     voice_id: str | None = None
+    intent: str | None = None  # what this video is for, in the maker's words; null when not given
+    summary: str | None = None  # what the video shows as a whole; null until the agent stage writes it
     fix_options: FixOptions = Field(default_factory=FixOptions)
     status: RunStatus
     stage: str | None = None
@@ -149,6 +155,17 @@ class PreviewRequest(BaseModel):
     script: Script
     edit_plan: EditPlan
     seg_contexts: list[SegContext]
+
+
+class PreviewDraft(BaseModel):
+    """POST /runs/{id}/preview reply: the draft's dry-run plan plus its would-be review issues.
+
+    ``issues`` are the cards a save of this draft would store (same checks, same ids), so the
+    review screen can show the draft's problems before it is saved. Empty when it passes.
+    """
+
+    units: list[PreviewUnit]
+    issues: list[Issue] = Field(default_factory=list)
 
 
 class FixRequest(BaseModel):

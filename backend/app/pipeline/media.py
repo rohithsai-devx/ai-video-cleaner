@@ -24,7 +24,7 @@ from app.pipeline.segment import segment
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
 from app.runs.timeline import Unit, plan_render
-from app.runs.voice_clips import ClipRef, clip_uri, failure_marker, read_clip, sidecar
+from app.runs.voice_clips import ClipRef, clip_uri, failure_marker, read_clip, resolve_voice, sidecar
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.storage import GcsStorage
 
@@ -173,6 +173,24 @@ def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
                 samples.byteswap()
             peaks.append(max(abs(value) for value in samples) / 32768.0)
     return {"rate": rate, "peaks": peaks}
+
+
+def speak_block(
+    storage: GcsStorage, run_id: UUID, voice_id: str | None, speaker: Speaker, text: str
+) -> float:
+    """Store one AI line and return its measured seconds. A sidecar already there is the same clip.
+
+    The wav is written first and the duration sidecar last, the same order as ``ensure_clips``.
+    """
+    voice = resolve_voice(voice_id)
+    uri = clip_uri(storage, run_id, voice, text)
+    side = sidecar(uri)
+    if storage.exists_sync(side):
+        return float(json.loads(storage.download_bytes(side))["duration_s"])
+    wav, duration = speaker(text)
+    storage.put_bytes(uri, wav, "audio/wav")
+    storage.put_bytes(side, json.dumps({"duration_s": duration}).encode(), "application/json")
+    return duration
 
 
 async def ensure_clips(

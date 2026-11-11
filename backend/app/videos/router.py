@@ -240,6 +240,22 @@ async def _estimate_run_seconds(conn: Conn, workspace_id: UUID, duration_s: floa
     if duration_s is None:
         return None
 
+    # Rate bounds for the estimate sample. started_at/finished_at measure wall-clock
+    # life-cycle time, which includes time a run sat idle (e.g. paused overnight at
+    # review, or queued before a worker existed), so a single poisoned run can dwarf
+    # the true pipeline speed. We cannot measure actual work time instead: per-stage
+    # timings are not stored anywhere (run_transitions holds only the transition
+    # matrix, no timestamps), so the sample is filtered.
+    # Observed rates in one real workspace: 1720.7 (paused overnight), 117.3 (29.5 min
+    # queued on a 15.1 s recording), 9.2 (a normal run). The gap is wide, so the bound
+    # sits between them rather than at the edge of the junk:
+    # - rate > 30 (30 s of wall clock per second of video) means the run was idle for
+    #   most of its life, not slow.
+    # - rate < 0.2 (a run that finished in a fraction of its own length) did no real
+    #   work; e2e/fixture runs land around 0.0005.
+    # A single real sample is enough: it is the speed this workspace actually achieves.
+    rate_min = 0.2
+    rate_max = 30.0
     cur = await conn.execute(
         "with recent as ("
         " select r.started_at, r.finished_at, source.duration_s"
@@ -263,7 +279,14 @@ async def _estimate_run_seconds(conn: Conn, workspace_id: UUID, duration_s: floa
             continue
         elapsed_s = (finished_at - started_at).total_seconds()
         if elapsed_s >= 0:
-            rates.append(elapsed_s / float(source_duration))
+            rate = elapsed_s / float(source_duration)
+            if rate_min <= rate <= rate_max:
+                rates.append(rate)
     if not rates:
         return None
-    return math.ceil(float(duration_s) * median(rates))
+    estimate_s = math.ceil(float(duration_s) * median(rates))
+    # Even after filtering, refuse to show an implausible value: never predict
+    # more than 60x the recording length plus 300 s of slack.
+    if estimate_s > 60 * float(duration_s) + 300:
+        return None
+    return estimate_s

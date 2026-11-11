@@ -5,19 +5,23 @@ from collections.abc import Callable
 from typing import Any
 
 from langgraph.runtime import Runtime
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent.state import Ctx, make_call
-from app.contracts.agent_loop import Attempt, Issue
+from app.agent.state import Bundle, Ctx, make_call
 from app.contracts.pipeline import (
     AgentState,
+    Attempt,
     BlockPatch,
     Drop,
     EditPlan,
+    Issue,
     Script,
+    Span,
     Step,
     TranscriptContext,
 )
+from app.providers.bundle import Call
+from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError
 
 RETRY_PATCH = (
     "These issues are still open. Fix each one using the scene evidence. Return only the items you "
@@ -53,6 +57,11 @@ def open_issues(log: list[Attempt]) -> list[Issue]:
 
 
 def render_retry(draft: dict[str, Any], issues: list[Issue], *, full: bool) -> str:
+    if "entries" in draft:
+        draft = {
+            **draft,
+            "entries": [{**entry, "entry_index": i} for i, entry in enumerate(draft["entries"])],
+        }
     body = {
         "current_draft": draft,
         "open_issues": [
@@ -83,26 +92,91 @@ def messages_for(spec: NodeSpec, state: AgentState) -> tuple[list[dict[str, str]
 def run_node(spec: NodeSpec, state: AgentState, runtime: Runtime[Ctx]) -> BaseModel:
     messages, schema, is_patch = messages_for(spec, state)
     call = make_call(runtime.context.workspace_id, state.run_id, spec.name)
-    out = runtime.context.bundle.complete(call, messages, schema)
+
+    def complete(error: InvalidResponse | None) -> BaseModel:
+        current = (
+            messages
+            if error is None
+            else [*messages, {"role": "user", "content": repair_feedback(error, schema.__name__)}]
+        )
+        out = runtime.context.bundle.complete(call, current, schema)
+        return _merge_response(spec, state, out, is_patch)
+
+    return call_with_repair(call.stage, complete, runtime.context.max_attempts)
+
+
+def _merge_response(spec: NodeSpec, state: AgentState, out: BaseModel, is_patch: bool) -> BaseModel:
     if not is_patch:
         return out
     draft = spec.schema_.model_validate(state.attempts_log[spec.name][-1].draft)
     affected = {issue.where for issue in open_issues(state.attempts_log[spec.name])}
     if isinstance(draft, Script) and isinstance(out, ScriptPatch):
-        out = out.model_copy(update={"blocks": [block for block in out.blocks if block.block_id in affected]})
-    elif isinstance(draft, EditPlan) and isinstance(out, PlanPatch):
-        allowed = {
-            entry.seg_id for entry in draft.entries if entry.seg_id in affected or entry.block_id in affected
+        # A reviewer issue names the block or one of its scenes (where is a seg_id).
+        block_ids = {
+            block.block_id
+            for block in draft.blocks
+            if block.block_id in affected or any(seg_id in affected for seg_id in block.seg_ids)
         }
-        if state.script is not None:
-            allowed.update(
-                seg_id
-                for block in state.script.blocks
-                if block.block_id in affected
-                for seg_id in block.seg_ids
-            )
-        out = out.model_copy(update={"entries": [entry for entry in out.entries if entry.seg_id in allowed]})
+        out = out.model_copy(
+            update={"blocks": [block for block in out.blocks if block.block_id in block_ids]}
+        )
+    elif isinstance(draft, EditPlan) and isinstance(out, PlanPatch):
+        mapped = {
+            seg_id
+            for block in ([] if state.script is None else state.script.blocks)
+            if block.block_id in affected
+            for seg_id in block.seg_ids
+        }
+        changes = _plan_changes(draft, out)
+        out = out.model_copy(
+            update={
+                "entries": [
+                    change
+                    for i, change in changes.items()
+                    if draft.entries[i].seg_id in affected
+                    or draft.entries[i].block_id in affected
+                    or (draft.entries[i].block_id is None and draft.entries[i].seg_id in mapped)
+                ]
+            }
+        )
     return spec.merge(draft, out)
+
+
+def complete_with_repair[T: BaseModel](
+    bundle: Bundle, call: Call, messages: list[dict[str, str]], schema: type[T], max_attempts: int
+) -> T:
+    def complete(error: InvalidResponse | None) -> T:
+        current = (
+            messages
+            if error is None
+            else [*messages, {"role": "user", "content": repair_feedback(error, schema.__name__)}]
+        )
+        return bundle.complete(call, current, schema)
+
+    return call_with_repair(call.stage, complete, max_attempts)
+
+
+def repair_feedback(error: InvalidResponse, schema: str) -> str:
+    return (
+        f"Your previous response could not be read as {schema}.\n"
+        f"Previous response:\n{error.content}\nValidation errors:\n{error.feedback}\n"
+        "Return a corrected response matching the requested schema."
+    )
+
+
+def call_with_repair[T](node: str, operation: Callable[[InvalidResponse | None], T], max_attempts: int) -> T:
+    repair = None
+    for attempt in range(max_attempts):
+        try:
+            return operation(repair)
+        except ProviderError as exc:
+            if not exc.retryable:
+                raise
+            if attempt == max_attempts - 1:
+                raise NodeRetriesExhausted(node, max_attempts, exc) from exc
+            if isinstance(exc, InvalidResponse):
+                repair = exc
+    raise ValueError("max_attempts must be positive")
 
 
 # ---------- patch shapes and merges ----------
@@ -114,6 +188,12 @@ class ScriptPatch(BaseModel):
 
 class EntryChange(BaseModel):
     seg_id: str
+    entry_index: int | None = Field(
+        default=None,
+        ge=0,
+        description="The exact entry_index in current_draft, required when a scene has multiple entries.",
+    )
+    src: Span | None = None
     action: str
     speed: float = 1.0
     block_id: str | None = None
@@ -145,16 +225,37 @@ def merge_script(draft: BaseModel, patch: BaseModel) -> BaseModel:
     return draft.model_copy(update={"blocks": blocks})
 
 
+def _plan_changes(draft: EditPlan, patch: PlanPatch) -> dict[int, EntryChange]:
+    changes: dict[int, EntryChange] = {}
+    for change in patch.entries:
+        matches = [i for i, entry in enumerate(draft.entries) if entry.seg_id == change.seg_id]
+        index = change.entry_index
+        if index is None and len(matches) == 1:
+            index = matches[0]
+        if index not in matches or index in changes:
+            raise InvalidResponse(
+                "Each change must identify one existing entry_index from current_draft with its matching "
+                "seg_id. Split scenes have multiple entries; use the exact entry_index. "
+                "Do not target an entry twice.",
+                patch.model_dump_json(),
+            )
+        assert index is not None
+        changes[index] = change
+    return changes
+
+
 def merge_plan(draft: BaseModel, patch: BaseModel) -> BaseModel:
     assert isinstance(draft, EditPlan) and isinstance(patch, PlanPatch)
-    changes = {change.seg_id: change for change in patch.entries}
+    changes = _plan_changes(draft, patch)
     entries = []
-    for entry in draft.entries:
-        change = changes.pop(entry.seg_id, None)
+    for i, entry in enumerate(draft.entries):
+        change = changes.get(i)
         if change is None or change.action not in ("keep", "cut", "speed"):
             entries.append(entry)
             continue
         update: dict[str, Any] = {"action": change.action, "speed": change.speed}
+        if change.src is not None:
+            update["src"] = change.src
         if change.block_id is not None:
             update["block_id"] = change.block_id
         if change.reasoning:

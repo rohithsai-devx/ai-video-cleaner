@@ -31,7 +31,7 @@ from app.shares.schemas import ShareCreate
 from app.videos.schemas import Page, Video
 
 REPO = Path(__file__).resolve().parents[3]
-SQL_DIR = REPO / "docs" / "design" / "sql"
+SQL_DIR = REPO / "backend" / "migrations"
 MODELS_DIR = Path(__file__).resolve().parents[2] / "app" / "contracts"
 FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "proposal.json"
 

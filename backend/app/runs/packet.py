@@ -56,10 +56,29 @@ class Scene(BaseModel):
     limits: SceneLimits
 
 
+class ScenePacket(list[Scene]):
+    """The scenes in time order plus the run's intent and summary.
+
+    A list subclass so every existing reader (checks, scenes_in, slicing) keeps working unchanged;
+    render_scenes is the only reader of ``intent`` and ``summary``.
+    """
+
+    def __init__(self, scenes: Iterable[Scene] = (), intent: str = "", summary: str = "") -> None:
+        super().__init__(scenes)
+        self.intent = intent
+        self.summary = summary
+
+
 def build_packet(
-    pre: PreprocessResult, seg_contexts: Sequence[SegContext], transcript_ctx: TranscriptContext | None
-) -> list[Scene]:
-    """One Scene per preprocessing segment, in time order."""
+    pre: PreprocessResult,
+    seg_contexts: Sequence[SegContext],
+    transcript_ctx: TranscriptContext | None,
+    intent: str | None = None,
+    summary: str | None = None,
+    *,
+    pauses: bool = True,
+) -> ScenePacket:
+    """One Scene per preprocessing segment, in time order, with the run's intent and summary if any."""
     contexts = {ctx.seg_id: ctx for ctx in seg_contexts}
     segments = sorted(pre.segments, key=lambda s: s.start)
     drops = transcript_ctx.drops if transcript_ctx else []
@@ -87,14 +106,21 @@ def build_packet(
                     screen_text=screen_text,
                     new_text=new_text,
                 ),
-                limits=_limits(seg, ctx),
+                limits=_limits(seg, ctx, pauses=pauses),
             )
         )
-    return scenes
+    return ScenePacket(scenes, intent=(intent or "").strip(), summary=(summary or "").strip())
 
 
-def packet_for(state: AgentState) -> list[Scene]:
-    return build_packet(state.pre, state.seg_contexts, state.transcript_ctx)
+def packet_for(state: AgentState) -> ScenePacket:
+    return build_packet(
+        state.pre,
+        state.seg_contexts,
+        state.transcript_ctx,
+        state.intent,
+        state.summary,
+        pauses=state.fix_options.pauses,
+    )
 
 
 def scenes_in(scenes: Sequence[Scene], seg_ids: Iterable[str]) -> list[Scene]:
@@ -103,12 +129,29 @@ def scenes_in(scenes: Sequence[Scene], seg_ids: Iterable[str]) -> list[Scene]:
 
 
 def render_scenes(scenes: Sequence[Scene], fields: Sequence[SceneField] = ALL_FIELDS) -> str:
-    """Labelled text for prompts, one section per scene (not raw JSON)."""
-    return "\n".join(_render(index, scene, fields) for index, scene in enumerate(scenes, start=1))
+    """Labelled text for prompts, one section per scene (not raw JSON).
+
+    A non-empty packet intent or summary is emitted as one block above the first scene; without them
+    the output is byte-identical to the original rendering (golden tests and prompt caches depend
+    on that).
+    """
+    body = "\n".join(_render(index, scene, fields) for index, scene in enumerate(scenes, start=1))
+    packet = scenes if isinstance(scenes, ScenePacket) else None
+    head = ""
+    if packet is not None and packet.intent:
+        head += f"INTENT (in the maker's words): {packet.intent}\n"
+    if packet is not None and packet.summary:
+        head += f"SUMMARY (what this video shows): {packet.summary}\n"
+    if not head:
+        return body
+    return head + body
 
 
 def _render(number: int, scene: Scene, fields: Sequence[SceneField]) -> str:
-    head = f"SCENE {number} · {_clock(scene.at[0])}–{_clock(scene.at[1])}"
+    head = (
+        f"SCENE {number} · {_clock(scene.at[0])}–{_clock(scene.at[1])}"
+        f" · seg_id={scene.seg_id} · source={scene.at[0]:.3f}–{scene.at[1]:.3f} s"
+    )
     if scene.limits.idle:
         return f"{head} · IDLE (will be cut)"
     if scene.step:
@@ -151,13 +194,19 @@ def _in_drop(word: Word, drops: Sequence[Drop]) -> bool:
     return any(d.span[0] <= word.start < d.span[1] for d in drops)
 
 
-def _limits(seg: Segment, ctx: SegContext | None) -> SceneLimits:
+def _limits(seg: Segment, ctx: SegContext | None, *, pauses: bool = True) -> SceneLimits:
     length = round(seg.end - seg.start, 3)
     plays: Span = (ctx.min_dur, ctx.max_dur) if ctx else (length, length)
     idle = not seg.active
+    if idle and pauses:
+        narration: Span = (0.0, 0.0)
+    elif idle:
+        narration = (length, length)
+    else:
+        narration = plays
     return SceneLimits(
         plays=plays,
-        narration=(0.0, 0.0) if idle else plays,
+        narration=narration,
         must_keep=list(ctx.must_keep) if ctx else [],
         idle=idle,
     )
@@ -210,6 +259,7 @@ __all__ = [
     "SceneLimits",
     "SceneScreen",
     "SceneSpeech",
+    "ScenePacket",
     "build_packet",
     "packet_for",
     "render_scenes",

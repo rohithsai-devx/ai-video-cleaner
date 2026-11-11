@@ -4,7 +4,7 @@ import { CaretLeft, Sparkle } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { $api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Badge } from "@/ui/badge";
@@ -101,6 +101,9 @@ export function VideoScreen({
   const [voice, setVoice] = useState<Voice>("original");
   const [voiceId, setVoiceId] = useState("");
   const [fixOptions, setFixOptions] = useState<FixOptions>(() => ({ ...DEFAULT_FIX_OPTIONS }));
+  // Null until the maker types: before that the textarea shows the last run's intent, if any.
+  const [typedIntent, setTypedIntent] = useState<string | null>(null);
+  const intentId = useId();
   const [failedPlaybackUrl, setFailedPlaybackUrl] = useState<string | null>(null);
   const [playingSampleId, setPlayingSampleId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -110,6 +113,15 @@ export function VideoScreen({
   const start = $api.useMutation("post", "/videos/{video_id}/runs");
 
   const v = video.data;
+  const currentRunId = v?.current_run?.run_id ?? null;
+  // A new run starts from the last one's words when the maker gave any, so a retry keeps its purpose.
+  const currentRun = $api.useQuery(
+    "get",
+    "/runs/{run_id}",
+    { params: { path: { run_id: currentRunId ?? "" } } },
+    { enabled: currentRunId !== null },
+  );
+  const intent = typedIntent ?? currentRun.data?.intent ?? "";
   const shareStatus = v ? originalShareStatus(v.status) : null;
   const voices = voiceList.data?.voices ?? [];
   const selectedVoiceId = voices.some((item) => item.id === voiceId)
@@ -142,7 +154,7 @@ export function VideoScreen({
     start.mutate(
       {
         params: { path: { video_id: id } },
-        body: runRequestBody({ mode, voice, voiceId: selectedVoiceId, fixOptions }),
+        body: runRequestBody({ mode, voice, voiceId: selectedVoiceId, fixOptions, intent }),
       },
       {
         onSuccess: (run) => {
@@ -281,6 +293,23 @@ export function VideoScreen({
                   }}
                 />
               ))}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label htmlFor={intentId} className="m-0 text-[15px] font-medium text-ink">
+                What is this video for?
+              </label>
+              <span className="text-[13px] text-muted">
+                Optional. One or two sentences; the AI reads it before it writes.
+              </span>
+              <textarea
+                id={intentId}
+                value={intent}
+                rows={3}
+                maxLength={1000}
+                onChange={(event) => setTypedIntent(event.currentTarget.value)}
+                className="w-full resize-y rounded-xl border border-line-strong bg-surface p-3 text-sm text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              />
             </div>
 
             <div className="flex flex-col gap-2">

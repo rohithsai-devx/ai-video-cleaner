@@ -80,7 +80,7 @@ export function IssuesPanel({ issues, chapters, voice, canFix, onSeek, onFix }: 
           <Button
             variant="secondary"
             disabled={!canFix || instruction.trim() === ""}
-            onClick={() => fix([])}
+            onClick={() => fix(issues.map((issue) => issue.issue_id))}
           >
             Send to AI
           </Button>

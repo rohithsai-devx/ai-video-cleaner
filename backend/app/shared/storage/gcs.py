@@ -139,6 +139,20 @@ class GcsStorage:
             raise ValueError(f"download is limited to bucket {self.bucket_name}: {uri}")
         return self._blob(key).download_as_bytes()
 
+    def exists_sync(self, uri: str) -> bool:
+        """Whether the object exists. For a worker thread; request code uses ``exists``."""
+        key = self._own_key(uri)
+        if key is None:
+            return False
+        return bool(self._blob(key).exists())
+
+    def put_bytes(self, uri: str, data: bytes, content_type: str) -> None:
+        """Write a small object from a worker thread. Request code uses ``put``."""
+        key = self._own_key(uri)
+        if key is None:
+            raise ValueError(f"put is limited to bucket {self.bucket_name}: {uri}")
+        self._blob(key).upload_from_string(data, content_type=content_type)
+
     async def upload_file(self, uri: str, path: str | PathLike[str], content_type: str) -> None:
         """Stream a file to an object. Does not read the file into memory first."""
         key = self._own_key(uri)

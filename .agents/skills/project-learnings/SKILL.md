@@ -138,3 +138,45 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Root cause:** cut entries may omit `block_id`; filtering a block-scoped patch by existing entry block ids drops valid repairs.
 - **Fix:** include the affected script blocks' `seg_ids` in the plan patch allowlist.
 - **Takeaway:** use both the script's segment mapping and entry block ids when locating a block's picture.
+
+### Scene labels do not identify segments (2026-11-03)
+- **Symptom:** live narration refers to scenes as `1`, `2`, etc., exhausting coverage retries.
+- **Root cause:** the prompt rendered scene numbers without the actual `seg_id` or precise source times.
+- **Fix:** include both in each scene header; validate references before source-dependent grading.
+- **Takeaway:** model outputs need the same stable identifiers that the mechanical checks consume.
+
+### Correction: shared async clients need one test event loop (2026-11-03)
+- **Supersedes:** treating the Redis teardown error in `test_record_review_approve_done` as a transient flake.
+- **Root cause:** session-scoped pools and the cached Redis client crossed function-scoped test loops.
+- **Fix:** set both fixture and test loop defaults to `session`, and close Redis before the session ends.
+- **Takeaway:** keep async client lifetimes within the event loop that owns them.
+
+### Split scenes need entry identity; retained cuts need block compatibility (2026-11-03)
+- **Symptom:** Fix with AI shortens narration but changes the wrong cut or leaves narration silent after regrouping.
+- **Root cause:** several plan entries share a scene ID, while the renderer selects narration by block ID. Scene-only patch lookup and coverage checks hide both mismatches.
+- **Fix:** index entries in revision prompts, validate identity before enforcing block scope, preserve only compatible plans, and check AI picture coverage by its assigned narration block.
+- **Takeaway:** use the renderer’s actual block/entry relationships when validating or repairing a stored plan; scene IDs alone are not unique cut identities.
+
+### Rounded video metadata rejected a valid Fix with AI result (2026-11-03)
+- **Symptom:** model output passes graph checks, but saving the fix rejects its last cut as outside the recording by one millisecond.
+- **Root cause:** graph checks use preprocess.duration (47.821), while RunRef preferred videos.duration_s rounded to hundredths (47.82). Earlier replay checks bypassed the real save seam and missed the mismatch.
+- **Fix:** RunRef prefers measured preprocess duration once available; metadata remains the fallback before preprocessing. Verify captured output through save_fix itself and log its rejection checks.
+- **Takeaway:** graph, save, and render validation must share the same precise duration; a graph-only replay does not verify proposal persistence.
+
+### Saving a split-scene proposal failed even without cut edits (2026-11-03)
+- **Symptom:** save returns422 for unchanged proposal; UI points to Needs you with no blocking cards and leaves unsaved edits disabling render.
+- **Root cause:** manual-save trust validation treated seg_id as a unique entry ID even though a scene can have several cuts. Error handling treated every422 as a failed rendering check. Generated spot choices can also violate timing while cards still describe only the saved proposal.
+- **Fix:** compare immutable cut fields at each existing entry position, match edit history by position, and distinguish refused edits from rendering failures. Generated-choice validation remains a separate unresolved behavior.
+- **Takeaway:** split scenes require entry identity across all agent and human edit paths; never infer a422 reason from status alone.
+
+### The backend suite blocks silently when Redis is down (2026-11-04)
+- **Symptom:** `uv run pytest -q` hangs for minutes with no output; the process shows 0% CPU, an idle Postgres connection, and no query in flight, so it looks like a code deadlock.
+- **Root cause:** `tests/conftest.py` uses `app.shared.events` (`REDIS_URL=redis://localhost:63799/0` in `backend/.env`), and with no Redis server the client waits instead of raising.
+- **Fix:** `docker compose up -d postgres redis gcs` before pytest. After Redis started, the full suite ran 366 passed / 1 skipped in 13 s.
+- **Takeaway:** start all three compose services before the backend suite; a CPU-idle pytest means a missing service, not a test loop. Never conclude "the suite is broken" from a silent hang.
+
+### A chosen fix must be rechecked with source="user", not the agent default (2026-11-04)
+- **Symptom:** a spot option that the viewer could save cleanly is never offered, or an option is validated against a rule the viewer's save does not apply.
+- **Root cause:** `recheck(..., source=...)` only runs `fix_options_respected` for `source="agent"`; `review.save_edit` and `save_fix` pass `"user"`. Spot validation in `agent/nodes/spot_writer.py` rechecked with the default, so a speed-up option was judged as an agent proposal on a run with `slow_parts` off.
+- **Fix:** `_open_pairs` passes `source="user"` and the review API's `VOICE_WPS`, so generation and save judge the same draft by the same numbers. Guarded by `test_a_speed_fix_is_judged_as_the_viewers_choice_not_the_agents`.
+- **Takeaway:** any pre-save validation must use the same `source` and word rate as the save it predicts; the default is the wrong side of that seam.

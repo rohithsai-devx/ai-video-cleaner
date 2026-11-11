@@ -719,8 +719,8 @@ async def test_a_failing_stage_marks_the_run_failed_and_frees_the_video(
 @pytest.mark.parametrize(
     ("retryable", "message"),
     [
-        (True, "The AI service didn't answer in time. Trying again usually works."),
-        (False, "This step needs a service that isn't set up yet."),
+        (True, "The AI service couldn't complete this request. Trying again may help."),
+        (False, "The AI service rejected this request. Your recording is safe."),
     ],
 )
 async def test_provider_failures_use_safe_copy_and_retryability(

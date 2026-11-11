@@ -9,9 +9,17 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from app.agent.prompts import REVIEWER
+from app.agent.revise import complete_with_repair
 from app.agent.state import Ctx, make_call
-from app.contracts.agent_loop import Attempt, Issue
-from app.contracts.pipeline import AgentState, CheckResult, EditPlan, Script, TranscriptContext
+from app.contracts.pipeline import (
+    AgentState,
+    Attempt,
+    CheckResult,
+    EditPlan,
+    Issue,
+    Script,
+    TranscriptContext,
+)
 from app.runs import checks as code_checks
 from app.runs.packet import Scene, packet_for, render_scenes
 
@@ -46,7 +54,7 @@ def orchestrator(state: AgentState, runtime: Runtime[Ctx]) -> Command[Any]:
     if state.stage == "done":
         return Command(goto=END)
     if state.stage == "script" and state.script is None:
-        result = code_checks.fix_options_respected(state)
+        result = code_checks.fix_options_respected(state, state.source)
         if not result.passed:
             return _redo(state, "transcript_context", result.issues, [result], None, runtime)
         return Command(goto="script_writer")
@@ -68,7 +76,8 @@ def _review(state: AgentState, runtime: Runtime[Ctx]) -> Command[Any]:
             (
                 item
                 for item in failed
-                if len(state.attempts_log.get(_route_target(item), [])) < runtime.context.max_attempts
+                if sum(a.n > 0 for a in state.attempts_log.get(_route_target(item), []))
+                < runtime.context.max_attempts
             ),
             failed[0],
         )
@@ -91,13 +100,15 @@ def judge(state: AgentState, scenes: list[Scene], node: str, runtime: Runtime[Ct
     The prompt never says who wrote the draft (models favour their own text).
     """
     reviewer = runtime.context.reviewer or runtime.context.bundle
-    return reviewer.complete(
+    return complete_with_repair(
+        reviewer,
         make_call(runtime.context.workspace_id, state.run_id, f"reviewer:{node}"),
         [
             {"role": "system", "content": f"{REVIEWER}\n\n{_VERDICT}"},
             {"role": "user", "content": f"{_TASK[node]}\n\n{_summary(state, scenes)}"},
         ],
         Verdict,
+        runtime.context.max_attempts,
     )
 
 
@@ -137,6 +148,9 @@ def reviewer_issues(state: AgentState, verdict: Verdict) -> list[Issue]:
 
 def _results(state: AgentState, scenes: list[Scene]) -> list[CheckResult]:
     assert state.script is not None and state.transcript_ctx is not None
+    references = code_checks.script_references(state.script, state.pre.segments, state.seg_contexts)
+    if not references.passed:
+        return [references]
     if state.stage == "edit":
         assert state.edit_plan is not None
         return code_checks.recheck(
@@ -150,16 +164,20 @@ def _results(state: AgentState, scenes: list[Scene]) -> list[CheckResult]:
             state.voice,
             state.voice_wps,
             state.fix_options,
+            state.source,
             scenes=scenes,
+            clip_seconds=state.clip_seconds or None,
         )
     return [
         code_checks.length_fit(state.script, state.voice_wps, voice=state.voice, scenes=scenes),
         code_checks.no_repetition(state.script, state.voice),
-        code_checks.key_terms_kept(state.script, state.transcript_ctx.key_terms, state.pre.words),
+        code_checks.key_terms_kept(
+            state.script, state.transcript_ctx.key_terms, state.pre.words, scenes=scenes
+        ),
         code_checks.coverage_order(state.script, state.pre.segments),
         code_checks.nothing_invented(state.script, state.pre.words, state.seg_contexts, scenes=scenes),
         code_checks.clean_only(state.script, state.pre.words, state.voice),
-        code_checks.fix_options_respected(state),
+        code_checks.fix_options_respected(state, state.source),
         code_checks.reasons_plain(state),
     ]
 
@@ -194,7 +212,7 @@ def _log_with(
     rounds = list(log.get(node, []))
     rounds.append(
         Attempt(
-            n=len(rounds) + 1,
+            n=max((attempt.n for attempt in rounds), default=0) + 1,
             draft={} if draft is None else draft.model_dump(mode="json"),
             issues=issues,
             score=score(results, p_yes),
@@ -209,20 +227,61 @@ def _accept(
 ) -> Command[Any]:
     log = _log_with(state, node, [], results, p_yes)
     if state.stage == "script":
-        log["video_editor"] = []  # the script changed: the editor plans against this one
-        return Command(
-            goto="video_editor",
-            update={"stage": "edit", "checks": _with_advice(results, log), "attempts_log": log},
-        )
+        return _edit_after_script(state, {"checks": _with_advice(results, log), "attempts_log": log})
     return Command(
         goto="spot_writer",
         update={"stage": "done", "checks": _with_advice(results, log), "attempts_log": log},
     )
 
 
+def _spoken_line_changed(script: Script | None, rounds: list[Attempt]) -> bool:
+    """True when this script's lines differ from the draft those clip lengths were spoken for."""
+    if script is None or len(rounds) < 2:
+        return False
+    previous = rounds[-2].draft
+    blocks = previous.get("blocks") if isinstance(previous, dict) else None
+    if not isinstance(blocks, list):
+        return True
+    old = {block.get("block_id"): block.get("text") for block in blocks if isinstance(block, dict)}
+    return any(old.get(block.block_id) != block.text for block in script.blocks)
+
+
 def best(log: list[Attempt]) -> Attempt:
     """Highest score; the earlier attempt wins a tie (quality across rounds is not monotonic)."""
     return max(log, key=lambda attempt: attempt.score)
+
+
+def _edit_after_script(state: AgentState, update: dict[str, Any]) -> Command[Any]:
+    update["stage"] = "edit"
+    log = dict(update["attempts_log"])
+    log["video_editor"] = []
+    update["attempts_log"] = log
+    if state.edit_plan is None or _spoken_line_changed(state.script, log.get("script_writer", [])):
+        return Command(goto="video_editor", update=update)
+    current = state.model_copy(update=update)
+    assert current.script is not None
+    blocks = {block.block_id: block for block in current.script.blocks}
+    assignments = {entry.block_id for entry in state.edit_plan.entries}
+    if any(
+        entry.block_id is not None
+        and (entry.block_id not in blocks or entry.seg_id not in blocks[entry.block_id].seg_ids)
+        for entry in state.edit_plan.entries
+    ) or any(block.text.strip() and block.block_id not in assignments for block in blocks.values()):
+        update["edit_plan"] = None
+        return Command(goto="video_editor", update=update)
+    results = _results(current, packet_for(current))
+    issues = [
+        issue
+        for check in results
+        if not check.passed and _route_target(check) == "video_editor"
+        for issue in check.issues
+    ]
+    if issues:
+        log["video_editor"] = [
+            Attempt(n=0, draft=state.edit_plan.model_dump(mode="json"), issues=issues, score=-1.0)
+        ]
+        return Command(goto="video_editor", update=update)
+    return Command(goto="orchestrator", update=update)
 
 
 def _with_advice(results: list[CheckResult], log: dict[str, list[Attempt]]) -> list[CheckResult]:
@@ -255,7 +314,7 @@ def _redo(
 ) -> Command[Any]:
     log = _log_with(state, target, issues, results, p_yes)
     update: dict[str, Any] = {"attempts_log": log, "checks": _with_advice(results, log)}
-    if len(log[target]) < runtime.context.max_attempts:
+    if sum(attempt.n > 0 for attempt in log[target]) < runtime.context.max_attempts:
         update["stage"] = "script" if target in ("script_writer", "transcript_context") else "edit"
         return Command(goto=target, update=update)
 
@@ -288,9 +347,7 @@ def _redo(
     if target == "script_writer" and (
         state.stage == "script" or state.edit_plan is None or shipped.script != state.script
     ):
-        update["stage"] = "edit"
-        update["edit_plan"] = None
-        return Command(goto="video_editor", update=update)
+        return _edit_after_script(state, update)
     return Command(goto="spot_writer", update=update)
 
 

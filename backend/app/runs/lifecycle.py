@@ -67,21 +67,27 @@ class RunRef:
     attempt: int
     mode: RunMode
     duration_s: float | None  # video duration, else runs.pre.duration
+    intent: str | None = None  # the maker's "what this video is for"; None when not given
+    summary: str | None = None  # the whole-video summary; None until the agent stage writes it
     error: RunFailedEvent | None = None
 
 
 _REF_SQL: Final = (
-    "select r.id, r.workspace_id, r.video_id, r.status, r.stage, r.attempt, r.mode, r.pre, r.error,"
-    " v.duration_s as video_duration_s from runs r join videos v on v.id = r.video_id where r.id = %s"
+    "select r.id, r.workspace_id, r.video_id, r.status, r.stage, r.attempt, r.mode, r.pre, r.intent,"
+    " r.summary, r.error, v.duration_s as video_duration_s from runs r join videos v on v.id = r.video_id"
+    " where r.id = %s"
 )
 
 
 def _ref(row: dict[str, Any]) -> RunRef:
-    if row["video_duration_s"] is not None:
-        duration: float | None = float(row["video_duration_s"])
+    pre_duration = (row["pre"] or {}).get("duration")
+    if pre_duration is not None:
+        # The graph uses this measurement; video metadata rounds it to hundredths.
+        duration: float | None = float(pre_duration)
+    elif row["video_duration_s"] is not None:
+        duration = float(row["video_duration_s"])
     else:
-        pre_duration = (row["pre"] or {}).get("duration")
-        duration = float(pre_duration) if pre_duration is not None else None
+        duration = None
     return RunRef(
         id=row["id"],
         workspace_id=row["workspace_id"],
@@ -91,6 +97,8 @@ def _ref(row: dict[str, Any]) -> RunRef:
         attempt=row["attempt"],
         mode=row["mode"],
         duration_s=duration,
+        intent=row["intent"],
+        summary=row["summary"],
         error=RunFailedEvent.model_validate(row["error"]) if row["error"] else None,
     )
 
@@ -102,6 +110,8 @@ def _to_run(row: dict[str, Any]) -> Run:
         mode=row["mode"],
         voice=row["voice"],
         voice_id=row["voice_id"],
+        intent=row["intent"],
+        summary=row["summary"],
         fix_options=FixOptions.model_validate(row["fix_options"] or {}),
         status=row["status"],
         stage=row["stage"],
@@ -163,6 +173,7 @@ async def start(
     voice: VoiceMode,
     voice_id: str | None,
     fix_options: FixOptions | None = None,
+    intent: str | None = None,
 ) -> tuple[RunRef, list[Event]]:
     """Insert a queued run, point the video at it, and enqueue pre-cpu."""
     video = await _one(
@@ -177,14 +188,15 @@ async def start(
     try:
         row = await _one(
             conn,
-            "insert into runs (workspace_id, video_id, created_by, mode, voice, voice_id, fix_options)"
-            " values (%s, %s, app.uid(), %s, %s, %s, %s) returning id, attempt",
+            "insert into runs (workspace_id, video_id, created_by, mode, voice, voice_id, intent,"
+            " fix_options) values (%s, %s, app.uid(), %s, %s, %s, %s, %s) returning id, attempt",
             (
                 video["workspace_id"],
                 video_id,
                 mode,
                 voice,
                 voice_id,
+                intent,
                 Jsonb((fix_options or FixOptions()).model_dump(mode="json")),
             ),
         )
@@ -215,6 +227,7 @@ async def start(
         attempt=row["attempt"],
         mode=mode,
         duration_s=duration,
+        intent=intent,
     )
     return ref, [("run.status", RunStatusEvent(status="queued"))]
 

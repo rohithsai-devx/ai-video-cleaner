@@ -16,8 +16,9 @@ from psycopg.types.json import Jsonb
 
 from app.auth.security import decode_token
 from app.contracts.events import RunStatusEvent
-from app.contracts.pipeline import Proposal
+from app.contracts.pipeline import CheckResult, Issue, Proposal
 from app.runs import lifecycle, review
+from app.runs.checks import AGENT_ONLY_CHECKS, REVIEWER_CHECK
 from app.runs.schemas import ProposalUpdate
 from app.shared.db import tenant_tx
 from tests.factories import (
@@ -60,7 +61,12 @@ async def _save(uid: UUID, run_id: UUID, body: dict[str, Any]) -> Proposal:
 
 
 async def _review_run_with_spot(
-    api: httpx.AsyncClient, storage: FakeStorage, *, with_peaks: bool = False
+    api: httpx.AsyncClient,
+    storage: FakeStorage,
+    *,
+    with_peaks: bool = False,
+    edit_plan: dict[str, Any] | None = None,
+    spot: dict[str, Any] | None = None,
 ) -> tuple[dict[str, str], UUID, UUID]:
     h = await _user(api)
     uid = _uid(h)
@@ -80,25 +86,26 @@ async def _review_run_with_spot(
         pre["peaks_uri"] = peaks_uri
         storage.objects.add(peaks_uri)
     block_id = FIXTURE["script"]["blocks"][0]["block_id"]
-    spot = {
-        "spot_id": "spot_01",
-        "span": [0.0, 2.0],
-        "question": "Should this line stay in the video?",
-        "fixes": [
-            {
-                "fix_id": "fix_01",
-                "label": "Use a shorter line",
-                "patch": {
-                    "block": {
-                        "block_id": block_id,
-                        "text": "Today I'll show how to export the quarterly report.",
-                    }
-                },
-            }
-        ],
-        "chosen_fix_id": None,
-        "chosen_by": None,
-    }
+    if spot is None:
+        spot = {
+            "spot_id": "spot_01",
+            "span": [0.0, 2.0],
+            "question": "Should this line stay in the video?",
+            "fixes": [
+                {
+                    "fix_id": "fix_01",
+                    "label": "Use a shorter line",
+                    "patch": {
+                        "block": {
+                            "block_id": block_id,
+                            "text": "Today I'll show how to export the quarterly report.",
+                        }
+                    },
+                }
+            ],
+            "chosen_fix_id": None,
+            "chosen_by": None,
+        }
     async with worker_tx(video["workspace_id"]) as conn:
         current = await lifecycle.load(conn, run.id)
         assert current is not None
@@ -115,7 +122,7 @@ async def _review_run_with_spot(
                 video["workspace_id"],
                 run.id,
                 Jsonb(FIXTURE["script"]),
-                Jsonb(FIXTURE["edit_plan"]),
+                Jsonb(edit_plan if edit_plan is not None else FIXTURE["edit_plan"]),
                 Jsonb(FIXTURE["seg_contexts"]),
                 Jsonb(FIXTURE["transcript_ctx"]),
                 Jsonb(FIXTURE["checks"]),
@@ -192,10 +199,12 @@ async def test_editable_fields_save_as_version_two(api: httpx.AsyncClient, stora
     h, uid, run_id = await _review_run(api, storage)
     body = _body()
     body["script"]["blocks"][0]["text"] = "Edited opening line."
+    body["script"]["blocks"][0]["est_dur"] = 999
     body["edit_plan"]["entries"][0].update(action="speed", speed=1.5)
     body["seg_contexts"][0]["must_keep"] = [[0.0, 1.0]]
 
     saved = await _save(uid, run_id, body)
+    assert saved.script.blocks[0].est_dur == 1.5
     assert saved.version == 2 and saved.source == "user"
     proposal_view = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
     assert proposal_view["script_lines"] == []
@@ -357,6 +366,96 @@ async def test_approve_applies_the_default_fix_to_a_new_version(
     assert view["spots"][0]["chosen_by"] == "default"
 
 
+async def test_approve_leaves_an_open_spot_whose_fix_no_longer_fits(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    """A spot saved before fixes were validated must not block the render the user is looking at.
+
+    Its default fix says words the recording never contains, so approve approves the stored draft
+    unchanged, leaves the spot open and records no default choice.
+    """
+    spot = {
+        "spot_id": "spot_01",
+        "span": [0.0, 4.0],
+        "question": "Should the opening mention the warning?",
+        "fixes": [
+            {
+                "fix_id": "fix_01",
+                "label": "Say something new",
+                "patch": {"block": {"block_id": "b1", "text": "zzqx zzqx zzqx"}},
+            }
+        ],
+        "chosen_fix_id": None,
+        "chosen_by": None,
+    }
+    h, _, run_id = await _review_run_with_spot(api, storage, spot=spot)
+
+    response = await api.post(f"/runs/{run_id}/approve", json={"base_version": 1}, headers=h)
+
+    assert response.status_code == 202, response.text
+    view = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
+    assert view["spots"][0]["chosen_fix_id"] is None  # left open, not defaulted
+    assert view["proposal"]["script"]["blocks"][0]["text"] == FIXTURE["script"]["blocks"][0]["text"]
+    async with tenant_tx(_uid(h)) as cur:
+        cur = await cur.execute(
+            "select 1 from review_edits e join proposals p on p.id = e.proposal_id"
+            " where p.run_id = %s and e.kind = 'fix_chosen'",
+            (run_id,),
+        )
+        assert await cur.fetchone() is None
+
+
+async def test_approve_default_entry_fix_keeps_a_split_scenes_entries(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    """A default entry patch names a seg_id and hits every entry with it, in place.
+
+    A scene split into several cut entries must keep all of them, in order, when approve applies
+    a spot's default fix; the patched action/speed land on each of them.
+    """
+    plan = copy.deepcopy(FIXTURE["edit_plan"])
+    seg03 = next(entry for entry in plan["entries"] if entry["seg_id"] == "seg_03")
+    split = [dict(seg03, src=[18.0, 30.0]), dict(seg03, src=[30.0, 41.5])]
+    plan["entries"][2:3] = split
+    spot = {
+        "spot_id": "spot_01",
+        "span": [18.0, 20.0],
+        "question": "Is this part too slow?",
+        "fixes": [
+            {
+                "fix_id": "fix_01",
+                "label": "Play it faster",
+                "patch": {"entry": {"seg_id": "seg_03", "action": "speed", "speed": 1.5}},
+            }
+        ],
+        "chosen_fix_id": None,
+        "chosen_by": None,
+    }
+    h, _, run_id = await _review_run_with_spot(api, storage, edit_plan=plan, spot=spot)
+
+    response = await api.post(f"/runs/{run_id}/approve", json={"base_version": 1}, headers=h)
+
+    assert response.status_code == 202, response.text
+    view = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
+    entries = view["proposal"]["edit_plan"]["entries"]
+    assert [entry["seg_id"] for entry in entries] == [
+        "seg_01",
+        "seg_02",
+        "seg_03",
+        "seg_03",
+        "seg_04",
+        "seg_05",
+        "seg_06",
+    ]  # count and order survive the patch
+    assert [entry["src"] for entry in entries[2:4]] == [[18.0, 30.0], [30.0, 41.5]]  # positions kept
+    assert [(entry["action"], entry["speed"]) for entry in entries[2:4]] == [("speed", 1.5), ("speed", 1.5)]
+    assert (entries[0]["action"], entries[1]["action"], entries[4]["action"]) == (
+        "keep",
+        "cut",
+        "cut",
+    )  # untouched entries keep their action
+
+
 async def test_proposal_view_signs_preprocess_waveform_peaks(
     api: httpx.AsyncClient, storage: FakeStorage
 ) -> None:
@@ -412,6 +511,70 @@ async def test_approve_without_a_body_approves_the_latest(
     h, _, run_id = await _review_run(api, storage)
     r = await api.post(f"/runs/{run_id}/approve", headers=h)
     assert r.status_code == 202, r.text
+
+
+# ---------- issues_of: one review card per issue_id ----------
+
+
+def _card(issue_id: str, *, structural: bool = False, problem: str = "problem") -> Issue:
+    return Issue(
+        issue_id=issue_id,
+        where="b1",
+        span=(0.0, 1.0),
+        problem=problem,
+        source="check",
+        check="length_fit",
+        structural=structural,
+    )
+
+
+def _result(name: str, issues: list[Issue], *, passed: bool | None = None) -> CheckResult:
+    return CheckResult(
+        name=name,
+        passed=not issues if passed is None else passed,
+        target="script_writer",
+        issues=issues,
+    )
+
+
+def test_issues_of_returns_one_card_per_issue_id() -> None:
+    first = _card("dup", problem="first copy")
+    repeated = _card("dup", structural=True, problem="saved again in a later version")
+    alone = _card("only-here")
+    checks = [
+        _result("length_fit", [first, alone]),
+        _result(REVIEWER_CHECK, [repeated], passed=True),  # advisory reviewer issues are kept
+    ]
+
+    issues = review.issues_of(checks)
+
+    assert [issue.issue_id for issue in issues] == ["dup", "only-here"]  # first occurrence wins
+    assert issues[0].problem == "first copy"
+    assert issues[0].structural is True  # any structural copy upgrades the kept card
+
+
+def test_issues_of_never_downgrades_a_structural_card() -> None:
+    structural = _card("dup", structural=True, problem="first copy")
+    plain = _card("dup", problem="saved again in a later version")
+
+    issues = review.issues_of([_result("length_fit", [structural]), _result("edl_valid", [plain])])
+
+    assert [issue.issue_id for issue in issues] == ["dup"]
+    assert issues[0].structural is True and issues[0].problem == "first copy"
+
+
+def test_issues_of_skips_agent_only_and_passing_checks() -> None:
+    agent_only = next(iter(AGENT_ONLY_CHECKS))
+    checks = [
+        _result("edl_valid", []),  # passing: its (empty) issues never show
+        _result(agent_only, [_card("agent-only")]),  # the user cannot fix these
+        _result(REVIEWER_CHECK, [_card("reviewer")], passed=True),
+        _result("length_fit", [_card("open")]),
+    ]
+
+    issues = review.issues_of(checks)
+
+    assert [issue.issue_id for issue in issues] == ["reviewer", "open"]
 
 
 async def test_review_on_a_run_not_awaiting_review_is_not_awaiting_review(

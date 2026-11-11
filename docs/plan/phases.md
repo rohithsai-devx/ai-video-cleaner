@@ -35,7 +35,8 @@ Exit criteria:
 Decided at phase start (2026-10-18):
 
 - **Python 3.12**, managed by `uv` (`.python-version` = 3.12; Cloud Run base `python:3.12-slim`).
-- **Migrations: plain ordered SQL files**, applied by a small runner that records applied files in `schema_migrations`. The files stay in `docs/design/sql/` (no copies): every `NN_*.sql` except `*_tests.sql`, in order. `03_rls_tests.sql` runs in CI after them.
+- **Migrations: plain ordered SQL files**, applied by a small runner that records applied files in `schema_migrations`. The files stay in `backend/migrations/` (no copies): every `NN_*.sql` except `*_tests.sql`, in order. `03_rls_tests.sql` runs in CI after them.
+  - Migrations now live in `backend/migrations/`; older plan documents may still cite `docs/design/sql/`.
 - **JWT: email + password, access token only.** argon2 hashes in a separate `user_credentials` table (forced RLS, no `app_api` grants), reached only through `SECURITY DEFINER` functions, so co-members reading `users` never see hashes. HS256 via PyJWT, 30-minute lifetime, `sub` = user id, secret from `.env`. No refresh tokens or magic links in v1 phase 1; the user signs in again.
 - **Local uploads: fake-gcs-server** in `docker compose`, so the resumable-upload and object-exists code paths match real GCS (`STORAGE_EMULATOR_HOST`). Since phase 2 it stores objects on disk in `./.data/gcs` (gitignored), so recordings survive restarts.
 

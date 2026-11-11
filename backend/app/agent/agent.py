@@ -23,10 +23,10 @@ from app.agent.nodes.transcript_context import transcript_context
 from app.agent.nodes.video_editor import video_editor
 from app.agent.nodes.vlm_context import vlm_context
 from app.agent.state import Bundle, Ctx
-from app.contracts.agent_loop import Attempt, Issue
 from app.contracts.enums import RunMode, VoiceMode
 from app.contracts.pipeline import (
     AgentState,
+    Attempt,
     BlockPatch,
     CheckResult,
     Drop,
@@ -36,6 +36,7 @@ from app.contracts.pipeline import (
     Fix,
     FixOptions,
     FixPatch,
+    Issue,
     Keyframe,
     PreprocessResult,
     Script,
@@ -47,7 +48,7 @@ from app.contracts.pipeline import (
     TranscriptContext,
     Word,
 )
-from app.providers.errors import ProviderError
+from app.providers.errors import NodeRetriesExhausted, ProviderError
 from app.runs.checks import VOICE_WPS
 
 _CHECKPOINT_TYPES = (
@@ -77,7 +78,7 @@ _CHECKPOINT_TYPES = (
 
 
 def _retryable(exc: Exception) -> bool:
-    return isinstance(exc, ProviderError) and exc.retryable
+    return isinstance(exc, ProviderError) and exc.retryable and not isinstance(exc, NodeRetriesExhausted)
 
 
 _RETRY = RetryPolicy(
@@ -119,6 +120,12 @@ class _Run(Protocol):
     @property
     def mode(self) -> RunMode: ...
 
+    @property
+    def intent(self) -> str | None: ...
+
+    @property
+    def summary(self) -> str | None: ...
+
 
 NO_SPEECH_FLAG = (
     "No speech was found in this recording, so the script was written from what is on screen "
@@ -138,6 +145,8 @@ def initial_state(
         mode=run.mode,
         voice=voice,
         voice_wps=VOICE_WPS,
+        intent=run.intent or "",
+        summary=run.summary or "",
         pre=pre,
         fix_options=fix_options or FixOptions(),
         flags=[] if pre.words else [NO_SPEECH_FLAG],
@@ -154,9 +163,10 @@ def invoke(
     interrupt_after: list[str] | None = None,
     on_update: Callable[[str, dict[str, Any]], None] | None = None,
     reviewer: Bundle | None = None,
+    speak: Callable[[str], float] | None = None,
 ) -> dict[str, Any]:
     config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
-    context = Ctx(bundle=bundle, workspace_id=workspace_id, reviewer=reviewer)
+    context = Ctx(bundle=bundle, workspace_id=workspace_id, reviewer=reviewer, speak=speak)
     if on_update is None:
         raw = graph.invoke(
             state,
@@ -197,6 +207,7 @@ class Draft:
     flags: list[str]
     accepted: bool
     spots: list[Spot]
+    summary: str = ""  # the whole-video summary the screen analyst wrote, "" when it failed
 
 
 def to_output(raw: dict[str, Any]) -> Draft:
@@ -212,8 +223,10 @@ def to_output(raw: dict[str, Any]) -> Draft:
         transcript_ctx=state.transcript_ctx,
         checks=list(state.checks),
         flags=list(state.flags),
-        accepted=state.stage == "done",
+        accepted=state.stage == "done"
+        and not {"max_attempts", "spot_generation_failed"}.intersection(state.flags),
         spots=list(state.spots),
+        summary=state.summary,
     )
 
 

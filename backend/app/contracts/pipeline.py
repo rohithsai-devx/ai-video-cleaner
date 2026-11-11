@@ -10,8 +10,10 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, model_validator
 
-from app.contracts.agent_loop import Attempt, Issue, Span
 from app.contracts.enums import ProposalSource, RunMode, VoiceMode
+
+Span = tuple[float, float]  # (start_s, end_s) on the source timeline
+IssueSource = Literal["check", "reviewer", "user"]
 
 
 def timeline_duration(span: Span, speed: float, freeze_s: float = 0.0) -> float:
@@ -83,6 +85,12 @@ class SegContext(BaseModel):  # vlm_context, one per segment
     actions: list[str] = []  # what the person does, in order ("hovers PRODUCTS", "clicks Blog")
     headings: list[str] = []  # titles, menus, product and section names: the narratable nouns
     by: Literal["code", "vlm"]  # 'code' = idle shortcut
+
+
+class VideoSummary(BaseModel):
+    """What the video shows as a whole, written once after every segment was described."""
+
+    summary: str
 
 
 class Drop(BaseModel):
@@ -203,6 +211,25 @@ class EditPlan(BaseModel):  # video_editor
 Agent = Literal["transcript_context", "script_writer", "video_editor", "spot_writer"]
 
 
+class Issue(BaseModel):
+    issue_id: str = ""  # stable id for Fix with AI requests (code assigns it; never shown)
+    where: str  # item id: "block_1", "seg_02" (never shown to the user)
+    span: Span  # source time range; the UI shows this, e.g. 0:10–0:24
+    problem: str  # plain words: "5 s of narration for 7–9.8 s of picture"
+    evidence: str = ""  # from the scene packet: what is said / done / on screen there
+    fix: str = ""  # "add ~6 words about the hero headline and the offices"
+    source: IssueSource
+    check: str | None = None  # check name when source == "check"
+    structural: bool = False  # needs regrouping / adding items: full redraft, not a patch
+
+
+class Attempt(BaseModel):
+    n: int
+    draft: dict[str, Any]  # full merged draft as JSON (Script / EditPlan / …)
+    issues: list[Issue]
+    score: float  # share of checks passed; reviewer p_yes breaks ties
+
+
 class CheckResult(BaseModel):
     name: str
     passed: bool
@@ -228,6 +255,8 @@ class AgentState(BaseModel):  # LangGraph state (thread_id = run_id)
     mode: RunMode
     voice: VoiceMode
     voice_wps: float  # measured words/sec of chosen voice
+    intent: str = ""  # the maker's "what this video is for"; empty when they gave none
+    summary: str = ""  # what the video shows as a whole; the writer uses it, no check reads it
     pre: PreprocessResult
     fix_options: FixOptions = FixOptions()
     seg_contexts: Annotated[list[SegContext], merge_by("seg_id")] = []
@@ -239,6 +268,8 @@ class AgentState(BaseModel):  # LangGraph state (thread_id = run_id)
     attempts_log: dict[str, list[Attempt]] = {}  # per node: every draft and its open issues
     checks: list[CheckResult] = []
     flags: Annotated[list[str], add] = []
+    source: ProposalSource = "agent"  # a viewer's draft, including Fix with AI, is "user"
+    clip_seconds: dict[str, float] = {}  # measured AI-voice length by block_id; empty until spoken
 
 
 # ---------- persisted proposal (proposals row) ----------
@@ -259,6 +290,9 @@ class Proposal(BaseModel):
 
 
 __all__ = [
+    "Attempt",
+    "Issue",
+    "IssueSource",
     "Agent",
     "AgentState",
     "Change",
@@ -285,6 +319,7 @@ __all__ = [
     "Span",
     "Step",
     "TranscriptContext",
+    "VideoSummary",
     "Word",
     "merge_by",
     "timeline_duration",

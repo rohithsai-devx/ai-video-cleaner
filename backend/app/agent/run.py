@@ -15,13 +15,14 @@ from uuid import UUID
 
 from app.agent.agent import Draft, build_graph, checkpointer, initial_state, invoke, to_output
 from app.agent.state import Bundle
-from app.contracts.agent_loop import Attempt, Issue
 from app.contracts.enums import RunMode, VoiceMode
 from app.contracts.events import RunProgressEvent
 from app.contracts.pipeline import (
     AgentState,
+    Attempt,
     EditPlan,
     FixOptions,
+    Issue,
     PreprocessResult,
     Proposal,
     SegContext,
@@ -51,6 +52,12 @@ class _RunRef(Protocol):
     @property
     def mode(self) -> RunMode: ...
 
+    @property
+    def intent(self) -> str | None: ...
+
+    @property
+    def summary(self) -> str | None: ...
+
 
 async def run(
     run: _RunRef,
@@ -60,6 +67,7 @@ async def run(
     voice: VoiceMode = "original",
     fix_options: FixOptions | None = None,
     reviewer: Bundle | None = None,
+    speak: Callable[[str], float] | None = None,
 ) -> Draft:
     """Invoke the graph for this attempt and return its draft, publishing progress along the way."""
     loop = asyncio.get_running_loop()
@@ -94,6 +102,7 @@ async def run(
             fix_options or FixOptions(),
             on_update,
             reviewer,
+            speak,
         )
     finally:
         if pending:
@@ -108,6 +117,7 @@ def _propose(
     fix_options: FixOptions,
     on_update: Callable[[str, dict[str, Any]], None] | None = None,
     reviewer: Bundle | None = None,
+    speak: Callable[[str], float] | None = None,
 ) -> Draft:
     raw = invoke(
         build_graph(checkpointer()),
@@ -117,6 +127,7 @@ def _propose(
         workspace_id=str(run.workspace_id),
         on_update=on_update,
         reviewer=reviewer,
+        speak=speak,
     )
     return to_output(raw)
 
@@ -153,13 +164,21 @@ def fix_state(
             "flags": [],
             "seg_contexts": list(proposal.seg_contexts),
             "transcript_ctx": proposal.transcript_ctx,
+            "source": "user",
         }
     )
     draft = proposal.script if node == "script_writer" else proposal.edit_plan
-    seed = Attempt(n=1, draft=draft.model_dump(mode="json"), issues=issues, score=-1.0)
+    seed = Attempt(n=0, draft=draft.model_dump(mode="json"), issues=issues, score=-1.0)
     if node == "script_writer":
         # script None sends the orchestrator to the writer, which revises the seeded draft
-        return base.model_copy(update={"stage": "script", "script": None, "attempts_log": {node: [seed]}})
+        return base.model_copy(
+            update={
+                "stage": "script",
+                "script": None,
+                "edit_plan": proposal.edit_plan,
+                "attempts_log": {node: [seed]},
+            }
+        )
     return base.model_copy(
         update={
             "stage": "edit",
@@ -180,6 +199,7 @@ async def fix(
     voice: VoiceMode,
     fix_options: FixOptions,
     reviewer: Bundle | None = None,
+    speak: Callable[[str], float] | None = None,
 ) -> Draft:
     """Fix with AI: a new graph invocation (not a resume) from the chosen node to the end of the flow."""
     state = fix_state(run, pre, proposal, issues, voice=voice, fix_options=fix_options)
@@ -192,6 +212,7 @@ async def fix(
             thread_id=f"{run.id}:{run.attempt}:fix:v{proposal.version}",
             workspace_id=str(run.workspace_id),
             reviewer=reviewer,
+            speak=speak,
         )
         return to_output(raw)
 

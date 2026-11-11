@@ -6,9 +6,8 @@ Judgement stays with the agent. Only global limits live here.
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from app.contracts.agent_loop import Issue, Span
 from app.contracts.enums import ProposalSource, VoiceMode
 from app.contracts.pipeline import (
     Agent,
@@ -17,16 +16,18 @@ from app.contracts.pipeline import (
     EditPlan,
     EDLEntry,
     FixOptions,
+    Issue,
     PreprocessResult,
     Script,
     ScriptBlock,
     SegContext,
     Segment,
+    Span,
     Spot,
     TranscriptContext,
     Word,
 )
-from app.runs.packet import Scene, build_packet, scenes_in
+from app.runs.packet import Scene, ScenePacket, build_packet, scenes_in
 
 EDL_VALID = "edl_valid"
 # Advisory pseudo check carrying the reviewer's open issues onto the proposal; never blocks approval.
@@ -37,7 +38,6 @@ MAX_SPEED = 2.0
 MIN_DUR = 0.3
 # Assumed speaking rate (words/s) until a measured rate per voice is stored.
 VOICE_WPS = 2.0
-_DUR_TOL = 0.5
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _URL = re.compile(r"https?://\S+|www\.\S+")
 _QUOTE = re.compile(r'"([^"]+)"')
@@ -46,6 +46,7 @@ _SENTENCE_END = re.compile(r"[.!?]+")
 _PHRASE_WORDS = 5
 _INTERNAL_ID = re.compile(r"\b(?:seg|block|step|frame)_\w+\b", re.IGNORECASE)
 _CHECK_NAMES = (
+    "script_references",
     "length_fit",
     NO_REPETITION,
     "key_terms_kept",
@@ -60,15 +61,70 @@ _CHECK_NAMES = (
 )
 
 
-def edl_valid(plan: EditPlan, seg_contexts: list[SegContext], duration_s: float | None) -> CheckResult:
+def estimate_script(script: Script, voice_wps: float = VOICE_WPS) -> Script:
+    return script.model_copy(
+        update={
+            "blocks": [
+                block.model_copy(update={"est_dur": round(len(block.text.split()) / voice_wps, 3)})
+                for block in script.blocks
+            ]
+        }
+    )
+
+
+def script_references(
+    script: Script, segments: Sequence[Segment], seg_contexts: Sequence[SegContext] = ()
+) -> CheckResult:
+    spans = {seg.seg_id: (seg.start, seg.end) for seg in segments}
+    known = set(spans) or {ctx.seg_id for ctx in seg_contexts}
+    issues: list[Issue] = []
+    for block in script.blocks:
+        unknown = set(block.seg_ids) - known
+        if not block.seg_ids or unknown or len(set(block.seg_ids)) != len(block.seg_ids):
+            issues.append(
+                _issue(
+                    "script_references",
+                    block.block_id,
+                    block.source_span,
+                    "This line is not linked to valid scenes in the recording.",
+                    evidence="Unknown scene references: "
+                    + (", ".join(sorted(unknown)) or "empty or repeated references"),
+                    fix=f"Copy the exact seg_id values from the scenes. Allowed: {', '.join(sorted(known))}.",
+                    structural=True,
+                )
+            )
+        elif spans:
+            expected = (min(spans[s][0] for s in block.seg_ids), max(spans[s][1] for s in block.seg_ids))
+            if not expected[0] - 0.001 <= block.source_span[0] < block.source_span[1] <= expected[1] + 0.001:
+                issues.append(
+                    _issue(
+                        "script_references",
+                        block.block_id,
+                        block.source_span,
+                        "This line's time range does not match its scenes.",
+                        fix=f"Set source_span within the exact scene range {expected}.",
+                        structural=True,
+                    )
+                )
+    return _script("script_references", issues)
+
+
+def edl_valid(
+    plan: EditPlan, seg_contexts: list[SegContext], duration_s: float | None, segments: Sequence[Segment] = ()
+) -> CheckResult:
     issues: list[Issue] = []
     known = {s.seg_id for s in seg_contexts}
+    bounds = {s.seg_id: (s.start, s.end) for s in segments}
     prev_end = 0.0
     for e in sorted(plan.entries, key=lambda e: e.src[0]):
         start, end = e.src
         bad: list[str] = []
         if e.seg_id not in known:
             bad.append("unknown segment")
+        if e.seg_id in bounds:
+            left, right = bounds[e.seg_id]
+            if not left - 0.001 <= start < end <= right + 0.001:
+                bad.append("outside its scene")
         if start < 0 or end <= start or (duration_s is not None and end > duration_s + 1e-6):
             bad.append(f"span {start}-{end} outside the video")
         if start < prev_end - 1e-6:
@@ -87,7 +143,7 @@ def edl_valid(plan: EditPlan, seg_contexts: list[SegContext], duration_s: float 
                     e.seg_id,
                     (start, end),
                     f"This cut can't be rendered ({', '.join(bad)}).",
-                    fix="Keep this part within the video, in order, at a playable speed.",
+                    fix="Keep this part within its scene and the video, in order, at a playable speed.",
                     structural="unknown segment" in bad,
                 )
             )
@@ -100,13 +156,18 @@ def edl_valid(plan: EditPlan, seg_contexts: list[SegContext], duration_s: float 
 
 
 def length_fit(
-    script: Script, voice_wps: float, *, voice: VoiceMode = "ai", scenes: Sequence[Scene] | None = None
+    script: Script,
+    voice_wps: float,
+    *,
+    voice: VoiceMode = "ai",
+    scenes: Sequence[Scene] | None = None,
+    clip_seconds: Mapping[str, float] | None = None,
 ) -> CheckResult:
     """AI narration must fill what its scenes can play: shorter leaves dead air, longer holds frames.
 
-    With ``scenes`` the band comes from code (the covered scenes' narration limits; idle scenes count
-    as 0), not from the writer's own target. The original voice is never spoken from the script, so
-    it is skipped.
+    With ``scenes`` the band comes from code, not from the writer's own target. An idle scene is 0–0
+    when this run may cut pauses, and its picture length when pauses must stay. The original voice
+    is never spoken from the script, so it is skipped.
     """
     issues: list[Issue] = []
     if voice == "original":
@@ -116,7 +177,8 @@ def length_fit(
     tolerance = 0.5 / voice_wps
     for block in script.blocks:
         low, high = _band(block, scenes)
-        duration = len(block.text.split()) / voice_wps
+        measured = None if clip_seconds is None else clip_seconds.get(block.block_id)
+        duration = len(block.text.split()) / voice_wps if measured is None else measured
         if duration < low - tolerance or duration > high + tolerance:
             short = duration < low
             words = round(abs((low if short else high) - duration) * voice_wps) or 1
@@ -161,10 +223,19 @@ def no_repetition(script: Script, voice: VoiceMode = "ai") -> CheckResult:
     return _script(NO_REPETITION, issues)
 
 
-def key_terms_kept(script: Script, key_terms: list[str], words: list[Word]) -> CheckResult:
+def key_terms_kept(
+    script: Script,
+    key_terms: list[str],
+    words: list[Word],
+    *,
+    scenes: Sequence[Scene] | None = None,
+) -> CheckResult:
     issues: list[Issue] = []
     for block in script.blocks:
-        spoken = _span_text(words, block.source_span)
+        if scenes is not None:
+            spoken = _vocabulary(scenes_in(scenes, block.seg_ids))
+        else:
+            spoken = _span_text(words, block.source_span)
         missing = [term for term in key_terms if _has_term(term, spoken) and not _has_term(term, block.text)]
         if missing:
             issues.append(
@@ -255,7 +326,11 @@ def nothing_invented(
                 if ctx is not None:
                     screen_parts.extend(ctx.screen_text)
             screen = "\n".join(screen_parts)
-        invented = [token for token in _claims(block.text) if token not in transcript and token not in screen]
+        invented = [
+            token
+            for token in _claims(block.text)
+            if not _has_term(token, transcript) and not _has_term(token, screen)
+        ]
         if invented:
             issues.append(
                 _issue(
@@ -408,34 +483,112 @@ def _fix_options_check(
     )
 
 
-def edl_covers_script(script: Script, plan: EditPlan, voice: VoiceMode = "ai") -> CheckResult:
-    """Every block keeps some picture; with AI voice its picture is also near the narration's length.
+def edl_covers_script(
+    script: Script,
+    plan: EditPlan,
+    voice: VoiceMode = "ai",
+    seg_contexts: Sequence[SegContext] = (),
+    *,
+    clip_seconds: Mapping[str, float] | None = None,
+) -> CheckResult:
+    """Every block keeps picture the fitter can play.
 
-    With the original voice the picture and the sound are cut together, so there is no separate
-    narration length to match.
+    AI voice uses that fitted picture: speed reset to 1, a cuttable span trimmed, a shortfall held.
+    It fails when a block has no picture, or a must-keep span would be cut. The original voice only
+    needs some kept picture, because picture and sound are cut together.
     """
+    if voice == "ai":
+        return _fitted_cover(script, plan, seg_contexts, clip_seconds)
     issues: list[Issue] = []
     entries: dict[str, list[EDLEntry]] = {}
     for entry in plan.entries:
         entries.setdefault(entry.seg_id, []).append(entry)
     for block in script.blocks:
         edited = _edited(block, entries)
-        if edited is None or edited <= 0 or (voice == "ai" and abs(edited - block.est_dur) > _DUR_TOL):
-            if edited is None or edited <= 0:
-                problem = "This line has no picture left under it."
-            else:
-                problem = f"{_s(edited)} s of picture for {_s(block.est_dur)} s of narration."
+        if edited is None or edited <= 0:
             issues.append(
                 _issue(
                     "edl_covers_script",
                     block.block_id,
                     block.source_span,
-                    problem,
-                    fix="Keep, cut or speed up this part so the picture matches the narration.",
-                    structural=edited is None,
+                    "This line has no picture left under it.",
+                    fix="Fit the source span or speed to the narration. Stay within the scene.",
+                    structural=True,
                 )
             )
     return _result("edl_covers_script", "video_editor", issues)
+
+
+def _fitted_cover(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: Sequence[SegContext],
+    clip_seconds: Mapping[str, float] | None = None,
+) -> CheckResult:
+    # Imported here: timeline already imports MAX_SPEED from this module.
+    from app.runs.timeline import narrated_units
+
+    clips = {block.block_id: block.est_dur for block in script.blocks} | dict(clip_seconds or {})
+    units = narrated_units(plan.entries, seg_contexts, clips, 0)
+    by_block: dict[str, list[Span]] = {}
+    for unit in units:
+        if unit.block_id is None:
+            continue
+        by_block.setdefault(unit.block_id, []).extend(piece.src for piece in unit.pieces)
+    contexts = {ctx.seg_id: ctx for ctx in seg_contexts}
+    issues: list[Issue] = []
+    for block in script.blocks:
+        spans = by_block.get(block.block_id, [])
+        if not spans or sum(end - start for start, end in spans) <= 0:
+            issues.append(
+                _issue(
+                    "edl_covers_script",
+                    block.block_id,
+                    block.source_span,
+                    "This line has no picture left under it.",
+                    fix="Fit the source span or speed to the narration. Stay within the scene.",
+                    structural=True,
+                )
+            )
+            continue
+        missed = _uncovered_must_keep(block, spans, contexts)
+        if missed is not None:
+            issues.append(
+                _issue(
+                    "edl_covers_script",
+                    block.block_id,
+                    missed,
+                    "This picture drops a moment that must stay.",
+                    fix="Keep this moment.",
+                )
+            )
+    return _result("edl_covers_script", "video_editor", issues)
+
+
+def _uncovered_must_keep(
+    block: ScriptBlock, spans: Sequence[Span], contexts: dict[str, SegContext]
+) -> Span | None:
+    for seg_id in block.seg_ids:
+        ctx = contexts.get(seg_id)
+        if ctx is None:
+            continue
+        for must in ctx.must_keep:
+            if not _spans_cover(spans, must):
+                return must
+    return None
+
+
+def _spans_cover(spans: Sequence[Span], needed: Span) -> bool:
+    cursor, end = needed
+    for start, stop in sorted(spans):
+        if stop <= cursor + 1e-6:
+            continue
+        if start > cursor + 1e-6:
+            return False
+        cursor = stop
+        if cursor >= end - 1e-6:
+            return True
+    return cursor >= end - 1e-6
 
 
 def cuts_spare_must_keep(plan: EditPlan, seg_contexts: list[SegContext]) -> CheckResult:
@@ -460,6 +613,21 @@ def cuts_spare_must_keep(plan: EditPlan, seg_contexts: list[SegContext]) -> Chec
     return _result("cuts_spare_must_keep", "video_editor", issues)
 
 
+def matching_clips(
+    spoken: Script, candidate: Script, clips: Mapping[str, float] | None
+) -> dict[str, float] | None:
+    """Keep a measured length only while the line text is still the text that was spoken."""
+    if not clips:
+        return None
+    text = {block.block_id: block.text for block in spoken.blocks}
+    kept = {
+        block.block_id: clips[block.block_id]
+        for block in candidate.blocks
+        if block.block_id in clips and text.get(block.block_id) == block.text
+    }
+    return kept or None
+
+
 def recheck(
     script: Script,
     plan: EditPlan,
@@ -475,6 +643,7 @@ def recheck(
     *,
     for_review: bool = False,
     scenes: Sequence[Scene] | None = None,
+    clip_seconds: Mapping[str, float] | None = None,
 ) -> list[CheckResult]:
     """Recompute every check from the current proposal. Stale script checks are not kept.
 
@@ -482,16 +651,26 @@ def recheck(
     ``scenes`` is the scene packet; it is rebuilt from the other inputs when not given.
     """
     if scenes is None:
-        scenes = scene_packet(words, segments, seg_contexts, transcript)
+        scenes = scene_packet(
+            words,
+            segments,
+            seg_contexts,
+            transcript,
+            pauses=True if fix_options is None else fix_options.pauses,
+        )
+    references = script_references(script, segments, seg_contexts)
+    if not references.passed:
+        return [references]
+    script = estimate_script(script, voice_wps)
     results = [
-        length_fit(script, voice_wps, voice=voice, scenes=scenes),
+        length_fit(script, voice_wps, voice=voice, scenes=scenes, clip_seconds=clip_seconds),
         no_repetition(script, voice),
-        key_terms_kept(script, transcript.key_terms, words),
+        key_terms_kept(script, transcript.key_terms, words, scenes=scenes),
         coverage_order(script, segments),
         nothing_invented(script, words, seg_contexts, scenes=scenes),
         clean_only(script, words, voice),
-        edl_valid(plan, seg_contexts, duration_s),
-        edl_covers_script(script, plan, voice),
+        edl_valid(plan, seg_contexts, duration_s, segments),
+        edl_covers_script(script, plan, voice, seg_contexts, clip_seconds=clip_seconds),
         cuts_spare_must_keep(plan, seg_contexts),
         _fix_options_check(transcript, plan, segments, fix_options or FixOptions(), source),
         _plain_reasons(transcript, plan),
@@ -504,10 +683,18 @@ def scene_packet(
     segments: list[Segment],
     seg_contexts: list[SegContext],
     transcript: TranscriptContext | None,
-) -> list[Scene]:
-    """The packet from the parts a stored proposal keeps (build_packet reads only words and segments)."""
+    intent: str | None = None,
+    summary: str | None = None,
+    *,
+    pauses: bool = True,
+) -> ScenePacket:
+    """The packet from the parts a stored proposal keeps (build_packet reads only words and segments).
+
+    ``intent`` and ``summary`` thread through to build_packet so a packet built here is the same shape
+    as the graph's; no check reads them (they are judgement, not mechanical rules).
+    """
     pre = PreprocessResult.model_construct(words=words, segments=segments)
-    return build_packet(pre, seg_contexts, transcript)
+    return build_packet(pre, seg_contexts, transcript, intent, summary, pauses=pauses)
 
 
 def _band(block: ScriptBlock, scenes: Sequence[Scene] | None) -> tuple[float, float]:
@@ -611,18 +798,25 @@ def _span_text(words: list[Word], span: tuple[float, float]) -> str:
 
 
 def _has_term(term: str, text: str) -> bool:
-    return re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE).search(text) is not None
+    """A number, URL, or quote matches as its own token. ``C++`` matches ``C++``; ``20`` is not ``2026``."""
+    if _NUMBER.fullmatch(term):
+        return term.casefold() in {number.casefold() for number in _NUMBER.findall(text)}
+    if _URL.fullmatch(term):
+        return term.casefold() in {url.casefold() for url in _URL.findall(text)}
+    return re.search(rf"(?<![\w]){re.escape(term)}(?![\w])", text, re.IGNORECASE) is not None
 
 
 def _claims(text: str) -> list[str]:
     return [*_NUMBER.findall(text), *_URL.findall(text), *_QUOTE.findall(text)]
 
 
-def _edited(block: ScriptBlock, entries: dict[str, list[EDLEntry]]) -> float | None:
+def _edited(
+    block: ScriptBlock, entries: dict[str, list[EDLEntry]], *, require_block: bool = False
+) -> float | None:
     total = 0.0
     for seg_id in dict.fromkeys(block.seg_ids):
         for entry in entries.get(seg_id, []):
-            if entry.action == "cut":
+            if entry.action == "cut" or (require_block and entry.block_id != block.block_id):
                 continue
             if entry.speed <= 0:
                 return None

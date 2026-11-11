@@ -58,6 +58,9 @@ describe("issue cards", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Fix with AI: 0:10-0:24" }));
     expect(onFix).toHaveBeenCalledWith(["iss-7f3a"], "Make it shorter");
+    onFix.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Send to AI" }));
+    expect(onFix).toHaveBeenCalledWith(["iss-7f3a"], "Make it shorter");
   });
 
   it("disables fixes while a fix runs; original voice changes only the cut", () => {

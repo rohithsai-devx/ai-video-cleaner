@@ -4,13 +4,13 @@ A missing bundle is never a silent fake: preprocess, propose and an AI-voice ren
 non-retryable ``ProviderError``.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 from app.agent import run as agent_run
 from app.agent.state import make_call
-from app.contracts.agent_loop import Issue
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import FixOptions, PreprocessResult, Proposal, Word
+from app.contracts.pipeline import FixOptions, Issue, PreprocessResult, Proposal, Word
 from app.pipeline import media
 from app.pipeline.engines import AgentOutput
 from app.providers.bundle import Providers
@@ -39,6 +39,21 @@ class MediaEngines:
             self._storage, run, raw_uri, transcribe=None if bundle is None else transcribe
         )
 
+    def _speak(self, run: RunRef, voice_id: str | None) -> Callable[[str], float]:
+        bundle = self._bundle
+        assert bundle is not None
+
+        def speak(text: str) -> float:
+            def once(line: str) -> tuple[bytes, float]:
+                clip = bundle.synthesize(
+                    make_call(str(run.workspace_id), str(run.id), "voice"), line, voice_id or ""
+                )
+                return clip.audio, clip.duration_s
+
+            return media.speak_block(self._storage, run.id, voice_id, once, text)
+
+        return speak
+
     async def propose(
         self,
         run: RunRef,
@@ -46,11 +61,18 @@ class MediaEngines:
         *,
         voice: VoiceMode = "original",
         fix_options: FixOptions | None = None,
+        voice_id: str | None = None,
     ) -> AgentOutput:
         if self._bundle is None:
             raise ProviderError("provider bundle is not configured for the agent stage", retryable=False)
         draft = await agent_run.run(
-            run, pre, self._bundle, voice=voice, fix_options=fix_options, reviewer=self._reviewer
+            run,
+            pre,
+            self._bundle,
+            voice=voice,
+            fix_options=fix_options,
+            reviewer=self._reviewer,
+            speak=self._speak(run, voice_id) if voice == "ai" else None,
         )
         return AgentOutput(**vars(draft))
 
@@ -63,6 +85,7 @@ class MediaEngines:
         *,
         voice: VoiceMode = "original",
         fix_options: FixOptions | None = None,
+        voice_id: str | None = None,
     ) -> AgentOutput:
         if self._bundle is None:
             raise ProviderError("provider bundle is not configured for the agent stage", retryable=False)
@@ -75,6 +98,7 @@ class MediaEngines:
             voice=voice,
             fix_options=fix_options or FixOptions(),
             reviewer=self._reviewer,
+            speak=self._speak(run, voice_id) if voice == "ai" else None,
         )
         return AgentOutput(**vars(draft))
 

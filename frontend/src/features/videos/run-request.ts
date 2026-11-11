@@ -17,16 +17,26 @@ export function runRequestBody({
   voice,
   voiceId,
   fixOptions,
+  intent,
 }: {
   mode: Mode;
   voice: Voice;
   voiceId: string;
   fixOptions: FixOptions;
-}): { mode: Mode; voice: Voice; voice_id?: string; fix_options: FixOptions } {
+  intent?: string;
+}): {
+  mode: Mode;
+  voice: Voice;
+  voice_id?: string;
+  fix_options: FixOptions;
+  intent?: string;
+} {
+  const trimmed = intent?.trim();
   return {
     mode,
     voice,
     ...(voice === "ai" ? { voice_id: voiceId } : {}),
     fix_options: { ...fixOptions },
+    ...(trimmed ? { intent: trimmed } : {}),
   };
 }

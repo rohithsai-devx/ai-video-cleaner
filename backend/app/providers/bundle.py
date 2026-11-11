@@ -35,6 +35,7 @@ class CallLog(BaseModel):
     run_id: str
     ok: bool
     latency_ms: int
+    error: str | None = None
 
 
 class Decision(BaseModel):
@@ -77,6 +78,7 @@ class Providers:
         model = self._settings.openai_chat_model
         started = time.perf_counter()
         ok = False
+        error: Exception | None = None
         try:
             result = chat(
                 self._openai_http,
@@ -88,8 +90,11 @@ class Providers:
             )
             ok = True
             return result
+        except Exception as exc:
+            error = exc
+            raise
         finally:
-            self._log(call, "openai", model, ok, started)
+            self._log(call, "openai", model, ok, started, error)
 
     def describe(
         self,
@@ -102,6 +107,7 @@ class Providers:
     ) -> SegContext:
         started = time.perf_counter()
         ok = False
+        error: Exception | None = None
         try:
             if not self._settings.gemma_base_url.strip():
                 raise ProviderError("GEMMA_BASE_URL is empty", retryable=False)
@@ -116,8 +122,11 @@ class Providers:
             )
             ok = True
             return result
+        except Exception as exc:
+            error = exc
+            raise
         finally:
-            self._log(call, "gemma", self._settings.gemma_model, ok, started)
+            self._log(call, "gemma", self._settings.gemma_model, ok, started, error)
 
     def _frame_url(self, uri: str) -> str:
         if not uri.startswith("gs://"):
@@ -137,6 +146,7 @@ class Providers:
         model = self._settings.openai_speech_model
         started = time.perf_counter()
         ok = False
+        error: Exception | None = None
         try:
             audio, duration_s = synthesize(
                 self._openai_http,
@@ -147,14 +157,18 @@ class Providers:
             )
             ok = True
             return Clip(audio=audio, duration_s=duration_s)
+        except Exception as exc:
+            error = exc
+            raise
         finally:
-            self._log(call, "openai", model, ok, started)
+            self._log(call, "openai", model, ok, started, error)
 
     def transcribe(self, call: Call, audio_uri: str) -> list[Word]:
         provider = self._settings.transcribe_provider
         model = "whisper-1" if provider == "openai" else "scribe_v2"
         started = time.perf_counter()
         ok = False
+        error: Exception | None = None
         try:
             if provider == "openai":
                 result = openai_transcribe(
@@ -166,14 +180,19 @@ class Providers:
                 result = elevenlabs_transcribe(self._elevenlabs_http, audio=Path(audio_uri))
             ok = True
             return result
+        except Exception as exc:
+            error = exc
+            raise
         finally:
-            self._log(call, provider, model, ok, started)
+            self._log(call, provider, model, ok, started, error)
 
     def yes_no(self, call: Call, question: str, ctx: str) -> Decision:
         messages = [{"role": "system", "content": question}, {"role": "user", "content": ctx}]
         return self.complete(call, messages, Decision)
 
-    def _log(self, call: Call, provider: str, model: str, ok: bool, started: float) -> None:
+    def _log(
+        self, call: Call, provider: str, model: str, ok: bool, started: float, error: Exception | None
+    ) -> None:
         try:
             self._recorder(
                 CallLog(
@@ -184,6 +203,7 @@ class Providers:
                     run_id=call.run_id,
                     ok=ok,
                     latency_ms=int((time.perf_counter() - started) * 1000),
+                    error=None if error is None else f"{type(error).__name__}: {error}"[:2000],
                 )
             )
         except Exception:

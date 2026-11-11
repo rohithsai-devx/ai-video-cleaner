@@ -56,13 +56,13 @@ async def test_complete_writes_one_provider_call_in_its_own_transaction(
     async with worker_tx(call.workspace_id) as conn:
         rows = await (
             await conn.execute(
-                "select stage, provider, model, run_id, ok, latency_ms, units, cost_usd"
+                "select stage, provider, model, run_id, ok, latency_ms, units, cost_usd, error"
                 " from provider_calls where run_id = %s",
                 (call.run_id,),
             )
         ).fetchall()
     assert len(rows) == 1
-    stage, provider, model, run_id, stored_ok, latency_ms, units, cost_usd = rows[0]
+    stage, provider, model, run_id, stored_ok, latency_ms, units, cost_usd, error = rows[0]
     assert (stage, provider, model, str(run_id), stored_ok) == (
         "script_writer",
         "openai",
@@ -72,6 +72,7 @@ async def test_complete_writes_one_provider_call_in_its_own_transaction(
     )
     assert latency_ms >= 0
     assert units is None and cost_usd is None
+    assert error is None if ok else "provider returned 500" in error
 
 
 @pytest.mark.asyncio(loop_scope="session")

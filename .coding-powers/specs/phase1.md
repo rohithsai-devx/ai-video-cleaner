@@ -6,11 +6,11 @@ Layout: `backend/app/{models,db,auth,storage,events,worker,routers}/`, `backend/
 
 ## A-db: migrations, auth table, RLS tests, CI
 
-- `docs/design/sql/04_auth.sql`: `public.user_credentials(user_id uuid primary key references users on delete cascade, password_hash text not null, created_at timestamptz not null default now())`, owned by `app_owner`, ENABLE + FORCE RLS, no grants to `app_api`/`app_worker`/`app_relay`, policies only for `app_definer`. Two `SECURITY DEFINER` functions owned by `app_definer` with pinned `search_path`, execute granted to `app_api`:
+- `backend/migrations/04_auth.sql`: `public.user_credentials(user_id uuid primary key references users on delete cascade, password_hash text not null, created_at timestamptz not null default now())`, owned by `app_owner`, ENABLE + FORCE RLS, no grants to `app_api`/`app_worker`/`app_relay`, policies only for `app_definer`. Two `SECURITY DEFINER` functions owned by `app_definer` with pinned `search_path`, execute granted to `app_api`:
   - `app.register_credentials(p_email citext, p_name text, p_hash text) returns uuid`: the `ensure_user` upsert, then insert credentials; raises `unique_violation` if credentials already exist.
   - `app.credentials_for(p_email citext) returns table (user_id uuid, password_hash text)`.
 - Append auth cases to `03_rls_tests.sql` in its style: `app_api` cannot select `user_credentials`; `credentials_for` returns the hash; a duplicate register is rejected. T17 (every table forced) still passes.
-- `backend/scripts/migrate.py` (psycopg, `DATABASE_URL_ADMIN`): apply `docs/design/sql/NN_*.sql` except `*_tests.sql`, in order; record each in `schema_migrations(filename, sha256, applied_at)`; skip applied; fail if an applied file's sha changed. `--fresh` recreates the target database. Afterwards, dev only: set `app_api`/`app_worker` passwords from `APP_API_PASSWORD`/`APP_WORKER_PASSWORD` when set.
+- `backend/scripts/migrate.py` (psycopg, `DATABASE_URL_ADMIN`): apply `backend/migrations/NN_*.sql` except `*_tests.sql`, in order; record each in `schema_migrations(filename, sha256, applied_at)`; skip applied; fail if an applied file's sha changed. `--fresh` recreates the target database. Afterwards, dev only: set `app_api`/`app_worker` passwords from `APP_API_PASSWORD`/`APP_WORKER_PASSWORD` when set.
 - `backend/scripts/check_db.py`: fresh-migrate a throwaway database, run `03_rls_tests.sql`, exit nonzero on any FAIL or ERROR.
 - `.github/workflows/ci.yml`: `postgres:16` service, uv, Python 3.12, ruff, pyright, `check_db.py`, pytest.
 

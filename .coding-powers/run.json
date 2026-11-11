@@ -1,22 +1,22 @@
 {
  "schemaVersion": 2,
- "taskClass": "C3",
- "task": "Post-upload quality series specs 1-3 (scene packet, revise loop + Fix with AI, review voice preview)",
- "phase": "blocked",
+ "taskClass": "C2",
+ "task": "Review freeze: no unsavable agent choice, and no dead-end review screen",
+ "phase": "review",
  "fixedPoints": {
-  "base": "da664d8",
+  "base": "1cc3d12",
   "head": null
  },
  "artifacts": {
   "context": ".coding-powers/context.json",
-  "specs": ".coding-powers/specs/script-writer-context.md, .coding-powers/specs/revise-loop-and-fix-with-ai.md, .coding-powers/specs/review-voice-preview.md",
-  "results": "single series commit (RI:) on greeting-stepwise-check-i-a8d82136",
+  "specs": "none (owner-reported defect, no spec)",
+  "results": ".coding-powers/acceptance.json; /tmp/replay_save.py, /tmp/verify_spots.py (local evidence)",
   "acceptance": ".coding-powers/acceptance.json",
-  "handoff": null
+  "handoff": ".coding-powers/workflows/review-freeze-1.js, review-freeze-2.js, review-freeze-review.js"
  },
- "nextAction": "Owner live check (s1/s2/s3-live) per docs/plan/quality-series/implementation-prompt.md",
+ "nextAction": "Owner browser check of the recovery path on a new recording, then decide the commit split for the uncommitted tree",
  "blockers": [
-  "owner live check: s1-live, s2-live, s3-live need the real OpenAI/Qwen stack"
+  "live-recovery needs the owner: new recording, API + worker + next dev running"
  ],
- "updatedAt": "2026-11-02T00:00:00Z"
+ "updatedAt": "2026-11-04T11:20:00.000Z"
 }

@@ -4,6 +4,7 @@ Review lives outside the agent graph. The caller locks the run first.
 """
 
 import hashlib
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -12,12 +13,14 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from app.contracts.agent_loop import Issue
 from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import (
     CheckResult,
     EditPlan,
+    EDLEntryPatch,
+    Fix,
     FixOptions,
+    Issue,
     Proposal,
     Script,
     SegContext,
@@ -26,7 +29,15 @@ from app.contracts.pipeline import (
     TranscriptContext,
     Word,
 )
-from app.runs.checks import AGENT_ONLY_CHECKS, REVIEWER_CHECK, VOICE_WPS, recheck
+from app.runs import voice_clips
+from app.runs.checks import (
+    AGENT_ONLY_CHECKS,
+    REVIEWER_CHECK,
+    VOICE_WPS,
+    estimate_script,
+    matching_clips,
+    recheck,
+)
 from app.runs.exceptions import EditNotAllowed as EditNotAllowed
 from app.runs.exceptions import InvalidEdl as InvalidEdl
 from app.runs.exceptions import NoProposal as NoProposal
@@ -36,6 +47,9 @@ from app.runs.lifecycle import Event, RunRef, advance, load
 from app.runs.schemas import PreviewPiece, PreviewUnit, ProposalUpdate
 from app.runs.timeline import plan_render
 from app.shared.db import Conn, enqueue
+from app.shared.storage import GcsStorage
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -46,13 +60,29 @@ class Keyframe:
 
 
 def issues_of(checks: list[CheckResult]) -> list[Issue]:
-    """Open issues for review cards: failed checks' issues plus advisory reviewer issues."""
-    return [
+    """Open issues for review cards: failed checks' issues plus advisory reviewer issues.
+
+    One card per issue_id: the same reviewer issue can be saved in more than one check result
+    across versions, so the first occurrence is kept, upgraded to structural when any copy of
+    that id is structural. Order is otherwise preserved.
+    """
+    open_issues = [
         issue
         for check in checks
         if check.name not in AGENT_ONLY_CHECKS and (not check.passed or check.name == REVIEWER_CHECK)
         for issue in check.issues
     ]
+    structural = {issue.issue_id for issue in open_issues if issue.structural}
+    cards: dict[str, Issue] = {}
+    for issue in open_issues:
+        if issue.issue_id in cards:
+            continue
+        cards[issue.issue_id] = (
+            issue
+            if issue.structural or issue.issue_id not in structural
+            else issue.model_copy(update={"structural": True})
+        )
+    return list(cards.values())
 
 
 def _to_proposal(row: dict[str, Any]) -> Proposal:
@@ -138,6 +168,7 @@ def preview_units(
     proposal: Proposal, *, voice: VoiceMode, fps: float, clip_seconds: dict[str, float]
 ) -> list[PreviewUnit]:
     """plan_render for this version, as the API shape. Measured clip lengths where they exist."""
+    proposal = proposal.model_copy(update={"script": estimate_script(proposal.script)})
     return [
         PreviewUnit(
             pieces=[PreviewPiece(src=p.src, speed=p.speed, freeze_s=p.freeze_s) for p in unit.pieces],
@@ -208,14 +239,22 @@ def _keyed_diff[T: BaseModel](
 
 def _check_trust(old: Proposal, new: ProposalUpdate) -> None:
     """A user may change only script block text, EDL action/speed and must_keep; ids must match."""
-    bad = _keyed_diff("script.blocks", old.script.blocks, new.script.blocks, lambda b: b.block_id, {"text"})
-    bad += _keyed_diff(
-        "edit_plan.entries",
-        old.edit_plan.entries,
-        new.edit_plan.entries,
-        lambda e: e.seg_id,
-        {"action", "speed"},
+    # Estimates are derived again after validation, so a stale client estimate is harmless.
+    bad = _keyed_diff(
+        "script.blocks", old.script.blocks, new.script.blocks, lambda b: b.block_id, {"text", "est_dur"}
     )
+    # A scene can have several cuts; immutable entry fields identify each position.
+    if len(old.edit_plan.entries) != len(new.edit_plan.entries):
+        bad.append("edit_plan.entries ids")
+    else:
+        for index, (previous, entry) in enumerate(
+            zip(old.edit_plan.entries, new.edit_plan.entries, strict=True)
+        ):
+            before = previous.model_dump(mode="json", exclude={"action", "speed"})
+            after = entry.model_dump(mode="json", exclude={"action", "speed"})
+            bad.extend(
+                f"edit_plan.entries[{index}].{field}" for field in before if before[field] != after[field]
+            )
     bad += _keyed_diff("seg_contexts", old.seg_contexts, new.seg_contexts, lambda s: s.seg_id, {"must_keep"})
     if old.script.model_dump(mode="json", exclude={"blocks"}) != new.script.model_dump(
         mode="json", exclude={"blocks"}
@@ -236,13 +275,11 @@ def _review_edits(old: Proposal, new: ProposalUpdate) -> list[tuple[str, str, An
     for b in new.script.blocks:
         if old_blocks.get(b.block_id) != b.text:
             edits.append(("block_text", b.block_id, old_blocks.get(b.block_id), b.text))
-    old_entries = {e.seg_id: e for e in old.edit_plan.entries}
-    for e in new.edit_plan.entries:
-        prev = old_entries.get(e.seg_id)
-        if prev is None or (prev.action == "cut") != (e.action == "cut"):
-            edits.append(("cut_toggle", e.seg_id, prev.action if prev else None, e.action))
-        if prev is None or prev.speed != e.speed:
-            edits.append(("speed", e.seg_id, prev.speed if prev else None, e.speed))
+    for prev, e in zip(old.edit_plan.entries, new.edit_plan.entries, strict=True):
+        if (prev.action == "cut") != (e.action == "cut"):
+            edits.append(("cut_toggle", e.seg_id, prev.action, e.action))
+        if prev.speed != e.speed:
+            edits.append(("speed", e.seg_id, prev.speed, e.speed))
     old_keep = {s.seg_id: s.must_keep for s in old.seg_contexts}
     for s in new.seg_contexts:
         if old_keep.get(s.seg_id) != s.must_keep:
@@ -294,13 +331,28 @@ async def _check_inputs(conn: Conn, run: RunRef) -> tuple[VoiceMode, FixOptions,
     )
 
 
+async def _measured(
+    storage: GcsStorage | None, conn: Conn, run: RunRef, proposal: Proposal, voice: VoiceMode
+) -> dict[str, float] | None:
+    """Stored clip lengths for this script. None when this check has no storage or no AI voice."""
+    if storage is None or voice != "ai":
+        return None
+    cur = await conn.execute("select voice_id from runs where id = %s", (run.id,))
+    row = await cur.fetchone()
+    voice_id = None if row is None else row["voice_id"]
+    found = await voice_clips.existing_clips(storage, run.id, proposal, voice_clips.resolve_voice(voice_id))
+    return {block_id: ref.duration_s for block_id, ref in found.items() if ref is not None}
+
+
 def _check_base(base_version: int | None, latest_: Proposal) -> None:
     """Compare-and-set on the version. Safe without a race window: the caller holds the run row lock."""
     if base_version is not None and base_version != latest_.version:
         raise VersionConflict(base_version, latest_.version)
 
 
-async def save_edit(conn: Conn, run: RunRef, update: ProposalUpdate) -> Proposal:
+async def save_edit(
+    conn: Conn, run: RunRef, update: ProposalUpdate, *, storage: GcsStorage | None = None
+) -> Proposal:
     """Write version n+1 (source='user') after the trust rule passes. The run must be locked."""
     if run.status != "awaiting_review":
         raise NotReviewable(f"run is {run.status}, not awaiting_review")
@@ -310,7 +362,9 @@ async def save_edit(conn: Conn, run: RunRef, update: ProposalUpdate) -> Proposal
     _, old = found
     _check_base(update.base_version, old)
     _check_trust(old, update)
+    update = update.model_copy(update={"script": estimate_script(update.script)})
     voice, fix_options, words, segments = await _check_inputs(conn, run)
+    draft = old.model_copy(update={"script": update.script, "edit_plan": update.edit_plan})
     checks = recheck(
         update.script,
         update.edit_plan,
@@ -324,9 +378,10 @@ async def save_edit(conn: Conn, run: RunRef, update: ProposalUpdate) -> Proposal
         fix_options,
         "user",
         for_review=True,
+        clip_seconds=await _measured(storage, conn, run, draft, voice),
     )
     # Reviewer issues are advisory: one whose block or entry the user edited is cleared, not re-judged.
-    checks += _untouched_reviewer(old, update)
+    checks += _untouched_reviewer(old, update.script, update.edit_plan)
     new = old.model_copy(
         update={
             "version": old.version + 1,  # safe: the run row is locked
@@ -371,7 +426,9 @@ async def save_edit(conn: Conn, run: RunRef, update: ProposalUpdate) -> Proposal
     return new
 
 
-async def restore_version(conn: Conn, run: RunRef, base_version: int, version: int) -> Proposal:
+async def restore_version(
+    conn: Conn, run: RunRef, base_version: int, version: int, *, storage: GcsStorage | None = None
+) -> Proposal:
     """Undo for Fix with AI: write version n+1 (source='user') with an earlier version's content.
 
     The earlier version was a saved proposal, so the trust rule for hand edits does not apply; checks are
@@ -407,6 +464,7 @@ async def restore_version(conn: Conn, run: RunRef, base_version: int, version: i
         fix_options,
         "user",
         for_review=True,
+        clip_seconds=await _measured(storage, conn, run, old, voice),
     )
     checks += [check for check in old.checks if check.name == REVIEWER_CHECK]
     new = old.model_copy(
@@ -439,7 +497,9 @@ async def restore_version(conn: Conn, run: RunRef, base_version: int, version: i
     return new
 
 
-async def approve(conn: Conn, run: RunRef, base_version: int | None = None) -> list[Event]:
+async def approve(
+    conn: Conn, run: RunRef, base_version: int | None = None, *, storage: GcsStorage | None = None
+) -> list[Event]:
     """Re-check the latest version, record the approval, advance to approved (enqueues post-io).
 
     With ``base_version``, the latest version must be that one. The run must be locked.
@@ -456,10 +516,56 @@ async def approve(conn: Conn, run: RunRef, base_version: int | None = None) -> l
     open_spots = [spot for spot in proposal.spots if not _valid_choice(spot, choices.get(spot.spot_id))]
     script = proposal.script
     edit_plan = proposal.edit_plan
+    clips = await _measured(storage, conn, run, proposal, voice)
     defaults: list[tuple[str, str, str]] = []
     if open_spots:
-        script, edit_plan = _apply_default_fixes(proposal, open_spots)
-        defaults = [(spot.spot_id, spot.fixes[0].fix_id, "default") for spot in open_spots]
+        # A default is only applied when it keeps the draft no worse than it already is. A spot saved
+        # before fixes were validated can offer a choice that no longer fits, and that must not block
+        # a render of the draft the user is looking at: the spot is left open instead.
+        def keeps_clean(candidate: tuple[Script, EditPlan]) -> bool:
+            return not (
+                _failing_pairs(
+                    *candidate,
+                    proposal.seg_contexts,
+                    proposal.transcript_ctx,
+                    words,
+                    segments,
+                    run.duration_s,
+                    voice,
+                    fix_options,
+                    clip_seconds=matching_clips(proposal.script, candidate[0], clips),
+                )
+                - base_pairs
+            )
+
+        base_pairs = _failing_pairs(
+            script,
+            edit_plan,
+            proposal.seg_contexts,
+            proposal.transcript_ctx,
+            words,
+            segments,
+            run.duration_s,
+            voice,
+            fix_options,
+            clip_seconds=clips,
+        )
+        picked: list[tuple[Spot, Fix]] = []
+        running: tuple[Script, EditPlan] = (script, edit_plan)
+        for spot in open_spots:
+            fix = next((fix for fix in spot.fixes if keeps_clean(_patched(*running, fix))), None)
+            if fix is None:
+                log.warning(
+                    "spot %s left open at approval for run %s: no fix keeps the draft clean",
+                    spot.spot_id,
+                    run.id,
+                )
+                continue
+            picked.append((spot, fix))
+            running = _apply_default_fixes(proposal, picked)
+        if picked:
+            script, edit_plan = running
+            defaults = [(spot.spot_id, fix.fix_id, "default") for spot, fix in picked]
     checks = recheck(
         script,
         edit_plan,
@@ -473,6 +579,9 @@ async def approve(conn: Conn, run: RunRef, base_version: int | None = None) -> l
         fix_options,
         "user" if open_spots else proposal.source,
         for_review=True,
+        clip_seconds=await _measured(
+            storage, conn, run, proposal.model_copy(update={"script": script, "edit_plan": edit_plan}), voice
+        ),
     )
     failed = [check for check in checks if not check.passed]
     if failed:
@@ -518,45 +627,121 @@ def _valid_choice(spot: Spot, choice: tuple[str, str] | None) -> bool:
     return choice is not None and choice[0] in {fix.fix_id for fix in spot.fixes}
 
 
-def _apply_default_fixes(proposal: Proposal, spots: list[Spot]) -> tuple[Script, EditPlan]:
+def _patched(script: Script, plan: EditPlan, fix: Fix) -> tuple[Script, EditPlan]:
+    """The draft a fix produces: the block text or the entry action and speed, in place."""
+    patch = fix.patch
+    if patch.block is not None:
+        blocks = [
+            block.model_copy(update={"text": patch.block.text})
+            if block.block_id == patch.block.block_id
+            else block
+            for block in script.blocks
+        ]
+        return script.model_copy(update={"blocks": blocks}), plan
+    assert patch.entry is not None
+    entries = [
+        entry.model_copy(update={"action": patch.entry.action, "speed": patch.entry.speed})
+        if entry.seg_id == patch.entry.seg_id
+        else entry
+        for entry in plan.entries
+    ]
+    return script, plan.model_copy(update={"entries": entries})
+
+
+def _failing_pairs(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: list[SegContext],
+    transcript: TranscriptContext,
+    words: list[Word],
+    segments: list[Segment],
+    duration_s: float | None,
+    voice: VoiceMode,
+    fix_options: FixOptions,
+    clip_seconds: dict[str, float] | None = None,
+) -> set[tuple[str, str]]:
+    """Failing (check, where) pairs a saved version of this draft carries; advisory notes aside."""
+    checks = recheck(
+        script,
+        plan,
+        seg_contexts,
+        transcript,
+        words,
+        segments,
+        duration_s,
+        voice,
+        VOICE_WPS,
+        fix_options,
+        "user",
+        for_review=True,
+        clip_seconds=clip_seconds,
+    )
+    return _failed_items(checks)
+
+
+def _apply_default_fixes(proposal: Proposal, picked: list[tuple[Spot, Fix]]) -> tuple[Script, EditPlan]:
+    """The plan after each open spot's first fix is applied, as save-time version n+1 would store it.
+
+    An entry patch names a ``seg_id`` and applies to every entry with that seg_id, in place: a
+    scene split into several cut entries keeps all of them, in order (count and positions never
+    change). That matches the reviewer's view, where a chosen fix patch reaches each entry with
+    the same seg_id (``effectiveEntries`` in review-model.ts).
+    """
     blocks = {block.block_id: block for block in proposal.script.blocks}
-    entries = {entry.seg_id: entry for entry in proposal.edit_plan.entries}
-    for spot in spots:
-        if not spot.fixes:
-            raise ValueError(f"spot {spot.spot_id} has no default fix")
-        patch = spot.fixes[0].patch
+    known = {entry.seg_id for entry in proposal.edit_plan.entries}
+    entry_patches: dict[str, EDLEntryPatch] = {}
+    for _spot, fix in picked:
+        patch = fix.patch
         if patch.block is not None:
             block = blocks.get(patch.block.block_id)
             if block is None:
                 raise ValueError(f"default fix refers to unknown block {patch.block.block_id}")
             blocks[block.block_id] = block.model_copy(update={"text": patch.block.text})
         elif patch.entry is not None:
-            entry = entries.get(patch.entry.seg_id)
-            if entry is None:
+            if patch.entry.seg_id not in known:
                 raise ValueError(f"default fix refers to unknown segment {patch.entry.seg_id}")
-            entries[entry.seg_id] = entry.model_copy(
-                update={
-                    "action": patch.entry.action,
-                    "speed": patch.entry.speed,
-                }
-            )
+            entry_patches[patch.entry.seg_id] = patch.entry
+    entries = [
+        entry.model_copy(update={"action": patch.action, "speed": patch.speed})
+        if (patch := entry_patches.get(entry.seg_id)) is not None
+        else entry
+        for entry in proposal.edit_plan.entries
+    ]
     return (
-        proposal.script.model_copy(update={"blocks": list(blocks.values())}),
-        proposal.edit_plan.model_copy(update={"entries": list(entries.values())}),
+        estimate_script(proposal.script.model_copy(update={"blocks": list(blocks.values())})),
+        proposal.edit_plan.model_copy(update={"entries": entries}),
     )
 
 
-def _edited_ids(old: Proposal, update: ProposalUpdate) -> set[str]:
+def _edited_ids(old: Proposal, script: Script, plan: EditPlan) -> set[str]:
     before = {block.block_id: block for block in old.script.blocks}
-    ids = {block.block_id for block in update.script.blocks if before.get(block.block_id) != block}
-    ids |= set(before) - {block.block_id for block in update.script.blocks}
+    ids = {block.block_id for block in script.blocks if before.get(block.block_id) != block}
+    ids |= set(before) - {block.block_id for block in script.blocks}
     entries = {entry.seg_id: entry for entry in old.edit_plan.entries}
-    ids |= {entry.seg_id for entry in update.edit_plan.entries if entries.get(entry.seg_id) != entry}
+    ids |= {entry.seg_id for entry in plan.entries if entries.get(entry.seg_id) != entry}
     return ids
 
 
-def _untouched_reviewer(old: Proposal, update: ProposalUpdate) -> list[CheckResult]:
-    edited = _edited_ids(old, update)
+def _changed_targets(old: Proposal, script: Script, plan: EditPlan) -> set[str]:
+    """The block and entry ids a fix really changed: text, action or speed, not derived durations.
+
+    ``estimate_script`` rewrites ``est_dur`` on every block, so comparing whole models would call
+    an untouched block edited and let a no-op fix through.
+    """
+    before = {block.block_id: block.text for block in old.script.blocks}
+    ids = {block.block_id for block in script.blocks if before.get(block.block_id) != block.text}
+    old_entries = {(e.seg_id, tuple(e.src)): (e.action, e.speed) for e in old.edit_plan.entries}
+    ids |= {
+        entry.seg_id
+        for entry in plan.entries
+        if old_entries.get((entry.seg_id, tuple(entry.src))) != (entry.action, entry.speed)
+    }
+    return ids
+
+
+def _untouched_reviewer(old: Proposal, script: Script, plan: EditPlan) -> list[CheckResult]:
+    """The saved version's reviewer issues whose block or entry this draft does not touch."""
+    edited = _edited_ids(old, script, plan)
     out: list[CheckResult] = []
     for check in old.checks:
         if check.name != REVIEWER_CHECK:
@@ -567,24 +752,67 @@ def _untouched_reviewer(old: Proposal, update: ProposalUpdate) -> list[CheckResu
     return out
 
 
+async def draft_issues(
+    conn: Conn,
+    run: RunRef,
+    old: Proposal,
+    script: Script,
+    edit_plan: EditPlan,
+    seg_contexts: list[SegContext],
+    *,
+    storage: GcsStorage | None = None,
+) -> list[Issue]:
+    """The review issues a save of this draft would store: a dry run of ``save_edit``'s checks.
+
+    Same inputs as save_edit (voice, fix options, words, segments, duration from the run), same
+    carry-forward of the saved version's untouched reviewer issues, same ``issues_of`` dedupe, so
+    a draft card's id matches the saved card after a save. Nothing is written.
+    """
+    script = estimate_script(script)
+    voice, fix_options, words, segments = await _check_inputs(conn, run)
+    draft = old.model_copy(update={"script": script, "edit_plan": edit_plan, "seg_contexts": seg_contexts})
+    checks = recheck(
+        script,
+        edit_plan,
+        seg_contexts,
+        old.transcript_ctx,
+        words,
+        segments,
+        run.duration_s,
+        voice,
+        VOICE_WPS,
+        fix_options,
+        "user",
+        for_review=True,
+        clip_seconds=await _measured(storage, conn, run, draft, voice),
+    )
+    # Reviewer issues are advisory and carried forward exactly as a save would.
+    checks += _untouched_reviewer(old, script, edit_plan)
+    return issues_of(checks)
+
+
 def fix_issues(base: Proposal, payload: dict[str, Any], duration: float) -> list[Issue]:
     """The chosen issues plus the instruction as a user issue."""
     wanted = set(payload.get("issue_ids") or [])
-    chosen = [issue for issue in base.issues if issue.issue_id in wanted]
     instruction = (payload.get("instruction") or "").strip()
+    chosen = [issue for issue in base.issues if issue.issue_id in wanted or (instruction and not wanted)]
     if instruction:
         raw_span = payload.get("span")
-        span = (float(raw_span[0]), float(raw_span[1])) if raw_span else (0.0, duration)
+        scoped = chosen and len({issue.where for issue in chosen}) == 1
+        span = (
+            (float(raw_span[0]), float(raw_span[1]))
+            if raw_span
+            else (chosen[0].span if scoped else (0.0, duration))
+        )
         chosen.append(
             Issue(
                 issue_id="user-instruction",
-                where="video" if not raw_span else "moment",
+                where=chosen[0].where if scoped else ("video" if not raw_span else "moment"),
                 span=span,
                 problem=instruction,
                 fix=instruction,
                 source="user",
-                # No keyword rules: the writer judges a free-text request, so it gets the full draft to redo.
-                structural=True,
+                structural=not scoped or any(issue.structural for issue in chosen),
             )
         )
     return chosen
@@ -644,7 +872,13 @@ class _FixOutput(BaseModel):
 
 
 async def save_fix(
-    conn: Conn, run: RunRef, base: Proposal, out: BaseModel, issues: list[Issue]
+    conn: Conn,
+    run: RunRef,
+    base: Proposal,
+    out: BaseModel,
+    issues: list[Issue],
+    *,
+    storage: GcsStorage | None = None,
 ) -> Proposal | None:
     """Save the fix as version n+1 (source 'user') when it succeeded, else None (n stays current).
 
@@ -652,10 +886,14 @@ async def save_fix(
     issues that were already open may stay open. The run must be locked.
     """
     fixed = _FixOutput.model_validate(out.model_dump())
+    fixed = fixed.model_copy(update={"script": estimate_script(fixed.script)})
     found = await latest(conn, run)
     if found is None or found[1].version != base.version:
         return None
     voice, fix_options, words, segments = await _check_inputs(conn, run)
+    held = base.model_copy(
+        update={"script": fixed.script, "edit_plan": fixed.edit_plan, "seg_contexts": fixed.seg_contexts}
+    )
     checks = recheck(
         fixed.script,
         fixed.edit_plan,
@@ -669,6 +907,7 @@ async def save_fix(
         fix_options,
         "user",
         for_review=True,
+        clip_seconds=await _measured(storage, conn, run, held, voice),
     )
     before = _failed_items(base.checks)
     now_failing = _failed_items(checks)
@@ -676,7 +915,18 @@ async def save_fix(
     advisory = [check for check in fixed.checks if check.name == REVIEWER_CHECK]
     open_review = {issue.where for check in advisory for issue in check.issues}
     chosen_review = {issue.where for issue in issues if issue.source == "reviewer"}
-    if now_failing - before or chosen & now_failing or chosen_review & open_review:
+    # An advisory note is a second opinion, not a gate: a fix lands when it actually changed that
+    # target and broke no check, even if the reviewer still wants more. Otherwise a reworded block
+    # can never be saved and the viewer is told nothing changed.
+    edited = _changed_targets(base, fixed.script, fixed.edit_plan)
+    still_flagged = chosen_review & open_review - edited
+    if now_failing - before or chosen & now_failing or still_flagged:
+        log.warning(
+            "fix rejected for run %s: failed_checks=%s unresolved_reviewer_targets=%s",
+            run.id,
+            [(check.name, check.message) for check in checks if not check.passed],
+            sorted(still_flagged),
+        )
         return None
     checks += advisory
     new = base.model_copy(

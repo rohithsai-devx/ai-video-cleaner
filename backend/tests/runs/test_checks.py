@@ -31,6 +31,7 @@ from app.runs.checks import (
     recheck,
     scene_packet,
 )
+from app.runs.timeline import narrated_units
 
 
 def _block(**overrides: object) -> ScriptBlock:
@@ -123,6 +124,16 @@ def test_length_fit_allows_speech_on_the_target_boundary() -> None:
         ref_id=None,
         message="",
     )
+
+
+def test_length_fit_uses_a_measured_clip_when_one_is_supplied() -> None:
+    # Four words at 2.0 words/s is 2 s, on a 2 s band. A 0.5 s clip is the duration instead.
+    block = _block(text="one two three four", target_min=2.0, target_max=2.0)
+    script = Script(blocks=[block])
+    assert length_fit(script, 2.0).passed is True
+    measured = length_fit(script, 2.0, clip_seconds={"b1": 0.5})
+    assert measured.passed is False
+    assert measured.message == "b1: 0.5 s of narration for 2–2 s of picture."
 
 
 def test_length_fit_tolerates_word_granularity_at_a_single_value_target() -> None:
@@ -307,44 +318,52 @@ def test_clean_only_skips_when_voice_is_ai() -> None:
     )
 
 
-def test_edl_covers_script_rejects_when_edited_duration_is_off_by_more_than_half_a_second() -> None:
-    # (4 - 0) / 1 + 0 = 4.0; |4.0 - 2.0| = 2.0 > 0.5
-    script = Script(blocks=[_block(est_dur=2.0)])
+def test_edl_covers_script_passes_when_the_fitter_holds_an_uncuttable_scene() -> None:
+    # 4 s of picture under a 6 s line: the fitter keeps the span and holds the last frame for 2 s.
+    ctx = _ctx().model_copy(update={"cuttable": False, "min_dur": 4.0, "max_dur": 4.0})
+    script = Script(blocks=[_block(est_dur=6.0)])
     plan = EditPlan(entries=[_entry(src=(0.0, 4.0), speed=1.0, freeze_s=0.0)])
-    _expect(
-        edl_covers_script(script, plan),
-        name="edl_covers_script",
-        passed=False,
-        target="video_editor",
-        ref_id="b1",
-        message="b1: edited 4.0s vs estimated 2.0s",
+    [unit] = narrated_units(plan.entries, [ctx], {"b1": 6.0}, 0)
+    assert unit.pieces[-1].src == (0.0, 4.0)
+    assert unit.pieces[-1].speed == 1.0
+    assert unit.pieces[-1].freeze_s == 2.0
+    assert unit.seconds == 6.0
+    result = edl_covers_script(script, plan, "ai", [ctx])
+    assert (result.passed, result.target, result.ref_id, result.message) == (
+        True,
+        "video_editor",
+        None,
+        "",
     )
 
 
-def test_edl_covers_script_counts_speed_and_freeze_and_ignores_cuts() -> None:
-    # (4 - 0) / 2 + 0.5 = 2.5. The 16s cut is this block's segment and does not count.
-    # |4.0 - 3.5| = 0.5 is still inside the tolerance.
-    script = Script(
-        blocks=[
-            _block(block_id="b1", seg_ids=["s1", "s2"], est_dur=2.5),
-            _block(block_id="b2", seg_ids=["s3"], est_dur=3.5, source_span=(4.0, 8.0)),
-        ]
-    )
+def test_edl_covers_script_treats_a_reset_speed_as_the_same_picture() -> None:
+    # Speed 2 and speed 1 of 0–4 s both fit a 2 s line to the same 0–2 s picture.
+    ctx = _ctx().model_copy(update={"cuttable": True, "min_dur": 0.3, "max_dur": 4.0})
+    script = Script(blocks=[_block(est_dur=2.0)])
+    fast = EditPlan(entries=[_entry(src=(0.0, 4.0), action="speed", speed=2.0, freeze_s=0.5)])
+    normal = EditPlan(entries=[_entry(src=(0.0, 4.0), action="keep", speed=1.0, freeze_s=0.0)])
+    fast_units = narrated_units(fast.entries, [ctx], {"b1": 2.0}, 0)
+    normal_units = narrated_units(normal.entries, [ctx], {"b1": 2.0}, 0)
+    assert [(p.src, p.speed, p.freeze_s) for p in fast_units[0].pieces] == [((0.0, 2.0), 1.0, 0.0)]
+    assert [(p.src, p.speed, p.freeze_s) for p in normal_units[0].pieces] == [((0.0, 2.0), 1.0, 0.0)]
+    assert edl_covers_script(script, fast, "ai", [ctx]).passed is True
+    assert edl_covers_script(script, normal, "ai", [ctx]).passed is True
+
+
+def test_edl_covers_script_fails_when_the_fitted_picture_drops_a_must_keep() -> None:
+    ctx = _ctx().model_copy(update={"cuttable": True, "min_dur": 0.3, "must_keep": [(2.5, 3.5)]})
+    script = Script(blocks=[_block(est_dur=2.0)])
     plan = EditPlan(
         entries=[
-            _entry("s1", src=(0.0, 4.0), action="speed", speed=2.0, freeze_s=0.5),
-            _entry("s2", src=(4.0, 20.0), action="cut", block_id="b1"),
-            _entry("s3", src=(0.0, 4.0), speed=1.0, freeze_s=0.0, block_id="b2"),
+            _entry(src=(0.0, 2.0), action="keep"),
+            _entry(src=(2.0, 4.0), action="cut"),
         ]
     )
-    _expect(
-        edl_covers_script(script, plan),
-        name="edl_covers_script",
-        passed=True,
-        target="video_editor",
-        ref_id=None,
-        message="",
-    )
+    result = edl_covers_script(script, plan, "ai", [ctx])
+    assert (result.passed, result.target, result.ref_id) == (False, "video_editor", "b1")
+    assert result.message == "b1: This picture drops a moment that must stay."
+    assert result.issues[0].span == (2.5, 3.5)
 
 
 def test_edl_covers_script_ignores_narration_length_with_the_original_voice() -> None:
@@ -418,6 +437,28 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
     )
     assert by_name["length_fit"].passed is True
     assert by_name["clean_only"].passed is True
+
+
+def test_recheck_judges_narration_by_the_measured_clip() -> None:
+    # "Export the PDF" is 3 words. At 2 words/s that is 1.5 s, inside the 0.3–10 s scene band.
+    script, plan, contexts, transcript, words, segments = _passing_inputs()
+    guessed = recheck(script, plan, contexts, transcript, words, segments, 10.0, "ai", 2.0)
+    assert next(check for check in guessed if check.name == "length_fit").passed is True
+    measured = recheck(
+        script,
+        plan,
+        contexts,
+        transcript,
+        words,
+        segments,
+        10.0,
+        "ai",
+        2.0,
+        clip_seconds={"b1": 12.0},
+    )
+    fit = next(check for check in measured if check.name == "length_fit")
+    assert fit.passed is False
+    assert fit.message == "b1: 12 s of narration for 0.3–10 s of picture."
 
 
 def test_user_edit_is_not_rejected_by_agent_fix_options() -> None:
@@ -529,6 +570,24 @@ def test_length_fit_takes_the_band_from_the_covered_scenes_not_the_writer() -> N
     assert length_fit(Script(blocks=[ten]), 2.0, voice="ai", scenes=scenes).passed is True
 
 
+def test_an_idle_block_uses_picture_length_when_pauses_must_stay() -> None:
+    # Four words at 2.0 words/s is 2 s. The idle scene is 4 s of picture.
+    segment = _seg("s1", active=False)
+    block = _block(text="one two three four", seg_ids=["s1"], target_min=0.0, target_max=0.0)
+    script = Script(blocks=[block])
+    empty = TranscriptContext(steps=[], key_terms=[], drops=[])
+    cut = scene_packet([], [segment], [], empty, pauses=True)
+    stayed = scene_packet([], [segment], [], empty, pauses=False)
+    allowed = length_fit(script, 2.0, voice="ai", scenes=cut)
+    assert allowed.passed is False
+    assert allowed.issues[0].structural is True
+    assert allowed.message == "b1: 2 s of narration for 0–0 s of picture."
+    kept = length_fit(script, 2.0, voice="ai", scenes=stayed)
+    assert kept.passed is False
+    assert kept.issues[0].structural is False
+    assert kept.message == "b1: 2 s of narration for 4–4 s of picture."
+
+
 def test_length_fit_skips_the_original_voice() -> None:
     block = _block(target_min=50.0, target_max=60.0)
     assert length_fit(Script(blocks=[block]), 2.0, voice="original").passed is True
@@ -552,6 +611,28 @@ def test_no_repetition_passes_varied_narration_and_skips_the_original_voice() ->
     assert no_repetition(Script(blocks=[varied]), "ai").passed is True
     padded = _block(text="the code is long the code is long the code is long")
     assert no_repetition(Script(blocks=[padded]), "original").passed is True
+
+
+def test_kept_speech_and_screen_terms_are_one_vocabulary() -> None:
+    segments = [_seg("s1", active=True)]
+    contexts = [_ctx("s1", ["Plan 2026"])]
+    words = [Word(w="88", start=1.0, end=1.2), Word(w="C++", start=2.0, end=2.3)]
+    scenes = _scenes(contexts, segments, words, drops=[Drop(span=(0.9, 1.4), kind="filler", reason="um")])
+    # 88 is only inside the filler drop. C++ is spoken in the scene, outside this narrowed source_span.
+    omit = _block(text="Ship the plan", source_span=(0.0, 1.0))
+    script = Script(blocks=[omit])
+    assert key_terms_kept(script, ["88"], words, scenes=scenes).passed is True
+    assert nothing_invented(script, words, contexts, scenes=scenes).passed is True
+    added = nothing_invented(Script(blocks=[_block(text="Ship 88")]), words, contexts, scenes=scenes)
+    assert added.passed is False
+    assert added.message == "b1: The narration says 88, which is not said or shown here."
+    missing = key_terms_kept(script, ["C++"], words, scenes=scenes)
+    assert missing.passed is False
+    assert missing.message == "b1: The narration drops C++, which the speaker said here."
+    twenty = nothing_invented(Script(blocks=[_block(text="Plan 20")]), words, contexts, scenes=scenes)
+    assert twenty.passed is False
+    assert twenty.message == "b1: The narration says 20, which is not said or shown here."
+    assert nothing_invented(Script(blocks=[_block(text="Plan 2026")]), words, contexts, scenes=scenes).passed
 
 
 def test_nothing_invented_takes_its_vocabulary_from_the_block_scenes() -> None:

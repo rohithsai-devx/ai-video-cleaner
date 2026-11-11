@@ -113,11 +113,11 @@ def test_timeout_is_retryable() -> None:
     assert exc.value.retryable is True
 
 
-def test_non_schema_body_is_not_retryable() -> None:
+def test_non_schema_body_can_be_repaired_by_the_calling_node() -> None:
     transport, seen = _transport(200, _chat({"nope": True}))
     with pytest.raises(ProviderError) as exc:
         build(_settings(), transport=transport).complete(_call(), [], Label)
-    assert exc.value.retryable is False
+    assert exc.value.retryable is True
     assert len(seen) == 1
 
 

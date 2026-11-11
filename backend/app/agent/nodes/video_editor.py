@@ -1,4 +1,4 @@
-"""One structured call that writes the edit plan. Frame scores come from the recording."""
+"""One structured call that writes the edit plan. AI voice is spoken first, so the plan fits the clip."""
 
 import json
 from typing import Any
@@ -47,6 +47,8 @@ def _task(state: AgentState) -> str:
             "speed": state.fix_options.slow_parts,
         },
     }
+    if state.clip_seconds:
+        body["narration_s"] = state.clip_seconds
     return json.dumps(body)
 
 
@@ -60,5 +62,15 @@ VIDEO_EDITOR_NODE = NodeSpec(
 )
 
 
+def _spoken(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, float]:
+    """Measured seconds for each AI line. The store reuses a wav whose text did not change."""
+    speak = runtime.context.speak
+    if state.voice != "ai" or speak is None or state.script is None:
+        return dict(state.clip_seconds)
+    return {block.block_id: float(speak(block.text)) for block in state.script.blocks}
+
+
 def video_editor(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
-    return {"edit_plan": run_node(VIDEO_EDITOR_NODE, state, runtime)}
+    clips = _spoken(state, runtime)
+    state = state.model_copy(update={"clip_seconds": clips})
+    return {"edit_plan": run_node(VIDEO_EDITOR_NODE, state, runtime), "clip_seconds": clips}

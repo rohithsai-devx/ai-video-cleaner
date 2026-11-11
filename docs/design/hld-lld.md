@@ -123,7 +123,7 @@ The stages run in a fixed order (context, then script, then edit). The orchestra
 | `vlm_context` | VLM (Gemma 4 or a hosted VLM), called for each active segment in parallel | Segments, keyframe URIs, transcript slice | `seg_contexts[]` |
 | `transcript_context` | LLM | Words with timestamps | `transcript_ctx` (steps, key terms, drops) |
 | `script_writer` | LLM | `transcript_ctx`, `seg_contexts`, feedback | `script` (blocks with `seg_ids`, target min/max) |
-| `video_editor` | LLM + `compare_frames` tool | `script`, `seg_contexts`, keyframes, feedback | `edit_plan` (EDL + reasoning per segment) |
+| `video_editor` | LLM. AI voice speaks each line first (the wav is stored); frame scores are read in code | `script`, `seg_contexts`, keyframes, measured clip lengths, feedback | `edit_plan` (EDL + reasoning per segment) |
 
 ### Control flow
 
@@ -160,7 +160,10 @@ def orchestrator(state: AgentState, runtime: Runtime[Ctx]) -> Command[Literal[
 
 **Superseded by the revise loop (2026-11-02, spec `.coding-powers/specs/revise-loop-and-fix-with-ai.md`).** The sketch above is the original design; the code now works like this:
 
-- Checks emit structured `Issue`s (`app/contracts/agent_loop.py`: `issue_id`, `where`, `span`, `problem`, `evidence`, `fix`, `source`, `structural`) in plain words built from the scene packet (`app/runs/packet.py`); `CheckResult.message` is derived from them.
+- Scene prompt headers carry the actual `seg_id` and source times in seconds. Reference validation precedes content grading; unknown references produce structural repair feedback instead of false missing-narration or invented-content reports. Narration duration is derived from word count in code at writer/save/preview boundaries.
+- Each node call locally retries transient failures and malformed JSON up to three times; malformed responses receive their previous output and validation errors. Exhaustion is not retried again by the graph. Spot generation exhaustion preserves the complete draft with `spot_generation_failed`, prevents auto-approval and shows a review warning. Authentication/configuration rejection fails immediately.
+- Provider traces persist exception type and details in `provider_calls.error`; public errors distinguish unusable model output from rejected requests.
+- Checks emit structured `Issue`s (`app/contracts/pipeline.py`: `issue_id`, `where`, `span`, `problem`, `evidence`, `fix`, `source`, `structural`) in plain words built from the scene packet (`app/runs/packet.py`); `CheckResult.message` is derived from them.
 - Checks run first. Only a draft that passes them goes to the **reviewer**: a separate chat model (`REVIEWER_MODEL`, default `gpt-6-sol`, same OpenAI wire as the writer `gpt-6-luna`) whose prompt never says who wrote the draft. It returns `p_yes` plus issues (`source="reviewer"`).
 - Each round is an `Attempt` (full draft, issues, score = share of checks passed + `p_yes/100` as tie-break) in `AgentState.attempts_log[node]`, which replaces `feedback`/`attempts`.
 - Retries go through one runner, `app/agent/revise.py` (`NodeSpec` + `run_node`) used by `script_writer`, `video_editor`, `transcript_context` and `spot_writer`: `[system, task]` byte-identical on every attempt (prompt cache), then ONE consolidated message with the current draft and every still-open issue. The model returns changed items only (patch schemas) and code merges them, so passing items cannot regress. A structural open issue asks for the full schema and skips the merge.
@@ -178,7 +181,7 @@ def orchestrator(state: AgentState, runtime: Runtime[Ctx]) -> Command[Literal[
 | Nothing invented | Each block | A number, URL or quoted UI label appears in neither the transcript nor `screen_text` | `script_writer` |
 | Clean only | Each block | In original-audio mode, any word not in the source transcript | `script_writer` |
 | EDL valid | Edit plan | Times outside the video, overlaps, speed > `max_speed` (2.0) or a duration < `min_dur` (0.3 s) | `video_editor` |
-| EDL covers script | Edit plan | Edited duration of a block's segments ≠ its estimated speech duration ± tolerance | `video_editor` |
+| EDL covers script | Edit plan | Fitted picture (measured clip length when the line was spoken, otherwise the word-count estimate) leaves a block with no picture or drops a must-keep span | `video_editor` |
 
 The API imports the same check functions, so the review screen re-runs them on every user edit.
 
@@ -194,7 +197,7 @@ b.add_node("video_editor", video_editor, retry_policy=RetryPolicy(max_attempts=3
 b.add_edge(START, "orchestrator")
 for n in ["vlm_context", "transcript_context", "script_writer", "video_editor"]:
     b.add_edge(n, "orchestrator")
-graph = b.compile(checkpointer=PostgresSaver.from_conn_string(DB_URL))
+graph = b.compile(checkpointer=PostgresSaver.from_conn_string(DB_URL))  # target design: not built, see "Failure and resume"
 ```
 
 `RetryPolicy` covers transient provider errors (429/5xx) inside a node. It is separate from the orchestrator's quality retries.
@@ -218,7 +221,7 @@ Both pipelines are plain Python workers with no agent decisions. Preprocessing t
 
 | Step | AI voice mode | Original-audio mode |
 | --- | --- | --- |
-| `voice` | TTS for each block; measure each clip's real duration | No TTS; the recording's own audio is the voice |
+| `voice` | TTS for each block whose clip is not already stored; the editor spoke them, and this task fills any gap | No TTS; the recording's own audio is the voice |
 | `plan` (`pipeline/timeline.py`) | `narrated_units`: one unit per script block, pairing its clip with the kept entries that carry its `block_id`. Each entry gets a share of the clip; a cuttable span is trimmed toward it, never below `min_dur` or past a `must_keep` span. Narration is never sped up: a short picture holds its last frame (`freeze_s`), a long picture pads the clip with silence. Kept entries without a narrated block play silence | `original_units`: every kept entry's span minus the transcript drops, each piece paired with the same span of the recording's audio at the agent's `speed`. Drops therefore come out of picture and sound together |
 | `render` | ffmpeg, one picture+sound pair per unit: `trim`/`setpts` (plus `fps` after a speed-up, `tpad` for a hold) for the picture; the clip, the source `atrim` (+ `atempo` for speed) or `anullsrc` for the sound; both pinned to the unit's exact length, then `concat=v=1:a=1`; produce the MP4 + a poster frame | Same |
 | `publish` | Write `output_uri`, mark the video `ready`, emit `run.done` | Same |
@@ -925,9 +928,10 @@ The FastAPI service never handles media bytes. Uploads and playback go directly 
 | `GET` | `/runs/{id}/events` | SSE stream for one run | event stream |
 | `GET` | `/runs/{id}/proposal` | Latest proposal, review tracks, keyframe thumbnails and voice preview. `preview` includes render units, signed clips, original audio, `failed_blocks` and per-block `failure_counts`. After Retry, the client polls until a clip exists or its failure count increases | `ProposalView` |
 | `PUT` | `/runs/{id}/proposal` | User edits, with `base_version` (the version the user edited; `409 version_conflict` if someone saved since). Only block text, cut/speed and `must_keep` may change (otherwise `422`). Re-runs the EDL check against the stored segments and saves a new version + `review_edits` | `ProposalView` with fresh `checks` |
-| `POST` | `/runs/{id}/approve` | Optional body `{base_version}`: approves the latest saved version, refused with `409 version_conflict` if it is not the one the user saw. Compare-and-set `awaiting_review` to `approved`; enqueues postprocessing | `202` |
+| `POST` | `/runs/{id}/preview` | Body `{script, edit_plan, seg_contexts}`: dry-run `plan_render` for an unsaved draft. No save, no TTS, nothing written. Returns `PreviewDraft` `{units, issues}`: the plan units plus the review cards a save of this draft would store (same checks, same issue ids, untouched reviewer notes carried forward), so the review cards follow the draft while it is dirty; Fix with AI stays gated until the draft is saved | `PreviewDraft` |
+| `POST` | `/runs/{id}/approve` | Optional body `{base_version}`: approves the latest saved version, refused with `409 version_conflict` if it is not the one the user saw. A spot still without a choice gets its default fix applied first and saved as version n+1; an entry patch names a `seg_id` and applies to every entry with that `seg_id`, in place, so a scene split into several cut entries keeps all of them, in order. Compare-and-set `awaiting_review` to `approved`; enqueues postprocessing | `202` |
 | `POST` | `/runs/{id}/proposal/restore` | Undo for Fix with AI. Body `{base_version, version}`: saves an earlier version's content as version n+1 (`source=user`), rechecked; not subject to the hand-edit trust rule (a fix changes ids and estimates). Only from `awaiting_review`; stale base `409` | `200 ProposalView` |
-| `POST` | `/runs/{id}/fix` | Fix with AI. Body `{base_version, issue_ids?, instruction?, span?}`. Only from `awaiting_review` (else `409`); `base_version` must be the latest (`409 version_conflict`); needs a known issue or an instruction. Compare-and-set `awaiting_review → fixing` plus an outbox row on `agent` (stage `fix:v{base_version}:{request}`, task id `sha256(run_id:stage:attempt)`) in the same transaction. `request` is a per-request nonce: a failed fix leaves the same base version, and a retry with the same task id would be dropped by the outbox's unique `task_id`. A free-text instruction is always a structural issue (full redraft; no keyword rules). `fixing → cancelled` is legal so a stuck fix can be abandoned like a review. While `fixing`, approve and `PUT proposal` return `409`, `GET proposal` keeps returning the base version, and the `voice` task still makes its clips | `202 {status: fixing}` |
+| `POST` | `/runs/{id}/fix` | Fix with AI. Body `{base_version, issue_ids?, instruction?, span?}`. Only from `awaiting_review` (else `409`); `base_version` must be the latest (`409 version_conflict`); needs a known issue or an instruction. Compare-and-set `awaiting_review → fixing` plus an outbox row on `agent` (stage `fix:v{base_version}:{request}`, task id `sha256(run_id:stage:attempt)`) in the same transaction. `request` is a per-request nonce: a failed fix leaves the same base version, and a retry with the same task id would be dropped by the outbox's unique `task_id`. A free-text instruction carries the current selected issues, staying scoped when they share a block; an unscoped request uses a full redraft. `fixing → cancelled` is legal so a stuck fix can be abandoned like a review. While `fixing`, approve and `PUT proposal` return `409`, `GET proposal` keeps returning the base version, and the `voice` task still makes its clips | `202 {status: fixing}` |
 | `POST` | `/runs/{id}/voice/retry` | Body `{block_ids}`: re-enqueues the `voice` task for blocks whose clip failed after its 3 tries (listed in `preview.failed_blocks`); `409 no_failed_clips` when none of them failed. The stage names the failure counts, so a double click is one task | `202` |
 | `POST` | `/runs/{id}/cancel` | Marks the run `cancelled`; workers stop at the next stage boundary | `202` |
 | `POST` | `/videos/{id}/shares` | Body `{kind?, visibility, expires_at?}`; returns a live link of the same kind when one exists (`200`), otherwise creates it (`201`) | `{slug, url, kind}` |
@@ -940,6 +944,8 @@ The FastAPI service never handles media bytes. Uploads and playback go directly 
 ### Auth (phase 1)
 
 `POST /auth/signup` (`{email, password, name?}`) and `POST /auth/signin` (`{email, password}`) return `{access_token, token_type: "bearer", expires_in}`. Sign-up creates the user and a first workspace. Passwords are argon2-hashed in `user_credentials` (`04_auth.sql`): RLS forced and no direct grants to any app role, so the hash is reachable only through two `SECURITY DEFINER` functions, `app.register_credentials` and `app.credentials_for(email)`. Hashes are verified in Python. Tokens are HS256 (PyJWT), 30 minutes, `sub` = user id, no refresh token. The dependency decodes the token and then opens `tenant_tx(user_id)`. `register_credentials` claims any existing `users` row without credentials, which is safe while sign-up is the only way users are created; invites must change that first.
+
+Fix with AI seeds the existing draft as attempt zero, leaving three fresh attempts for its node. Script revisions recheck the existing cuts and preserve them when they still fit; changed block/scene assignments require a new plan. Plan patches carry the current draft's `entry_index` so a scene split into several cuts can be repaired without changing a different entry. Scope checks apply to the resolved entry, and AI narration coverage follows the block assignments used by the renderer.
 
 ### SSE events (`/runs/{id}/events`)
 
@@ -1001,10 +1007,14 @@ Each provider adapter declares `Limits(rps, max_concurrency)`. A Redis token buc
 
 ### Failure and resume
 
+**Corrected 2026-11-05 (verified against the code).** Checkpointing is **in-process only**: `agent/agent.py:checkpointer()` returns a `MemorySaver`, and `agent/run.py` builds a fresh one per call, so a thread cannot be resumed after the process dies. The `lg` schema exists but holds no tables, and nothing references `PostgresSaver`. The Postgres checkpoint design above remains the target; it is not implemented.
+
+What actually happens on a redelivery: the stage runs again from its inputs, which is safe because every write is idempotent (proposal v1 inserts `ON CONFLICT DO NOTHING`, `runs.pre` is overwritten with the same value, `_save_agent_output` is a no-op on replay). The cost is paying for the graph again, not a corrupted run.
+
 | Failure | Handling |
 | --- | --- |
-| Transient provider error inside a node | `RetryPolicy` on the node (3 attempts, with backoff) |
-| Worker crash mid-graph | The queue redelivers; the worker calls `graph.invoke(None, {"configurable": {"thread_id": run_id}})` and LangGraph resumes from the last checkpoint |
+| Transient provider error inside a node | `RetryPolicy` on the node (3 attempts, with backoff), plus node-local repair for malformed output |
+| Worker crash mid-graph | The queue redelivers and the stage **re-runs from the start**; the writes are idempotent, so nothing is corrupted. There is no checkpoint resume across processes (see above) |
 | Agent output still fails checks after `max_attempts` | Not an error: the proposal is flagged, and the run goes to `awaiting_review` |
 | A stage raises (pre, agent or post) | `stages.handle` rolls the stage back and moves the run to `failed` with `{stage, message, retryable: true}`. From `approved` it goes through `postprocessing`, because `run_transitions` has no `approved → failed`. A "Retry" button re-enqueues from that stage |
 | User cancels | Status `cancelled`; workers check it at each stage boundary and stop |

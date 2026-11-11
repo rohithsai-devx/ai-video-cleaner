@@ -24,8 +24,8 @@ from app.runs.schemas import (
     KeyframeThumb,
     Preview,
     PreviewClip,
+    PreviewDraft,
     PreviewRequest,
-    PreviewUnit,
     ProposalUpdate,
     ProposalView,
     RestoreRequest,
@@ -218,7 +218,7 @@ async def update_proposal(
         if run is None:
             raise not_found("run")
         with _domain_errors():
-            proposal = await review.save_edit(conn, run, body)
+            proposal = await review.save_edit(conn, run, body, storage=storage)
         frames = await review.keyframes(conn, run)
         agent_v1 = await review.first_version(conn, run_id)
         choices = await review.chosen_fixes(conn, run_id)
@@ -244,7 +244,9 @@ async def restore_proposal(
         if run is None:
             raise not_found("run")
         with _domain_errors():
-            proposal = await review.restore_version(conn, run, body.base_version, body.version)
+            proposal = await review.restore_version(
+                conn, run, body.base_version, body.version, storage=storage
+            )
         frames = await review.keyframes(conn, run)
         agent_v1 = await review.first_version(conn, run_id)
         choices = await review.chosen_fixes(conn, run_id)
@@ -263,15 +265,27 @@ async def restore_proposal(
 @router.post("/runs/{run_id}/preview", tags=["runs"])
 async def preview_draft(
     run_id: UUID, body: PreviewRequest, user_id: CurrentUser, storage: StorageDep
-) -> list[PreviewUnit]:
-    """Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths."""
+) -> PreviewDraft:
+    """Dry-run plan_render for an unsaved draft: no save, no TTS. Existing clips set their lengths.
+
+    The reply also carries the review issues a save of this draft would store, so the cards can
+    follow the draft instead of the saved version. Nothing is written and no voice is made.
+    """
     async with tenant_tx(user_id) as conn:
-        run = await lifecycle.get(conn, run_id)
-        found = await review.read(conn, run_id) if run is not None else None
+        run = await lifecycle.load(conn, run_id, for_update=False)
+        found = await review.latest(conn, run) if run is not None else None
         settings = await review.voice_settings(conn, run_id)
-    if found is None or settings is None:
+        issues = (
+            await review.draft_issues(
+                conn, run, found[1], body.script, body.edit_plan, body.seg_contexts, storage=storage
+            )
+            if run is not None and found is not None
+            else None
+        )
+    if found is None or settings is None or issues is None:
         raise not_found("proposal")
-    draft = found[0].model_copy(
+    proposal = found[1]
+    draft = proposal.model_copy(
         update={"script": body.script, "edit_plan": body.edit_plan, "seg_contexts": body.seg_contexts}
     )
     seconds: dict[str, float] = {}
@@ -280,17 +294,20 @@ async def preview_draft(
             storage, run_id, draft, voice_clips.resolve_voice(settings.voice_id)
         )
         seconds = {block_id: ref.duration_s for block_id, ref in clips.items() if ref is not None}
-    return review.preview_units(draft, voice=settings.voice, fps=settings.fps, clip_seconds=seconds)
+    units = review.preview_units(draft, voice=settings.voice, fps=settings.fps, clip_seconds=seconds)
+    return PreviewDraft(units=units, issues=issues)
 
 
 @router.post("/runs/{run_id}/approve", status_code=status.HTTP_202_ACCEPTED, tags=["runs"])
-async def approve(run_id: UUID, user_id: CurrentUser, body: ApproveRequest | None = None) -> RunSummary:
+async def approve(
+    run_id: UUID, user_id: CurrentUser, storage: StorageDep, body: ApproveRequest | None = None
+) -> RunSummary:
     async with tenant_tx(user_id) as conn:
         run = await lifecycle.load(conn, run_id)  # locks the run row: read-then-write
         if run is None:
             raise not_found("run")
         with _domain_errors():
-            events = await review.approve(conn, run, body.base_version if body else None)
+            events = await review.approve(conn, run, body.base_version if body else None, storage=storage)
     await publish_all(run.id, events)
     return RunSummary(run_id=str(run.id), status="approved", stage=run.stage)
 
@@ -441,6 +458,7 @@ async def start_run(video_id: UUID, body: RunCreate, user_id: CurrentUser) -> Ru
                 voice=body.voice,
                 voice_id=body.voice_id,
                 fix_options=body.fix_options,
+                intent=(body.intent or "").strip() or None,
             )
         except lifecycle.VideoNotFound:
             raise not_found() from None
