@@ -319,15 +319,15 @@ def test_clean_only_skips_when_voice_is_ai() -> None:
 
 
 def test_edl_covers_script_passes_when_the_fitter_holds_an_uncuttable_scene() -> None:
-    # 4 s of picture under a 6 s line: the fitter keeps the span and holds the last frame for 2 s.
+    # 4 s of picture under a 6 s line: the fitter keeps the span, slows it to 0.85x, and holds the rest.
     ctx = _ctx().model_copy(update={"cuttable": False, "min_dur": 4.0, "max_dur": 4.0})
     script = Script(blocks=[_block(est_dur=6.0)])
     plan = EditPlan(entries=[_entry(src=(0.0, 4.0), speed=1.0, freeze_s=0.0)])
     [unit] = narrated_units(plan.entries, [ctx], {"b1": 6.0}, 0)
     assert unit.pieces[-1].src == (0.0, 4.0)
-    assert unit.pieces[-1].speed == 1.0
-    assert unit.pieces[-1].freeze_s == 2.0
-    assert unit.seconds == 6.0
+    assert unit.pieces[-1].speed == 0.85
+    assert unit.pieces[-1].freeze_s == pytest.approx(6.0 - 4.0 / 0.85)
+    assert unit.seconds == pytest.approx(6.0)
     result = edl_covers_script(script, plan, "ai", [ctx])
     assert (result.passed, result.target, result.ref_id, result.message) == (
         True,
@@ -413,6 +413,7 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
     fresh = recheck(script, plan, contexts, transcript, words, segments, 10.0, "original", 2.0)
     assert [c.name for c in fresh] == [
         "length_fit",
+        "one_scene_per_block",
         "no_repetition",
         "key_terms_kept",
         "coverage_order",

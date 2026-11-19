@@ -66,23 +66,6 @@ def _state(**update: Any) -> Any:
     return base.model_copy(update=update)
 
 
-def test_the_ai_editor_speaks_each_line_before_planning() -> None:
-    pre = clip()
-    spoken: list[str] = []
-
-    def speak(text: str) -> float:
-        spoken.append(text)
-        return 3.25
-
-    state = _state(script=good_script(pre), seg_contexts=[fresh_segment()])
-    bundle = Scripted(script=good_script(pre), plan=good_plan(pre))
-    out = video_editor(state, _runtime(bundle, speak=speak))
-    assert spoken == ["alpha beta"]
-    assert out["clip_seconds"] == {"b1": 3.25}
-    body = json.loads(bundle.messages[-1][1]["content"])
-    assert body["narration_s"] == {"b1": 3.25}
-
-
 def test_the_original_voice_editor_does_not_speak() -> None:
     pre = clip()
 

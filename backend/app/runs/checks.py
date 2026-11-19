@@ -38,6 +38,7 @@ MAX_SPEED = 2.0
 MIN_DUR = 0.3
 # Assumed speaking rate (words/s) until a measured rate per voice is stored.
 VOICE_WPS = 2.0
+MIN_LINE_S = 2.5  # 5 words at VOICE_WPS: the shortest stretch that can carry one spoken line
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _URL = re.compile(r"https?://\S+|www\.\S+")
 _QUOTE = re.compile(r'"([^"]+)"')
@@ -48,6 +49,7 @@ _INTERNAL_ID = re.compile(r"\b(?:seg|block|step|frame)_\w+\b", re.IGNORECASE)
 _CHECK_NAMES = (
     "script_references",
     "length_fit",
+    "one_scene_per_block",
     NO_REPETITION,
     "key_terms_kept",
     "coverage_order",
@@ -192,14 +194,59 @@ def length_fit(
                     f"{_s(duration)} s of narration for {_s(low)}–{_s(high)} s of picture.",
                     evidence=_evidence(covered),
                     fix=(
-                        f"Add about {words} words about what happens on screen here."
-                        if short
-                        else f"Cut about {words} words; keep what the screen shows."
+                        f"{'Measured' if measured is not None else 'About'} {_s(duration)} s for "
+                        f"{_s(low)}–{_s(high)} s of picture; "
+                        + (
+                            f"add about {words} words about what happens on screen here."
+                            if short
+                            else f"cut about {words} words; keep what the screen shows."
+                        )
                     ),
                     structural=impossible,
                 )
             )
     return _script("length_fit", issues)
+
+
+def one_scene_per_block(
+    script: Script, scenes: Sequence[Scene] | None, *, voice: VoiceMode = "ai"
+) -> CheckResult:
+    """AI narration speaks one scene per line, so the picture can follow the voice scene by scene.
+
+    A scene may join a neighbour only when it is idle or too short to carry a line (narration limit
+    below MIN_LINE_S). The original voice is the speaker's own grouping, so it is skipped.
+    """
+    issues: list[Issue] = []
+    if voice == "original" or not scenes:
+        return _script("one_scene_per_block", issues)
+    for block in script.blocks:
+        speakable = [
+            scene
+            for scene in scenes_in(scenes, block.seg_ids)
+            if not scene.limits.idle and scene.limits.narration[1] >= MIN_LINE_S
+        ]
+        if len(speakable) < 2:
+            continue
+        split_at = speakable[1]
+        issues.append(
+            _issue(
+                "one_scene_per_block",
+                block.block_id,
+                block.source_span,
+                f"This part talks over {len(speakable)} scenes; give the {_scene_name(split_at)} scene "
+                "its own line.",
+                evidence=_evidence(speakable),
+                fix=f"Split this block where the {_scene_name(split_at)} scene starts "
+                f"({_s(split_at.at[0])} s); each part describes only its own scene.",
+            )
+        )
+    return _script("one_scene_per_block", issues)
+
+
+def _scene_name(scene: Scene) -> str:
+    screen = scene.screen
+    name = next((text for text in (*screen.headings, screen.label, scene.step or "") if text.strip()), "")
+    return f"“{name.strip()}”" if name else "next"
 
 
 def no_repetition(script: Script, voice: VoiceMode = "ai") -> CheckResult:
@@ -664,6 +711,7 @@ def recheck(
     script = estimate_script(script, voice_wps)
     results = [
         length_fit(script, voice_wps, voice=voice, scenes=scenes, clip_seconds=clip_seconds),
+        one_scene_per_block(script, scenes, voice=voice),
         no_repetition(script, voice),
         key_terms_kept(script, transcript.key_terms, words, scenes=scenes),
         coverage_order(script, segments),

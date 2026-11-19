@@ -35,7 +35,8 @@ def test_ai_lines_start_on_first_kept_segment_and_report_overflow() -> None:
     assert line.block_id == "b1"
     assert line.start == 0.0
     assert line.end == 15.0
-    assert line.overflow_s == pytest.approx(2.6)
+    # 12.4 s of picture slows to 0.85x (14.59 s); only the rest is held (D3), so overflow is the hold.
+    assert line.overflow_s == pytest.approx(15.0 - 12.4 / 0.85)
 
 
 def test_original_voice_has_no_script_lines() -> None:

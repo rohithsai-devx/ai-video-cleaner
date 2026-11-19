@@ -1,6 +1,10 @@
-"""One structured call that writes the cleaned blocks from the scene packet."""
+"""One structured call that writes the cleaned blocks from the scene packet.
+
+AI voice is spoken here, so the script stage is judged on measured seconds, not a word estimate.
+"""
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from langgraph.runtime import Runtime
@@ -9,7 +13,7 @@ from app.agent.prompts import SCRIPT_WRITER_AI, SCRIPT_WRITER_NO_SPEECH, SCRIPT_
 from app.agent.revise import NodeSpec, ScriptPatch, merge_script, run_node
 from app.agent.state import Ctx
 from app.contracts.pipeline import AgentState, Script
-from app.runs.checks import estimate_script
+from app.runs.checks import estimate_script, matching_clips
 from app.runs.packet import packet_for, render_scenes
 
 
@@ -36,7 +40,20 @@ SCRIPT_WRITER = NodeSpec(
 )
 
 
+def _spoken(state: AgentState, script: Script, speak: Callable[[str], float]) -> dict[str, float]:
+    """Measured seconds per line. A line whose text did not change keeps its length, unspoken."""
+    kept = {} if state.script is None else matching_clips(state.script, script, state.clip_seconds) or {}
+    return {
+        block.block_id: kept[block.block_id] if block.block_id in kept else float(speak(block.text))
+        for block in script.blocks
+    }
+
+
 def script_writer(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
     script = run_node(SCRIPT_WRITER, state, runtime)
     assert isinstance(script, Script)
-    return {"script": estimate_script(script, state.voice_wps)}
+    out: dict[str, Any] = {"script": estimate_script(script, state.voice_wps)}
+    speak = runtime.context.speak
+    if state.voice == "ai" and speak is not None:
+        out["clip_seconds"] = _spoken(state, script, speak)
+    return out

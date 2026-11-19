@@ -21,6 +21,9 @@ from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import Drop, EDLEntry, Proposal, SegContext, Span, timeline_duration
 from app.runs.checks import MAX_SPEED
 
+# Narration is slowed at most this far (picture at 0.85x) before the last piece holds a frame.
+MIN_SPEED = 0.85
+
 AudioSource = Literal["source", "clip", "silence"]
 
 
@@ -103,12 +106,19 @@ def _fit_group(group: list[EDLEntry], by_seg: Mapping[str, SegContext], clip: fl
     fitted = [
         _fit(entry, by_seg.get(entry.seg_id), clip * (entry.src[1] - entry.src[0]) / total) for entry in group
     ]
-    # Narration is never sped up or cut: if the picture still runs short, the last piece holds
-    # its final frame for the rest of the clip.
-    shortfall = clip - sum(timeline_duration(e.src, e.speed, e.freeze_s) for e in fitted)
-    if shortfall > 0:
+    # Narration is never sped up or cut: if the picture still runs short, slow every piece evenly
+    # down to MIN_SPEED, then hold the last frame for whatever slowing cannot cover.
+    picture = sum(timeline_duration(e.src, e.speed, e.freeze_s) for e in fitted)
+    if 0 < picture < clip:
+        speed = max(picture / clip, MIN_SPEED)
+        fitted = [e.model_copy(update={"speed": speed}) for e in fitted]
+        shortfall = clip - picture / speed
+        if shortfall > 1e-9:
+            last = fitted[-1]
+            fitted[-1] = last.model_copy(update={"freeze_s": last.freeze_s + shortfall})
+    elif picture <= 0:
         last = fitted[-1]
-        fitted[-1] = last.model_copy(update={"freeze_s": last.freeze_s + shortfall})
+        fitted[-1] = last.model_copy(update={"freeze_s": last.freeze_s + clip})
     return fitted
 
 

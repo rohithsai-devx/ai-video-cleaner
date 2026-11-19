@@ -4,9 +4,16 @@ The mechanical limits (speaking rate, target bounds, speed cap) are code, not pr
 the prompts only tell the model how it will be measured, so it can aim instead of guessing.
 """
 
+from app.runs.checks import MIN_LINE_S
 from app.runs.packet import TRUST_ORDER
 
-_WRITER_INPUT = (
+
+def _writer_input(blocks: str) -> str:
+    """The shared writer brief; ``blocks`` is the voice's rule for which scenes a block covers."""
+    return _WRITER_HEAD + blocks + _WRITER_TAIL
+
+
+_WRITER_HEAD = (
     """You are the script writer for a screen-recording cleaner. You receive the recording
 as scenes in time order (what was SAID, what the person DID, what was ON SCREEN, the scene's
 LIMITS), the key terms worth keeping, and any feedback from a previous attempt.
@@ -19,11 +26,10 @@ Write the script as ordered blocks:
 
 - Copy seg_ids exactly from the seg_id fields, never the scene numbers. Copy exact source times in
   seconds, not the rounded clock labels.
-- A block covers one or more consecutive scenes: seg_ids are those scenes, source_span runs from
-  the first scene's start to the last scene's end. Start a new block where the step changes; a
-  sentence that runs across a scene change belongs to the block where it starts. IDLE scenes are
-  cut, so put them in a neighbouring block; they add no time.
-- Never summarise or describe the recording or the speaker: no "Introduces...", "Comments
+"""
+)
+
+_WRITER_TAIL = """- Never summarise or describe the recording or the speaker: no "Introduces...", "Comments
   that...", "Explains...", "The speaker...", "This video...".
 - Serve the INTENT line at the top of the scenes: it says what this video is for and how it should
   come across. Write what serves that purpose, not a description of the screen. If the recording
@@ -32,10 +38,26 @@ Write the script as ordered blocks:
   decide what matters in each block, never to write a recap of it.
 - Never repeat a phrase or a sentence, and never add filler to reach a length.
 - Feedback lists what a check rejected on the last attempt. Fix exactly that, keep the rest."""
-)
+
+# The original voice groups the speaker's own words; picture and sound are cut together.
+_BLOCKS_GROUPED = """\
+- A block covers one or more consecutive scenes: seg_ids are those scenes, source_span runs from
+  the first scene's start to the last scene's end. Start a new block where the step changes; a
+  sentence that runs across a scene change belongs to the block where it starts. IDLE scenes are
+  cut, so put them in a neighbouring block; they add no time.
+"""
+
+# The AI voice sets the picture: one line per scene, so each scene plays under its own words.
+_BLOCKS_ONE_SCENE = """\
+- Each block narrates one scene: seg_ids is that scene, source_span is its start and end. A scene
+  joins a neighbouring block only when it is IDLE or its narration limit (LIMITS: narration a-b s)
+  is below {min_line_s} s, too short to carry a line; then seg_ids lists the joined scenes in order
+  and source_span runs from the first one's start to the last one's end. A block's words describe
+  only its own scenes.
+"""
 
 SCRIPT_WRITER_AI = (
-    _WRITER_INPUT
+    _writer_input(_BLOCKS_ONE_SCENE.replace("{min_line_s}", str(MIN_LINE_S)))
     + """
 
 The viewer hears an AI voice reading your script over the whole video, from start to finish, with
@@ -50,11 +72,13 @@ the landing page. The menu has Solutions, Products and Insights; let's open the 
   count divided by {voice_wps}. Code recomputes est_dur; this estimate cannot override timing checks.
 - Fill each band with real content from its scenes: what is on screen, what was done, what was
   said. Repeating yourself fails a check just like a short block. If a scene has too little to
-  say, give it to a block with its neighbours."""
+  say, it may join a neighbouring block only when it is IDLE or under """
+    + str(MIN_LINE_S)
+    + """ s of narration."""
 )
 
 SCRIPT_WRITER_ORIGINAL = (
-    _WRITER_INPUT
+    _writer_input(_BLOCKS_GROUPED)
     + """
 
 The viewer hears the speaker's own voice, so the script is exactly what they hear: the scenes'

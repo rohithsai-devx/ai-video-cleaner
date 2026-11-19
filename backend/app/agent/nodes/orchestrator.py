@@ -168,8 +168,13 @@ def _results(state: AgentState, scenes: list[Scene]) -> list[CheckResult]:
             scenes=scenes,
             clip_seconds=state.clip_seconds or None,
         )
+    # script_writer spoke the AI lines; keep only lengths whose text is still the text spoken.
+    clips = code_checks.matching_clips(state.script, state.script, state.clip_seconds)
     return [
-        code_checks.length_fit(state.script, state.voice_wps, voice=state.voice, scenes=scenes),
+        code_checks.length_fit(
+            state.script, state.voice_wps, voice=state.voice, scenes=scenes, clip_seconds=clips
+        ),
+        code_checks.one_scene_per_block(state.script, scenes, voice=state.voice),
         code_checks.no_repetition(state.script, state.voice),
         code_checks.key_terms_kept(
             state.script, state.transcript_ctx.key_terms, state.pre.words, scenes=scenes
@@ -362,11 +367,16 @@ def _ship(state: AgentState, target: str, chosen: Attempt, update: dict[str, Any
     }[target]
     value = model.model_validate(chosen.draft)
     update[field] = value
+    shipped: dict[str, Any] = {field: value}
     if target == "script_writer":
         log = dict(update["attempts_log"])
         log["video_editor"] = []  # the shipped plan must belong to the shipped script
         update["attempts_log"] = log
-    return state.model_copy(update={field: value})
+        if state.script is not None and isinstance(value, Script):
+            # The clips were spoken for the last draft; an earlier draft keeps only lines it shares.
+            clips = code_checks.matching_clips(state.script, value, state.clip_seconds) or {}
+            update["clip_seconds"] = shipped["clip_seconds"] = clips
+    return state.model_copy(update=shipped)
 
 
 def _shipped_checks(state: AgentState, shipped: AgentState) -> list[CheckResult]:
