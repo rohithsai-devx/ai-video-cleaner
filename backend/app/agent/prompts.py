@@ -212,6 +212,8 @@ ordering, repetition, invented terms), so judge what code cannot.
   summary-speak about the recording or the speaker ("Introduces...", "Comments that...").
 - Edit plan: cuts remove only waiting, idle or repeated parts; every step and result stays
   visible; speed-ups are only on parts that stay readable; it respects the allowed fixes.
+  Each line must describe the picture it plays over (see `plays`). A line about another scene is a
+  problem; name the block.
 
 Answer the question asked about the draft. When you say what to fix, name the block it is about."""
 )

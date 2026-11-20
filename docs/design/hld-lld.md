@@ -182,8 +182,25 @@ def orchestrator(state: AgentState, runtime: Runtime[Ctx]) -> Command[Literal[
 | Clean only | Each block | In original-audio mode, any word not in the source transcript | `script_writer` |
 | EDL valid | Edit plan | Times outside the video, overlaps, speed > `max_speed` (2.0) or a duration < `min_dur` (0.3 s) | `video_editor` |
 | EDL covers script | Edit plan | Fitted picture (measured clip length when the line was spoken, otherwise the word-count estimate) leaves a block with no picture or drops a must-keep span | `video_editor` |
+| Hold bounded | Each narrated unit (AI voice only) | After the render fit (trim, then slow to 0.85x), the picture holds its last frame longer than `MAX_HOLD_S` (1.0 s). Blocks review like length fit | `video_editor` when the plan cut enough of the block's own picture (`spare_s >= hold_s - MAX_HOLD_S`), else `script_writer`; one result per target |
 
 The API imports the same check functions, so the review screen re-runs them on every user edit.
+
+#### Routing table
+
+`CheckResult.target` routes a failure; only `fix_options_respected` is special-cased (`_route_target`).
+`backend/tests/runs/test_hold_bounded.py` asserts this table.
+
+| Failure | Goes to |
+| --- | --- |
+| `length_fit`, `one_scene_per_block`, `no_repetition`, `key_terms_kept`, `coverage_order`, `nothing_invented`, `clean_only` | `script_writer` |
+| `edl_valid`, `edl_covers_script`, `cuts_spare_must_keep` | `video_editor` |
+| `hold_bounded` | per issue: `video_editor` when spare picture covers the gap, else `script_writer` |
+| `fix_options_respected` (script side) | `transcript_context` |
+| Reviewer issue | The node under review |
+
+In the edit stage the reviewer request also carries `plays`: one row per narrated unit with the
+block id, scene heading, line, clip, picture and hold seconds, so the reviewer judges what will play.
 
 ### Graph wiring
 

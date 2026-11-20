@@ -4,9 +4,11 @@ Judgement stays with the agent. Only global limits live here.
 """
 
 import hashlib
+import math
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from app.contracts.enums import ProposalSource, VoiceMode
 from app.contracts.pipeline import (
@@ -29,11 +31,15 @@ from app.contracts.pipeline import (
 )
 from app.runs.packet import Scene, ScenePacket, build_packet, scenes_in
 
+if TYPE_CHECKING:
+    from app.runs.timeline import Unit
+
 EDL_VALID = "edl_valid"
 # Advisory pseudo check carrying the reviewer's open issues onto the proposal; never blocks approval.
 REVIEWER_CHECK = "reviewer"
 NO_REPETITION = "no_repetition"
 FIX_OPTIONS_RESPECTED = "fix_options_respected"
+HOLD_BOUNDED = "hold_bounded"
 MAX_SPEED = 2.0
 MIN_DUR = 0.3
 # Assumed speaking rate (words/s) until a measured rate per voice is stored.
@@ -58,6 +64,7 @@ _CHECK_NAMES = (
     EDL_VALID,
     "edl_covers_script",
     "cuts_spare_must_keep",
+    HOLD_BOUNDED,
     FIX_OPTIONS_RESPECTED,
     "reasons_plain",
 )
@@ -660,6 +667,110 @@ def cuts_spare_must_keep(plan: EditPlan, seg_contexts: list[SegContext]) -> Chec
     return _result("cuts_spare_must_keep", "video_editor", issues)
 
 
+def hold_bounded(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: Sequence[SegContext],
+    segments: Sequence[Segment],
+    voice: VoiceMode,
+    voice_wps: float,
+    *,
+    scenes: Sequence[Scene] | None = None,
+    clip_seconds: Mapping[str, float] | None = None,
+) -> list[CheckResult]:
+    """AI narration must not freeze the picture longer than MAX_HOLD_S once the render fits it.
+
+    Each hold goes to the step that can fix it: the video editor when the plan cut enough of the
+    block's own picture to cover the gap, the script writer otherwise. One result per target, so a
+    result never carries mixed targets; none at all when nothing holds too long. The original voice
+    plays its own picture and never holds.
+    """
+    if voice != "ai":
+        return []
+    from app.runs.holds import MAX_HOLD_S, long_holds  # holds -> timeline -> checks
+
+    clips, units = _narration(script, plan, seg_contexts, clip_seconds)
+    blocks = {block.block_id: block for block in script.blocks}
+    by_target: dict[Agent, list[Issue]] = {}
+    for hold in long_holds(units, plan.entries, seg_contexts, segments):
+        block = blocks.get(hold.block_id)
+        covered = [] if scenes is None else scenes_in(scenes, hold.seg_ids)
+        clip = clips.get(hold.block_id, 0.0)
+        excess = hold.hold_s - MAX_HOLD_S
+        target: Agent
+        if hold.spare_s >= excess - 1e-9:
+            target = "video_editor"
+            name = _scene_name(covered[0]) if covered else "next"
+            fix = (
+                f"Keep about {_s(min(hold.spare_s, hold.hold_s))} s more of "
+                f"{'this scene' if name == 'next' else name}."
+            )
+        else:
+            target = "script_writer"
+            measured = clip_seconds is not None and hold.block_id in clip_seconds
+            words = math.ceil(excess * voice_wps - 1e-9) or 1
+            fix = (
+                f"{'Measured' if measured else 'About'} {_s(clip)} s for "
+                f"{_s(max(0.0, clip - hold.hold_s))} s of picture; cut about {words} words."
+            )
+        by_target.setdefault(target, []).append(
+            _issue(
+                HOLD_BOUNDED,
+                hold.block_id,
+                block.source_span if block is not None else (0.0, 0.0),
+                f"The picture freezes for {_s(hold.hold_s)} s while the narration finishes.",
+                evidence=_evidence(covered),
+                fix=fix,
+            )
+        )
+    return [_result(HOLD_BOUNDED, target, issues) for target, issues in by_target.items()]
+
+
+def plays(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: Sequence[SegContext],
+    scenes: Sequence[Scene],
+    clip_seconds: Mapping[str, float] | None = None,
+) -> list[dict[str, object]]:
+    """What will play, one row per narrated unit: the line, its clip, its picture and its hold."""
+    clips, units = _narration(script, plan, seg_contexts, clip_seconds)
+    lines = {block.block_id: block.text for block in script.blocks}
+    rows: list[dict[str, object]] = []
+    for unit in units:
+        if unit.audio != "clip" or unit.block_id is None:
+            continue
+        hold = sum(piece.freeze_s for piece in unit.pieces)
+        seg_ids = [e.seg_id for e in plan.entries if e.block_id == unit.block_id and e.action != "cut"]
+        covered = scenes_in(scenes, seg_ids)
+        name = _scene_name(covered[0]).strip("“”") if covered else ""
+        rows.append(
+            {
+                "block_id": unit.block_id,
+                "scene": "" if name == "next" else name,
+                "line": lines.get(unit.block_id, ""),
+                "clip_s": round(clips.get(unit.block_id, 0.0), 2),
+                "picture_s": round(unit.seconds - hold, 2),
+                "hold_s": round(hold, 2),
+            }
+        )
+    return rows
+
+
+def _narration(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: Sequence[SegContext],
+    clip_seconds: Mapping[str, float] | None,
+) -> tuple[dict[str, float], list["Unit"]]:
+    """The AI-voice units as plan_render builds them: measured clips, the estimate for the rest."""
+    from app.runs.timeline import narrated_units  # timeline imports checks
+
+    clips = {block.block_id: block.est_dur for block in script.blocks} | dict(clip_seconds or {})
+    # No frame grid here: the checks judge the plan's seconds, the renderer snaps them.
+    return clips, narrated_units(plan.entries, seg_contexts, clips, 0.0)
+
+
 def matching_clips(
     spoken: Script, candidate: Script, clips: Mapping[str, float] | None
 ) -> dict[str, float] | None:
@@ -720,6 +831,9 @@ def recheck(
         edl_valid(plan, seg_contexts, duration_s, segments),
         edl_covers_script(script, plan, voice, seg_contexts, clip_seconds=clip_seconds),
         cuts_spare_must_keep(plan, seg_contexts),
+        *hold_bounded(
+            script, plan, seg_contexts, segments, voice, voice_wps, scenes=scenes, clip_seconds=clip_seconds
+        ),
         _fix_options_check(transcript, plan, segments, fix_options or FixOptions(), source),
         _plain_reasons(transcript, plan),
     ]

@@ -396,4 +396,9 @@ def _summary(state: AgentState, scenes: list[Scene]) -> str:
     }
     if state.stage == "edit" and state.edit_plan is not None:
         draft["edit_plan"] = state.edit_plan.model_dump(mode="json")
+        if state.voice == "ai" and state.script is not None:
+            # what will actually play: each line over its fitted picture, and the frame it holds
+            draft["plays"] = code_checks.plays(
+                state.script, state.edit_plan, state.seg_contexts, scenes, state.clip_seconds or None
+            )
     return json.dumps(draft)
