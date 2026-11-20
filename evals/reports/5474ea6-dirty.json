@@ -1,0 +1,2412 @@
+{
+  "cases": [
+    {
+      "id": "capcut-CapCut_A_Task_2_8_26_25_11_55-930",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "must_go",
+      "would_block": false,
+      "output_s": 69.5,
+      "raw_s": 150.0,
+      "output_over_raw": 0.4633333333333333,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 3.75,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 7,
+        "gpt-6-sol": 4
+      },
+      "usd": 0.0569305,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0064505000000000005,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.050480000000000004
+      },
+      "quality": {
+        "picture": 0.8,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 69.5,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 2.791417,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.2,
+            "true_peak_dbtp": -1.1,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": false,
+          "detail": {
+            "playing": [
+              [
+                95.71,
+                118.373
+              ]
+            ]
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": false,
+          "detail": {
+            "missing": [
+              "music"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "excel-Excel_B_Task_2_8_30_25_4_25-570",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "freeze",
+      "would_block": true,
+      "output_s": 110.0,
+      "raw_s": 150.0,
+      "output_over_raw": 0.7333333333333333,
+      "longest_freeze_s": 3.0029411764705856,
+      "freezedetect_s": 5.9,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 8,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 9
+      },
+      "usd": 0.007776300000000001,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.007776300000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 110.0,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": false,
+          "detail": {
+            "longest_freeze_s": 3.0029411764705856,
+            "limit_s": 1.0,
+            "long_holds": [
+              "block_03"
+            ]
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 2.4865,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.2,
+            "true_peak_dbtp": -1.1,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": false,
+          "detail": {
+            "inside": null,
+            "across": "product category values b26 b28"
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "figma-Figma_A_Task_1_8_13_2025_19_27_25-1020",
+      "outcome": "sent_to_review",
+      "passed": true,
+      "first_failed": null,
+      "would_block": false,
+      "output_s": 71.3,
+      "raw_s": 150.0,
+      "output_over_raw": 0.47533333333333333,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 12.433333,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 9,
+        "gpt-6-sol": 4
+      },
+      "usd": 0.06330340000000001,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0070234,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.056280000000000004
+      },
+      "quality": {
+        "picture": 0.7,
+        "natural": 0.7,
+        "invented": 0.8
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 71.3,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 2.152188,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.3,
+            "true_peak_dbtp": -1.0,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "gimp-GIMP_B_Task_2_8_29_2025_20_12_04-2280",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "repeated_phrase",
+      "would_block": false,
+      "output_s": 100.7,
+      "raw_s": 150.0,
+      "output_over_raw": 0.6713333333333333,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 6.966667,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 11,
+        "gpt-6-sol": 4
+      },
+      "usd": 0.08113620000000002,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0094902,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.07164600000000002
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.4,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 100.7,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.331667,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.1,
+            "true_peak_dbtp": -1.1,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": false,
+          "detail": {
+            "inside": null,
+            "across": "sans serif bold at size"
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": false,
+          "detail": {
+            "playing": [
+              [
+                121.563,
+                138.747
+              ]
+            ]
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "google-sheets-Google_Sheets_B_Task_2_8_13_2025_13_47_36-570",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "freeze",
+      "would_block": true,
+      "output_s": 49.1,
+      "raw_s": 150.0,
+      "output_over_raw": 0.32733333333333337,
+      "longest_freeze_s": 4.135294117647058,
+      "freezedetect_s": 8.333333,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 8
+      },
+      "usd": 0.005851500000000001,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.005851500000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.5,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 49.1,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": false,
+          "detail": {
+            "longest_freeze_s": 4.135294117647058,
+            "limit_s": 1.0,
+            "long_holds": [
+              "block_4"
+            ]
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.413146,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.5,
+            "true_peak_dbtp": -0.8,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "google-slides-Google_Slides_B_Task_2_8_12_2025_11_41_01-2010",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "freeze",
+      "would_block": true,
+      "output_s": 131.7,
+      "raw_s": 150.0,
+      "output_over_raw": 0.8779999999999999,
+      "longest_freeze_s": 1.0529411764705747,
+      "freezedetect_s": 4.166667,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 8,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 18
+      },
+      "usd": 0.0095126,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0095126,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.5,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 131.7,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": false,
+          "detail": {
+            "longest_freeze_s": 1.0529411764705747,
+            "limit_s": 1.0,
+            "long_holds": [
+              "block_13"
+            ]
+          }
+        },
+        "dead_air": {
+          "passed": false,
+          "detail": {
+            "longest_silence_s": 12.701833,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.4,
+            "true_peak_dbtp": -0.8,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "photoshop-Photoshop_A_Task_1_9_3_25_5_19-840",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "dead_air",
+      "would_block": true,
+      "output_s": 57.8,
+      "raw_s": 150.0,
+      "output_over_raw": 0.3853333333333333,
+      "longest_freeze_s": 0.29117647058823515,
+      "freezedetect_s": 4.166667,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 7,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 7
+      },
+      "usd": 0.0052225,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0052225,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 0.6,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 57.8,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.29117647058823515,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": false,
+          "detail": {
+            "longest_silence_s": 7.091708,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.3,
+            "true_peak_dbtp": -0.0,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "powerpoint-PowerPoint_B_Task_2_9_5_25_13_44-960",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "freeze",
+      "would_block": true,
+      "output_s": 117.0,
+      "raw_s": 150.0,
+      "output_over_raw": 0.78,
+      "longest_freeze_s": 2.097058823529412,
+      "freezedetect_s": 2.966667,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 8,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 12
+      },
+      "usd": 0.0080334,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0080334,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.7,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 117.0,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": false,
+          "detail": {
+            "longest_freeze_s": 2.097058823529412,
+            "limit_s": 1.0,
+            "long_holds": [
+              "block_10"
+            ]
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.768667,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.2,
+            "true_peak_dbtp": -0.8,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": false,
+          "detail": {
+            "short": [
+              {
+                "span": [
+                  132.248,
+                  144.748
+                ],
+                "overlap_s": 0.0,
+                "needed_s": 0.5
+              }
+            ]
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "premiere-pro-Premiere_Pro_A_Task_2_8_12_2025_5_49_30-720",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "freeze",
+      "would_block": true,
+      "output_s": 87.8,
+      "raw_s": 150.0,
+      "output_over_raw": 0.5853333333333333,
+      "longest_freeze_s": 3.355882352941177,
+      "freezedetect_s": 12.7,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 7,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 10
+      },
+      "usd": 0.0063854,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0063854,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 0.8,
+        "natural": 0.9,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 87.8,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": false,
+          "detail": {
+            "longest_freeze_s": 3.355882352941177,
+            "limit_s": 1.0,
+            "long_holds": [
+              "block_05"
+            ]
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 2.445479,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.5,
+            "true_peak_dbtp": 0.1,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": false,
+          "detail": {
+            "playing": [
+              [
+                42.595,
+                72.025
+              ],
+              [
+                96.73,
+                122.515
+              ]
+            ]
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "capcut-CapCut_A_Task_1_8_26_25_11_21-1530",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "dead_air",
+      "would_block": false,
+      "output_s": 82.1,
+      "raw_s": 150.0,
+      "output_over_raw": 0.5473333333333333,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 4.166667,
+      "rounds": {
+        "script_writer": 2,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 8,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 7,
+        "gpt-6-sol": 4
+      },
+      "usd": 0.0706094,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0080654,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.062544
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 82.1,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": false,
+          "detail": {
+            "longest_silence_s": 5.173833,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -15.5,
+            "true_peak_dbtp": -0.8,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": false,
+          "detail": {
+            "missing": [
+              "improve"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "excel-Excel_B_Task_1_8_24_25_11_11-1890",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "loudness",
+      "would_block": true,
+      "output_s": 152.8,
+      "raw_s": 150.0,
+      "output_over_raw": 1.0186666666666668,
+      "longest_freeze_s": 0.4529411764705884,
+      "freezedetect_s": 5.866667,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 10
+      },
+      "usd": 0.009329200000000001,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.009329200000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 152.8,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.4529411764705884,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 3.903729,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.5,
+            "true_peak_dbtp": -0.6,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": false,
+          "detail": {
+            "inside": null,
+            "across": "replace the remaining e references"
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "figma-Figma_A_Task_2_8_13_2025_22_50_40-1470",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "loudness",
+      "would_block": true,
+      "output_s": 71.3,
+      "raw_s": 130.666667,
+      "output_over_raw": 0.5456632639141243,
+      "longest_freeze_s": 0.7735294117647022,
+      "freezedetect_s": 3.433333,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 10,
+        "gpt-6-sol": 2
+      },
+      "usd": 0.028492299999999998,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0073483,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.021144
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 71.3,
+          "clip_s": 130.666667,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.7735294117647022,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 4.031604,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.7,
+            "true_peak_dbtp": -0.9,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "gimp-GIMP_A_Task_1_8_23_2025_12_10_23-2430",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "dead_air",
+      "would_block": true,
+      "output_s": 115.1,
+      "raw_s": 150.0,
+      "output_over_raw": 0.7673333333333333,
+      "longest_freeze_s": 0.7794117647058805,
+      "freezedetect_s": 8.333333,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 10,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 11
+      },
+      "usd": 0.010624800000000002,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.010624800000000002,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.6,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 115.1,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.7794117647058805,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": false,
+          "detail": {
+            "longest_silence_s": 5.016396,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.5,
+            "true_peak_dbtp": -1.1,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": false,
+          "detail": {
+            "playing": [
+              [
+                118.652,
+                124.092
+              ]
+            ]
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "google-sheets-Google_Sheets_B_Task_1_8_13_2025_12_42_29-2400",
+      "outcome": "sent_to_review",
+      "passed": true,
+      "first_failed": null,
+      "would_block": false,
+      "output_s": 84.0,
+      "raw_s": 150.0,
+      "output_over_raw": 0.56,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 8.233333,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 9,
+        "gpt-6-sol": 3
+      },
+      "usd": 0.06086190000000001,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.008081900000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.05278000000000001
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 84.0,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.305021,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.4,
+            "true_peak_dbtp": -1.0,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "google-slides-Google_Slides_B_Task_1_8_12_2025_10_56_14-1800",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "freeze",
+      "would_block": true,
+      "output_s": 127.2,
+      "raw_s": 150.0,
+      "output_over_raw": 0.848,
+      "longest_freeze_s": 4.052941176470591,
+      "freezedetect_s": 4.816667,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 17,
+        "gpt-6-luna": 9
+      },
+      "usd": 0.011296,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-luna": 0.011296
+      },
+      "quality": {
+        "picture": 0.6,
+        "natural": 0.9,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 127.2,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": false,
+          "detail": {
+            "longest_freeze_s": 4.052941176470591,
+            "limit_s": 1.0,
+            "long_holds": [
+              "block_9"
+            ]
+          }
+        },
+        "dead_air": {
+          "passed": false,
+          "detail": {
+            "longest_silence_s": 6.125521,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.3,
+            "true_peak_dbtp": 0.3,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": false,
+          "detail": {
+            "missing": [
+              "give"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "photoshop-Photoshop_A_Task_2_9_3_25_6_04-1350",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "must_go",
+      "would_block": true,
+      "output_s": 69.3,
+      "raw_s": 142.466667,
+      "output_over_raw": 0.48642957303128315,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 4.166667,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 8,
+        "gpt-6-sol": 1
+      },
+      "usd": 0.0227155,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.008717500000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.013998
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.9,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 69.3,
+          "clip_s": 142.466667,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.666167,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.5,
+            "true_peak_dbtp": -1.1,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": false,
+          "detail": {
+            "playing": [
+              [
+                142.085,
+                142.456
+              ]
+            ]
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": false,
+          "detail": {
+            "missing": [
+              "friendly",
+              "identity"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "powerpoint-PowerPoint_B_Task_2_8_26_2025_16_36_41-2250",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "freeze",
+      "would_block": true,
+      "output_s": 102.5,
+      "raw_s": 150.0,
+      "output_over_raw": 0.6833333333333333,
+      "longest_freeze_s": 4.735294117647058,
+      "freezedetect_s": 9.733333,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 7,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 11
+      },
+      "usd": 0.007208,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.007208,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.5,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 102.5,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": false,
+          "detail": {
+            "longest_freeze_s": 4.735294117647058,
+            "limit_s": 1.0,
+            "long_holds": [
+              "block_01",
+              "block_10"
+            ]
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.480854,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.9,
+            "true_peak_dbtp": -0.9,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": false,
+          "detail": {
+            "playing": [
+              [
+                86.341,
+                99.47
+              ]
+            ]
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "premiere-pro-Premiere_Pro_A_Task_2_7_2-450",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "must_say",
+      "would_block": false,
+      "output_s": 94.5,
+      "raw_s": 150.0,
+      "output_over_raw": 0.63,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 4.166667,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 10,
+        "gpt-6-sol": 3
+      },
+      "usd": 0.0623274,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.008149400000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.054178
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.9,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 94.5,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 3.717062,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -17.0,
+            "true_peak_dbtp": -1.1,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": false,
+          "detail": {
+            "missing": [
+              "animation"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "capcut-CapCut_B_Task_2_8_27_25_16_18-90",
+      "outcome": "sent_to_review",
+      "passed": true,
+      "first_failed": null,
+      "would_block": true,
+      "output_s": 103.4,
+      "raw_s": 150.0,
+      "output_over_raw": 0.6893333333333334,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 3.166667,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 10,
+        "gpt-6-sol": 1
+      },
+      "usd": 0.0206154,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0075654,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0,
+        "gpt-6-sol": 0.013049999999999999
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 103.4,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.535375,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.6,
+            "true_peak_dbtp": -1.0,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "excel-Excel_B_Task_1_8_30_25_3_54-840",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "loudness",
+      "would_block": true,
+      "output_s": 87.1,
+      "raw_s": 150.0,
+      "output_over_raw": 0.5806666666666667,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 4.966667,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 7,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 11
+      },
+      "usd": 0.0069565,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0069565,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 0.8,
+        "natural": 0.7,
+        "invented": 0.9
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 87.1,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 3.309271,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.3,
+            "true_peak_dbtp": -0.7,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": false,
+          "detail": {
+            "playing": [
+              [
+                96.678,
+                106.212
+              ]
+            ]
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "figma-Figma_A_Task_1_8_23_2025_12_16_27-1260",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "loudness",
+      "would_block": true,
+      "output_s": 135.4,
+      "raw_s": 180.0,
+      "output_over_raw": 0.7522222222222222,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 8.6,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 8,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 13
+      },
+      "usd": 0.0092463,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0092463,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.9,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 135.4,
+          "clip_s": 180.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 2.838312,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -16.5,
+            "true_peak_dbtp": -0.8,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": false,
+          "detail": {
+            "inside": null,
+            "across": "terms of service and privacy"
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "google-sheets-Google_Sheets_A_Task_2_10-510",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "loudness",
+      "would_block": true,
+      "output_s": 93.7,
+      "raw_s": 150.0,
+      "output_over_raw": 0.6246666666666667,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 4.166667,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 7,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 10
+      },
+      "usd": 0.006707800000000001,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.006707800000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.7,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 93.7,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 1.719208,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -15.8,
+            "true_peak_dbtp": -0.6,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "google-slides-Google_Slides_B_Task_1_8_27_2025_12_39_13-1560",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "must_keep",
+      "would_block": true,
+      "output_s": 92.6,
+      "raw_s": 150.0,
+      "output_over_raw": 0.6173333333333333,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 9.733333,
+      "rounds": {
+        "script_writer": 4,
+        "video_editor": 0
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 7,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 9
+      },
+      "usd": 0.005516500000000001,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.005516500000000001,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 0.6,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 92.6,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": true,
+          "detail": {
+            "longest_silence_s": 2.434208,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": true,
+          "detail": {
+            "integrated_lufs": -16.1,
+            "true_peak_dbtp": -1.0,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": false,
+          "detail": {
+            "short": [
+              {
+                "span": [
+                  3.331,
+                  17.32
+                ],
+                "overlap_s": 0.0,
+                "needed_s": 0.5
+              }
+            ]
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    },
+    {
+      "id": "photoshop-Photoshop_B_Task_1_9_3_25_0_57-660",
+      "outcome": "sent_to_review",
+      "passed": false,
+      "first_failed": "dead_air",
+      "would_block": true,
+      "output_s": 128.3,
+      "raw_s": 150.0,
+      "output_over_raw": 0.8553333333333334,
+      "longest_freeze_s": 0.0,
+      "freezedetect_s": 6.6,
+      "rounds": {
+        "script_writer": 3,
+        "video_editor": 3
+      },
+      "calls_by_model": {
+        "unknown": 1,
+        "gpt-6-luna": 9,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 10
+      },
+      "usd": 0.0082384,
+      "usd_by_model": {
+        "unknown": 0.0,
+        "gpt-6-luna": 0.0082384,
+        "Qwen/Qwen3.8-Max-VL-Thinking": 0.0
+      },
+      "quality": {
+        "picture": 1.0,
+        "natural": 0.8,
+        "invented": 1.0
+      },
+      "delivery": {
+        "passed": true,
+        "detail": {
+          "has_video": true,
+          "has_audio": true,
+          "duration_s": 128.3,
+          "clip_s": 150.0,
+          "error": null
+        }
+      },
+      "guards": {
+        "freeze": {
+          "passed": true,
+          "detail": {
+            "longest_freeze_s": 0.0,
+            "limit_s": 1.0,
+            "long_holds": []
+          }
+        },
+        "dead_air": {
+          "passed": false,
+          "detail": {
+            "longest_silence_s": 5.922646,
+            "error": null
+          }
+        },
+        "loudness": {
+          "passed": false,
+          "detail": {
+            "integrated_lufs": -15.9,
+            "true_peak_dbtp": -0.6,
+            "error": null
+          }
+        },
+        "repeated_phrase": {
+          "passed": true,
+          "detail": {
+            "inside": null,
+            "across": null
+          }
+        }
+      },
+      "must_haves": {
+        "must_go": {
+          "passed": true,
+          "detail": {
+            "playing": []
+          }
+        },
+        "must_keep": {
+          "passed": true,
+          "detail": {
+            "short": []
+          }
+        },
+        "must_say": {
+          "passed": true,
+          "detail": {
+            "missing": []
+          }
+        }
+      }
+    }
+  ],
+  "aggregate": {
+    "pass_rate": {
+      "delivery": 1.0,
+      "freeze": 0.7083333333333334,
+      "dead_air": 0.75,
+      "loudness": 0.4166666666666667,
+      "repeated_phrase": 0.8333333333333334,
+      "must_go": 0.7083333333333334,
+      "must_keep": 0.9166666666666666,
+      "must_say": 0.7916666666666666
+    },
+    "auto_rendered": 0,
+    "review_rate": 1.0,
+    "pass_rate_auto_rendered": {
+      "delivery": null,
+      "freeze": null,
+      "dead_air": null,
+      "loudness": null,
+      "repeated_phrase": null
+    },
+    "mean_output_over_raw": 0.6460686830208734,
+    "worst_freeze_s": 4.735294117647058,
+    "total_rounds": 121,
+    "usd": 0.5848972,
+    "quality": {
+      "picture": 0.9125,
+      "natural": 0.7416666666666667,
+      "invented": 0.9874999999999999
+    },
+    "worst_cases": [
+      {
+        "id": "powerpoint-PowerPoint_B_Task_2_8_26_2025_16_36_41-2250",
+        "first_failed": "freeze",
+        "longest_freeze_s": 4.735294117647058,
+        "line": "powerpoint-PowerPoint_B_Task_2_8_26_2025_16_36_41-2250: freeze"
+      },
+      {
+        "id": "google-sheets-Google_Sheets_B_Task_2_8_13_2025_13_47_36-570",
+        "first_failed": "freeze",
+        "longest_freeze_s": 4.135294117647058,
+        "line": "google-sheets-Google_Sheets_B_Task_2_8_13_2025_13_47_36-570: freeze"
+      },
+      {
+        "id": "google-slides-Google_Slides_B_Task_1_8_12_2025_10_56_14-1800",
+        "first_failed": "freeze",
+        "longest_freeze_s": 4.052941176470591,
+        "line": "google-slides-Google_Slides_B_Task_1_8_12_2025_10_56_14-1800: freeze"
+      }
+    ]
+  },
+  "deltas": null
+}
