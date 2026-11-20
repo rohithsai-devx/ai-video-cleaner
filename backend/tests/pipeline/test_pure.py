@@ -6,11 +6,13 @@ Expected numbers are the table and the segment example in
 
 from uuid import UUID
 
+import pytest
+
 from app.contracts.pipeline import Drop, EDLEntry, FixOptions, Keyframe, PreprocessResult, SegContext, Segment
 from app.pipeline.segment import segment
 from app.runs.checks import edl_valid
 from app.runs.lifecycle import RunRef
-from app.runs.timeline import narrated_units, original_units
+from app.runs.timeline import MIN_SPEED, narrated_units, original_units
 from app.shared.storage import GcsStorage
 from tests.fixtures.engines import FixtureEngines
 from tests.fixtures.stubs import stub_proposal, stub_words
@@ -87,7 +89,9 @@ def test_ai_voice_pairs_each_block_with_its_clip_and_pads_or_holds() -> None:
     long_picture = narrated_units([_keep(4)], [ctx], {"b": 2.5}, fps=10)
     assert long_picture[0].audio == "clip" and long_picture[0].seconds == 4  # clip padded with silence
     long_clip = narrated_units([_keep(4)], [ctx], {"b": 6.0}, fps=10)
-    assert long_clip[0].pieces[-1].freeze_s == 2 and long_clip[0].seconds == 6
+    held = long_clip[0].pieces[-1]  # slowed to MIN_SPEED first, then the last frame holds the rest
+    assert held.speed == pytest.approx(MIN_SPEED) and held.freeze_s == pytest.approx(6 - 4 / MIN_SPEED)
+    assert long_clip[0].seconds == pytest.approx(6)
 
 
 def test_ai_voice_trim_never_drops_a_must_keep_span() -> None:

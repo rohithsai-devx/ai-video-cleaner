@@ -171,6 +171,8 @@ Describe the segment so an editor can shorten the recording without losing what 
 - reasoning: one short plain sentence for the viewer about why this part can or cannot shrink.
 - cuttable: true when part of the segment is waiting, loading, idle cursor or repeated scrolling
   that can be removed; false when every moment shows an action or result the viewer needs.
+- idle: true when nothing the viewer needs happens in the segment (waiting, loading, an idle
+  cursor); false when it shows an action or a result. An idle segment gets no narration.
 - min_dur: the shortest the picture can play, in seconds, and still show the step; max_dur: the
   longest it should play. 0 <= min_dur <= max_dur <= the segment length (end - start).
 - max_speed: how fast this segment can play and stay readable: 1.0 for reading or typing, up to

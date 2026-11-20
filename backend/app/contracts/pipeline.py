@@ -84,7 +84,10 @@ class SegContext(BaseModel):  # vlm_context, one per segment
     ] = []  # meaningful visible terms (no browser/OS/recorder chrome), feeds 'nothing invented'
     actions: list[str] = []  # what the person does, in order ("hovers PRODUCTS", "clicks Blog")
     headings: list[str] = []  # titles, menus, product and section names: the narratable nouns
-    by: Literal["code", "vlm"]  # 'code' = idle shortcut
+    by: Literal["code", "vlm"]  # 'code' = the segment's frames did not change, analyst skipped
+    # The analyst's verdict: nothing the viewer needs happens here (waiting, loading, idle cursor).
+    # None on rows stored before the verdict existed; packet.is_idle reads None as by == "code".
+    idle: bool | None = None
 
 
 class VideoSummary(BaseModel):

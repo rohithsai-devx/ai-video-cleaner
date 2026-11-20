@@ -1,4 +1,5 @@
-"""One describe per active segment. Inactive segments are labelled in code."""
+"""One describe per segment whose frames changed. Segments whose frames did not change are labelled
+in code (unchanged_context); every other idle verdict is the analyst's."""
 
 import json
 from functools import partial
@@ -14,6 +15,10 @@ from app.providers.errors import ProviderError
 from app.runs.checks import MAX_SPEED
 
 MAX_FRAMES = 6  # per describe call: the first and last, then the highest-diff of the rest
+# A segment skips the analyst only when every keyframe it owns differs from the one before by at
+# most this much. Still frames measure about 2e-5, so this is just above encoder noise. Frames are
+# sampled about once a second, so a change that comes and goes between two samples can be missed.
+NOISE_FLOOR = 1e-4
 STORY_LINES = 2  # the rolling story keeps only the most recently described segments
 STORY_CHARS = 400  # so long recordings do not inflate the prompt
 MAX_SUMMARY_WORDS = 40  # mechanical caps: a model cannot be trusted to respect a length
@@ -42,25 +47,38 @@ def clamp_summary(text: str) -> str:
     return " ".join(text.split()[:MAX_SUMMARY_WORDS])[:MAX_SUMMARY_CHARS]
 
 
+def unchanged(seg: Segment, frames: dict[str, Keyframe]) -> bool:
+    """True when no owned keyframe changed past NOISE_FLOOR. A segment that owns no keyframes keeps
+    the pixel flag (there is nothing to measure or to show the analyst)."""
+    owned = [frames[fid] for fid in seg.frame_ids if fid in frames]
+    if not owned:
+        return not seg.active
+    return all(frame.diff <= NOISE_FLOOR for frame in owned)
+
+
+def unchanged_context(seg: Segment) -> SegContext:
+    """The context of a segment the analyst never saw: idle, and free to shrink to nothing."""
+    length = max(0.0, seg.end - seg.start)
+    return SegContext(
+        seg_id=seg.seg_id,
+        label="idle",
+        reasoning="Static.",
+        cuttable=True,
+        min_dur=0.0,
+        max_dur=length,
+        max_speed=MAX_SPEED,
+        by="code",
+        idle=True,
+    )
+
+
 def vlm_context(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
     frames = {frame.frame_id: frame for frame in state.pre.keyframes}
     contexts: list[SegContext] = []
     lines: list[str] = []  # one story_line per described segment; the rolling story reads its tail
     for seg in state.pre.segments:
-        if not seg.active:
-            length = max(0.0, seg.end - seg.start)
-            contexts.append(
-                SegContext(
-                    seg_id=seg.seg_id,
-                    label="idle",
-                    reasoning="Static.",
-                    cuttable=True,
-                    min_dur=length,
-                    max_dur=length,
-                    max_speed=MAX_SPEED,
-                    by="code",
-                )
-            )
+        if unchanged(seg, frames):
+            contexts.append(unchanged_context(seg))
             continue
         uris = [frames[fid].uri for fid in select_frames(seg.frame_ids, frames)]
         spoken = " ".join(word.w for word in state.pre.words if seg.start <= word.start < seg.end)

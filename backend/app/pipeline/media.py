@@ -270,11 +270,16 @@ async def render(
                 path = work / f"block-{index}.wav"
                 await storage.download_to(ref.uri, path)
                 audio_inputs[block_id] = path
-        else:
-            source = work / "audio.wav"
-            await storage.download_to(storage.audio_uri(run.id), source)
-            audio_inputs[_SOURCE] = source
-        fps = (await probe(mezz)).fps
+        mezz_info = await probe(mezz)
+        if voice != "ai":
+            if mezz_info.has_audio:
+                audio_inputs[_SOURCE] = mezz
+            else:
+                # Mezzanine made before audio was kept, or a silent recording: use the 16 kHz WAV.
+                source = work / "audio.wav"
+                await storage.download_to(storage.audio_uri(run.id), source)
+                audio_inputs[_SOURCE] = source
+        fps = mezz_info.fps
         units = plan_render(
             proposal,
             voice=voice,
@@ -305,10 +310,11 @@ async def _speak(speaker: Speaker, text: str) -> tuple[bytes, float]:
 
 
 async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
+    audio = ["-c:a", "aac", "-ar", str(OUT_SAMPLE_RATE), "-ac", "1"] if info.has_audio else ["-an"]
     await _ffmpeg(
         "-i",
         str(src),
-        "-an",
+        *audio,
         "-c:v",
         "libx264",
         "-pix_fmt",
@@ -318,9 +324,10 @@ async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
         str(mezz),
     )
     if info.has_audio:
-        await _ffmpeg("-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav))
+        rate = str(WAV_SAMPLE_RATE)
+        await _ffmpeg("-i", str(src), "-vn", "-ac", "1", "-ar", rate, "-c:a", "pcm_s16le", str(wav))
     else:
-        await _silence(wav, info.duration)
+        await _silence(wav, info.duration, WAV_SAMPLE_RATE)
 
 
 async def sample_frames(mezz: Path, dest: Path) -> list[Sample]:
@@ -371,6 +378,9 @@ def _frame_filter() -> str:
 
 
 _SOURCE = "source"
+OUT_SAMPLE_RATE = 48000  # rendered audio: 48 kHz mono
+WAV_SAMPLE_RATE = 16000  # transcription input, unchanged
+_LOUDNESS = f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample={OUT_SAMPLE_RATE}"
 
 
 def _graph(units: Sequence[Unit], audio_index: Mapping[str, int], fps: float) -> str:
@@ -405,12 +415,14 @@ def _graph(units: Sequence[Unit], audio_index: Mapping[str, int], fps: float) ->
         elif unit.audio == "clip" and unit.block_id is not None:
             sound = f"[{audio_index[unit.block_id]}:a]asetpts=PTS-STARTPTS"
         else:
-            sound = "anullsrc=r=16000:cl=mono"
+            sound = f"anullsrc=r={OUT_SAMPLE_RATE}:cl=mono"
         # Pinning each sound to its picture keeps rounding from adding up across hundreds of cuts.
-        sound += f",aformat=sample_rates=16000:channel_layouts=mono,apad,atrim=end={_num(unit.seconds)}[a{i}]"
+        fmt = f"aformat=sample_rates={OUT_SAMPLE_RATE}:channel_layouts=mono"
+        sound += f",{fmt},apad,atrim=end={_num(unit.seconds)}[a{i}]"
         chains.append(sound)
         pairs.append(f"{video}[a{i}]")
-    chains.append(f"{''.join(pairs)}concat=n={len(units)}:v=1:a=1[v][a]")
+    chains.append(f"{''.join(pairs)}concat=n={len(units)}:v=1:a=1[v][aj]")
+    chains.append(f"[aj]{_LOUDNESS}[a]")
     return ";".join(chains)
 
 
@@ -447,13 +459,13 @@ async def _poster(video: Path, dest: Path) -> None:
     await _ffmpeg("-i", str(video), "-frames:v", "1", str(dest))
 
 
-async def _silence(path: Path, seconds: float) -> None:
+async def _silence(path: Path, seconds: float, rate: int = OUT_SAMPLE_RATE) -> None:
     # lavfi -t 0 writes no file.
     await _ffmpeg(
         "-f",
         "lavfi",
         "-i",
-        "anullsrc=sample_rate=16000:channel_layout=mono",
+        f"anullsrc=sample_rate={rate}:channel_layout=mono",
         "-t",
         _num(max(seconds, 0.05)),
         "-c:a",

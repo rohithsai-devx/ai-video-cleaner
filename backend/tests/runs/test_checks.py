@@ -58,7 +58,7 @@ def _ctx(seg_id: str = "s1", screen: list[str] | None = None) -> SegContext:
         max_dur=10.0,
         max_speed=2.0,
         screen_text=screen or [],
-        by="code",
+        by="vlm",  # code only ever labelled inactive idle segments
     )
 
 

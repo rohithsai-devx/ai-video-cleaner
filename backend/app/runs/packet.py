@@ -194,10 +194,21 @@ def _in_drop(word: Word, drops: Sequence[Drop]) -> bool:
     return any(d.span[0] <= word.start < d.span[1] for d in drops)
 
 
+def is_idle(seg: Segment, ctx: SegContext | None) -> bool:
+    """Whether nothing the viewer needs happens in this segment. The analyst's verdict when it gave
+    one; an older row without it is idle exactly when code labelled it; with no context at all, the
+    pixel flag decides, as before the verdict existed."""
+    if ctx is None:
+        return not seg.active
+    if ctx.idle is not None:
+        return ctx.idle
+    return ctx.by == "code"
+
+
 def _limits(seg: Segment, ctx: SegContext | None, *, pauses: bool = True) -> SceneLimits:
     length = round(seg.end - seg.start, 3)
     plays: Span = (ctx.min_dur, ctx.max_dur) if ctx else (length, length)
-    idle = not seg.active
+    idle = is_idle(seg, ctx)
     if idle and pauses:
         narration: Span = (0.0, 0.0)
     elif idle:
@@ -220,9 +231,9 @@ def _step_at(steps: Sequence[Step], t: float) -> str | None:
 
 
 def _chrome(segments: Sequence[Segment], contexts: dict[str, SegContext]) -> set[str]:
-    """Text present in every active scene is browser/app chrome, not content."""
-    active = [contexts.get(s.seg_id) for s in segments if s.active]
-    texts = [{_norm(t) for t in ctx.screen_text} for ctx in active if ctx is not None]
+    """Text present in every non-idle scene is browser/app chrome, not content."""
+    busy = [contexts.get(s.seg_id) for s in segments if not is_idle(s, contexts.get(s.seg_id))]
+    texts = [{_norm(t) for t in ctx.screen_text} for ctx in busy if ctx is not None]
     if len(texts) < 2:
         return set()
     return set.intersection(*texts)

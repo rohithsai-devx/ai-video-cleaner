@@ -29,7 +29,7 @@ from app.contracts.pipeline import (
     TranscriptContext,
     Word,
 )
-from app.runs.packet import Scene, ScenePacket, build_packet, scenes_in
+from app.runs.packet import Scene, ScenePacket, build_packet, is_idle, scenes_in
 
 if TYPE_CHECKING:
     from app.runs.timeline import Unit
@@ -305,15 +305,20 @@ def key_terms_kept(
     return _script("key_terms_kept", issues)
 
 
-def coverage_order(script: Script, segments: list[Segment]) -> CheckResult:
+def coverage_order(
+    script: Script, segments: list[Segment], seg_contexts: Sequence[SegContext] | None = None
+) -> CheckResult:
+    """Every non-idle segment is narrated once, in order. Without ``seg_contexts`` the pixel flag
+    decides idle (packet.is_idle with no context)."""
     issues: list[Issue] = []
+    contexts = {ctx.seg_id: ctx for ctx in seg_contexts or []}
     spans = {seg.seg_id: (seg.start, seg.end) for seg in segments}
     used: dict[str, int] = {}
     for block in script.blocks:
         for seg_id in set(block.seg_ids):
             used[seg_id] = used.get(seg_id, 0) + 1
     for seg in segments:
-        if seg.active and used.get(seg.seg_id, 0) == 0:
+        if not is_idle(seg, contexts.get(seg.seg_id)) and used.get(seg.seg_id, 0) == 0:
             issues.append(
                 _issue(
                     "coverage_order",
@@ -428,6 +433,7 @@ def fix_options_respected(state: AgentState, source: ProposalSource = "agent") -
         state.pre.segments,
         state.fix_options,
         source,
+        state.seg_contexts,
     )
 
 
@@ -501,6 +507,7 @@ def _fix_options_check(
     segments: list[Segment],
     options: FixOptions,
     source: ProposalSource,
+    seg_contexts: Sequence[SegContext] = (),
 ) -> CheckResult:
     target: Agent = "script_writer"
     problems: list[str] = []
@@ -517,12 +524,13 @@ def _fix_options_check(
         if not problems and plan is not None:
             target = "video_editor"
             by_id = {segment.seg_id: segment for segment in segments}
+            contexts = {ctx.seg_id: ctx for ctx in seg_contexts}
             for entry in plan.entries:
                 segment = by_id.get(entry.seg_id)
                 if (
                     entry.action == "cut"
                     and segment is not None
-                    and not segment.active
+                    and is_idle(segment, contexts.get(segment.seg_id))
                     and not options.pauses
                 ):
                     problems.append("Removing long pauses is off for this run; keep idle segments.")
@@ -825,7 +833,7 @@ def recheck(
         one_scene_per_block(script, scenes, voice=voice),
         no_repetition(script, voice),
         key_terms_kept(script, transcript.key_terms, words, scenes=scenes),
-        coverage_order(script, segments),
+        coverage_order(script, segments, seg_contexts),
         nothing_invented(script, words, seg_contexts, scenes=scenes),
         clean_only(script, words, voice),
         edl_valid(plan, seg_contexts, duration_s, segments),
@@ -834,7 +842,7 @@ def recheck(
         *hold_bounded(
             script, plan, seg_contexts, segments, voice, voice_wps, scenes=scenes, clip_seconds=clip_seconds
         ),
-        _fix_options_check(transcript, plan, segments, fix_options or FixOptions(), source),
+        _fix_options_check(transcript, plan, segments, fix_options or FixOptions(), source, seg_contexts),
         _plain_reasons(transcript, plan),
     ]
     return [r for r in results if r.name not in AGENT_ONLY_CHECKS] if for_review else results

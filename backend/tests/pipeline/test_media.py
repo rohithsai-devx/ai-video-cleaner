@@ -39,7 +39,7 @@ from app.pipeline.media_engines import MediaEngines
 from app.providers.bundle import CallLog, Clip, Providers, build
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
-from app.runs.timeline import original_units
+from app.runs.timeline import MIN_SPEED, original_units
 from app.shared.config import MAX_RECORDING_SECONDS, Settings
 from app.shared.storage import GcsStorage
 from tests.fixtures.engines import FixtureEngines
@@ -184,10 +184,11 @@ def test_ai_voice_fits_the_spoken_duration() -> None:
 
 
 def test_ai_voice_overflow_holds_the_last_frame() -> None:
-    """Narration longer than the picture pads with a held frame, never silent truncation (DC4)."""
+    """Narration longer than the picture slows it to MIN_SPEED, then holds a frame; never truncates (DC4)."""
     proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=6)
     [unit] = plan_render(proposal, voice="ai", fps=10)
-    assert unit.pieces[-1].freeze_s == 2 and unit.seconds == 6
+    assert unit.pieces[-1].speed == pytest.approx(MIN_SPEED)
+    assert unit.pieces[-1].freeze_s == pytest.approx(6 - 4 / MIN_SPEED) and unit.seconds == pytest.approx(6)
 
 
 def test_original_voice_removes_drops_from_both_tracks_at_the_agents_speed() -> None:
