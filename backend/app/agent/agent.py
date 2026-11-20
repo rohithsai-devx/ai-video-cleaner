@@ -195,6 +195,15 @@ def invoke(
     return raw
 
 
+# Flags that send a finished draft to review instead of auto-rendering it.
+REVIEW_FLAGS = frozenset({"max_attempts", "spot_generation_failed"})
+
+
+def is_accepted(state: AgentState) -> bool:
+    """A draft auto-renders only when the graph finished and nothing forced review."""
+    return state.stage == "done" and not REVIEW_FLAGS.intersection(state.flags)
+
+
 @dataclass(frozen=True)
 class Draft:
     """What the graph hands the stage. ``accepted`` is false when the attempt cap ended the run."""
@@ -223,8 +232,7 @@ def to_output(raw: dict[str, Any]) -> Draft:
         transcript_ctx=state.transcript_ctx,
         checks=list(state.checks),
         flags=list(state.flags),
-        accepted=state.stage == "done"
-        and not {"max_attempts", "spot_generation_failed"}.intersection(state.flags),
+        accepted=is_accepted(state),
         spots=list(state.spots),
         summary=state.summary,
     )

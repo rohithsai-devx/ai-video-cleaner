@@ -35,7 +35,7 @@ _MIN_OUTPUT_S = 5.0
 _DELIVERY_SLACK_S = 5.0
 _DEAD_AIR_S = 5.0
 _SILENCE_NOISE = "-40dB"
-_LOUDNESS_LOW = -26.0
+_LOUDNESS_LOW = -18.0
 _LOUDNESS_HIGH = -14.0
 _TRUE_PEAK_MAX = -1.0
 _PHRASE_WORDS = 5
@@ -80,6 +80,8 @@ class CaseInput:
     transcript: str = ""
     attempts_log: Mapping[str, Sequence[Any]] = field(default_factory=dict)
     calls: Sequence[ProviderCall] = ()
+    # The agent's own accept rule (agent.py): auto-rendered when True, sent to review otherwise.
+    accepted: bool = False
 
     @property
     def texts(self) -> list[str]:

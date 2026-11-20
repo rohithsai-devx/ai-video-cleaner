@@ -327,7 +327,7 @@ def _redo(
     if "max_attempts" not in state.flags:
         update["flags"] = ["max_attempts"]
     chosen = best(log[target])
-    shipped = _ship(state, target, chosen, update)
+    shipped = _ship(state, target, chosen, update, runtime)
     if target == "transcript_context":
         chosen_ctx = update.get("transcript_ctx", state.transcript_ctx)
         if chosen_ctx is not None:
@@ -356,7 +356,9 @@ def _redo(
     return Command(goto="spot_writer", update=update)
 
 
-def _ship(state: AgentState, target: str, chosen: Attempt, update: dict[str, Any]) -> AgentState:
+def _ship(
+    state: AgentState, target: str, chosen: Attempt, update: dict[str, Any], runtime: Runtime[Ctx]
+) -> AgentState:
     """Put the chosen attempt's draft in the update; returns the state as it will ship."""
     if not chosen.draft:
         return state
@@ -372,8 +374,14 @@ def _ship(state: AgentState, target: str, chosen: Attempt, update: dict[str, Any
         log = dict(update["attempts_log"])
         log["video_editor"] = []  # the shipped plan must belong to the shipped script
         update["attempts_log"] = log
-        if state.script is not None and isinstance(value, Script):
-            # The clips were spoken for the last draft; an earlier draft keeps only lines it shares.
+        speak = runtime.context.speak
+        if state.voice == "ai" and speak is not None and isinstance(value, Script):
+            # The clip store is the source of truth for a line's length: an earlier attempt's lines
+            # were spoken when it was written, so speak returns their stored lengths, no new TTS.
+            clips = {block.block_id: float(speak(block.text)) for block in value.blocks}
+            update["clip_seconds"] = shipped["clip_seconds"] = clips
+        elif state.script is not None and isinstance(value, Script):
+            # No speaker: the clips were spoken for the last draft; keep only lines it shares.
             clips = code_checks.matching_clips(state.script, value, state.clip_seconds) or {}
             update["clip_seconds"] = shipped["clip_seconds"] = clips
     return state.model_copy(update=shipped)

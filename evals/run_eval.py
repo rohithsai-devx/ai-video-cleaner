@@ -5,6 +5,7 @@ Usage (from ``backend/``)::
     uv run python ../evals/run_eval.py --dry-run          # list cases and the cost estimate
     uv run python ../evals/run_eval.py --limit 2 --out ../evals/reports/smoke.json
     uv run python ../evals/run_eval.py --cases figma-042-480,notion-007-0
+    uv run python ../evals/run_eval.py --fresh            # ignore the preprocess cache
 
 Each case goes through ``harness.run.run_case`` (real providers), then the code gates and
 the GEval quality scores. ``--dry-run`` calls nothing.
@@ -32,6 +33,7 @@ from metrics.quality import Judge
 from metrics.report import write_report
 from pydantic import ValidationError
 
+from app.agent.agent import is_accepted
 from app.contracts.pipeline import AgentState, FixOptions
 from app.runs.packet import packet_for
 from app.runs.timeline import Piece, Unit
@@ -41,6 +43,7 @@ _EVALS = Path(__file__).resolve().parent
 _TYPICAL_USD = 0.16
 _UPPER_USD = 0.40
 
+# Flags that send a finished draft to review instead of auto-rendering it (agent.py).
 Runner = Callable[..., Awaitable[Mapping[str, Any]]]
 
 
@@ -111,7 +114,13 @@ def case_input(case: Mapping[str, Any], result: Mapping[str, Any], output: Path)
         transcript=" ".join(word.w for word in state.pre.words) if state is not None else "",
         attempts_log=state.attempts_log if state is not None else {},
         calls=provider_calls(list(result.get("usage") or [])),
+        accepted=_accepted(state),
     )
+
+
+def _accepted(state: AgentState | None) -> bool:
+    """The rule ``Draft.accepted`` uses (``app.agent.agent.is_accepted``), so old result.json files score."""
+    return state is not None and is_accepted(state)
 
 
 async def run_cases(
@@ -120,6 +129,7 @@ async def run_cases(
     *,
     evals_root: Path,
     renders_root: Path,
+    fresh: bool = False,
 ) -> list[CaseInput]:
     """One case at a time. A failed run still yields a CaseInput, from the result.json it left."""
     inputs: list[CaseInput] = []
@@ -127,6 +137,7 @@ async def run_cases(
         case_id = str(case["id"])
         options = case.get("fix_options")
         print(f"run {case_id}", file=sys.stderr)
+        extra: dict[str, Any] = {"fresh": True} if fresh else {}
         try:
             await runner(
                 case_id,
@@ -134,6 +145,7 @@ async def run_cases(
                 intent=str(case.get("intent") or ""),
                 voice=case.get("voice", "ai"),
                 fix_options=FixOptions(**options) if isinstance(options, dict) else None,
+                **extra,
             )
         except Exception as exc:  # noqa: BLE001 - one broken case is a failed case, not a stopped run
             print(f"  {case_id} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -174,6 +186,7 @@ def main(
     parser.add_argument("--cases", help="comma-separated case ids (manifest order is kept)")
     parser.add_argument("--limit", type=int, help="run only the first N cases")
     parser.add_argument("--dry-run", action="store_true", help="list cases and estimated cost; call nothing")
+    parser.add_argument("--fresh", action="store_true", help="clear each case's preprocess cache first")
     parser.add_argument("--out", type=Path, help="report path (default evals/reports/<git-sha>.json)")
     args = parser.parse_args(argv)
 
@@ -197,7 +210,9 @@ def main(
 
         runner = run_case
     renders = renders_root if renders_root is not None else evals_root / "renders"
-    inputs = asyncio.run(run_cases(cases, runner, evals_root=evals_root, renders_root=renders))
+    inputs = asyncio.run(
+        run_cases(cases, runner, evals_root=evals_root, renders_root=renders, fresh=args.fresh)
+    )
     dest = args.out if args.out is not None else evals_root / "reports" / f"{git_sha()}.json"
     body = write_report(inputs, dest, judge=judge)
     print(f"wrote {dest} ({len(body.get('cases', []))} cases)")

@@ -396,7 +396,8 @@ def _write_mp4(path: Path, seconds: float, *, silent: bool) -> None:
     if silent:
         audio = "anullsrc=channel_layout=mono:sample_rate=48000"
     else:
-        audio = f"sine=frequency=1000:sample_rate=48000:duration={seconds}"
+        # About -16 LUFS: inside the -18..-14 loudness band.
+        audio = f"sine=frequency=1000:sample_rate=48000:duration={seconds},volume=4.5dB"
     proc = subprocess.run(
         [
             "ffmpeg",

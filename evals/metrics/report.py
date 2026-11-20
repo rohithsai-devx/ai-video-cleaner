@@ -14,6 +14,10 @@ from metrics.quality import Judge, QualityInput, Scores, missing_scores, score_c
 _GUARD_NAMES = ("freeze", "dead_air", "loudness", "repeated_phrase")
 _MUST_NAMES = ("must_go", "must_keep", "must_say")
 _QUALITY_NAMES = ("picture", "natural", "invented")
+# Pass rates also reported over auto-rendered cases only: what users get without a review.
+_AUTO_NAMES = ("delivery", *_GUARD_NAMES)
+AUTO_RENDERED = "auto_rendered"
+SENT_TO_REVIEW = "sent_to_review"
 
 
 def write_report(
@@ -53,6 +57,7 @@ def _case_record(case: CaseInput, judge: Judge | None) -> dict[str, Any]:
     ratio = output_s / raw_s if output_s is not None and raw_s > 0 else None
     record: dict[str, Any] = {
         "id": case.case_id,
+        "outcome": AUTO_RENDERED if case.accepted else SENT_TO_REVIEW,
         "passed": verdict.passed,
         "first_failed": verdict.first_failed,
         "would_block": verdict.would_block,
@@ -102,13 +107,8 @@ def _quality(case: CaseInput, judge: Judge | None) -> tuple[Scores, str | None]:
 
 def _aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     count = len(records)
-    pass_rate: dict[str, float | None] = {}
-    for name in CODE_GATES:
-        if count == 0:
-            pass_rate[name] = None
-            continue
-        passed = sum(1 for record in records if _gate_passed(record, name))
-        pass_rate[name] = passed / count
+    auto = [record for record in records if record.get("outcome") == AUTO_RENDERED]
+    pass_rate = _pass_rates(records, CODE_GATES)
     ratios = [float(record["output_over_raw"]) for record in records if record["output_over_raw"] is not None]
     freezes = [float(record["longest_freeze_s"]) for record in records]
     rounds = sum(sum(record["rounds"].values()) for record in records)
@@ -117,6 +117,9 @@ def _aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     quality = {name: _quality_mean(records, name) for name in _QUALITY_NAMES}
     body: dict[str, Any] = {
         "pass_rate": pass_rate,
+        "auto_rendered": len(auto),
+        "review_rate": (count - len(auto)) / count if count else None,
+        "pass_rate_auto_rendered": _pass_rates(auto, _AUTO_NAMES),
         "mean_output_over_raw": _mean(ratios),
         "worst_freeze_s": max(freezes) if freezes else None,
         "total_rounds": rounds,
@@ -127,6 +130,14 @@ def _aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     if has_gemma:
         body["gemma_usd"] = None
     return body
+
+
+def _pass_rates(records: Sequence[Mapping[str, Any]], names: Sequence[str]) -> dict[str, float | None]:
+    count = len(records)
+    return {
+        name: sum(1 for record in records if _gate_passed(record, name)) / count if count else None
+        for name in names
+    }
 
 
 def _quality_mean(records: Sequence[Mapping[str, Any]], name: str) -> float | None:
@@ -235,9 +246,19 @@ def _markdown(body: Mapping[str, Any]) -> str:
         for name, row in deltas.items():
             lines.append(f"- {name}: {row['baseline']} -> {row['current']} ({row['delta']})")
         lines.append("")
-    lines.extend(["| Gate | Pass rate |", "| --- | --- |"])
+    review_rate = aggregate.get("review_rate")
+    auto_rates = aggregate.get("pass_rate_auto_rendered") or {}
+    if review_rate is not None:
+        lines.extend(
+            [
+                f"Auto-rendered: {aggregate.get('auto_rendered')}; review rate: {_fmt(review_rate)}",
+                "",
+            ]
+        )
+    lines.extend(["| Gate | Pass rate (all) | Pass rate (auto-rendered) |", "| --- | --- | --- |"])
     for name, rate in aggregate["pass_rate"].items():
-        lines.append(f"| {name} | {_fmt(rate)} |")
+        auto = _fmt(auto_rates[name]) if name in auto_rates else "-"
+        lines.append(f"| {name} | {_fmt(rate)} | {auto} |")
     lines.extend(
         [
             "",
@@ -256,6 +277,7 @@ def _markdown(body: Mapping[str, Any]) -> str:
         lines.append(f"- {row['line']}")
     for record in body["cases"]:
         lines.extend(["", f"## {record['id']}", ""])
+        lines.append(f"- outcome: {str(record.get('outcome', 'unknown')).replace('_', ' ')}")
         lines.append(f"- passed: {str(record['passed']).lower()}")
         lines.append(f"- first failed gate: {record['first_failed'] or 'none'}")
         lines.append(f"- would_block: {str(record['would_block']).lower()}")

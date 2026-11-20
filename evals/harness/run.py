@@ -32,6 +32,13 @@ _DATA = _EVALS / "data"
 _CACHE = _DATA / "cache"
 _STORE = _DATA / "store"
 _RENDERS = _EVALS / "renders"
+_BACKEND_APP = _EVALS.parent / "backend" / "app"
+# Preprocess output depends on this code, so it is part of the cache key: editing it invalidates.
+_FINGERPRINT: tuple[Path, ...] = (
+    _BACKEND_APP / "pipeline" / "media.py",
+    _BACKEND_APP / "pipeline" / "segment.py",
+    _BACKEND_APP / "agent" / "nodes" / "vlm_context.py",
+)
 _WORKSPACE_ID = UUID("00000000-0000-0000-0000-0000000000e1")
 
 
@@ -60,6 +67,19 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             hasher.update(chunk)
     return hasher.hexdigest()
+
+
+def _cache_key(clip_digest: str) -> str:
+    """The clip's sha256 plus a sha256 of each fingerprinted source file."""
+    hasher = hashlib.sha256(clip_digest.encode())
+    for path in _FINGERPRINT:
+        hasher.update(b"\0" + _sha256(path).encode())
+    return hasher.hexdigest()
+
+
+def _clear_cache(case_id: str) -> None:
+    _check_case_id(case_id)
+    shutil.rmtree(_CACHE / case_id, ignore_errors=True)
 
 
 def _cache_root(case_id: str, digest: str) -> Path:
@@ -291,7 +311,7 @@ async def _render_fps(store: LocalStore, run_id: UUID) -> float:
 async def _preprocess(
     store: LocalStore, run: RunRef, case_id: str, clip: Path, bundle: Providers
 ) -> PreprocessResult:
-    digest = await asyncio.to_thread(_sha256, clip)
+    digest = await asyncio.to_thread(lambda: _cache_key(_sha256(clip)))
     cached = await asyncio.to_thread(_read_cache, case_id, digest)
     if cached is not None:
         text, objects = cached
@@ -318,6 +338,7 @@ async def run_case(
     voice: VoiceMode = "ai",
     fix_options: FixOptions | None = None,
     voice_id: str | None = None,
+    fresh: bool = False,
 ) -> dict[str, Any]:
     """Preprocess, invoke the graph, render, and write ``evals/renders/<case_id>/``."""
     _check_case_id(case_id)
@@ -331,6 +352,8 @@ async def run_case(
     case_dir = _RENDERS / case_id
     await asyncio.to_thread(_clear_outputs, case_dir)
     await asyncio.to_thread(_clear_run_objects, store, run.id)
+    if fresh:
+        await asyncio.to_thread(_clear_cache, case_id)
     transports: list[UsageTransport] = []
     raw_state: dict[str, Any] | None = None
     planned: list[Unit] | None = None
