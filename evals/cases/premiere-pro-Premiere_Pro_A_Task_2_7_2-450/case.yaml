@@ -1,0 +1,24 @@
+id: premiere-pro-Premiere_Pro_A_Task_2_7_2-450
+source:
+  kind: guide
+  video_id: Premiere_Pro_A_Task_2_7_2
+  app: Premiere Pro
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Premiere_Pro_A_Task_2_7_2_video.mp4
+  start_s: 450
+  end_s: 600
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Design a creative intro using animated text.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 114.597
+  - 135.239
+must_say:
+- text
+- animation
+notes: Cut the waiting and the restarts; keep the work and the checks.

@@ -1,0 +1,23 @@
+id: photoshop-Photoshop_A_Task_1_9_3_25_5_19-840
+source:
+  kind: guide
+  video_id: Photoshop_A_Task_1_9_3_25_5_19
+  app: Photoshop
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Photoshop_A_Task_1_9_3_25_5_19_video.mp4
+  start_s: 840
+  end_s: 990
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Create a Composite from Two Images'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 96.998
+  - 126.327
+must_say:
+- look
+notes: Cut the waiting and the restarts; keep the work and the checks.

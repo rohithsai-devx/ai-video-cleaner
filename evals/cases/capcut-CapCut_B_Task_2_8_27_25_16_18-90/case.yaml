@@ -1,0 +1,26 @@
+id: capcut-CapCut_B_Task_2_8_27_25_16_18-90
+source:
+  kind: guide
+  video_id: CapCut_B_Task_2_8_27_25_16_18
+  app: CapCut
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/CapCut_B_Task_2_8_27_25_16_18_video.mp4
+  start_s: 90
+  end_s: 240
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Transform a long video into a highly engaging
+  short-form clip for platforms like TikTok, Instagram Reels, or YouTube Shorts.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 5.932
+  - 15.732
+must_say:
+- long
+- short
+- clip
+notes: Cut the waiting and the restarts; keep the work and the checks.

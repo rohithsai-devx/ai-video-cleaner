@@ -1,0 +1,25 @@
+id: gimp-GIMP_B_Task_2_8_29_2025_20_12_04-2280
+source:
+  kind: guide
+  video_id: GIMP_B_Task_2_8_29_2025_20_12_04
+  app: GIMP
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/GIMP_B_Task_2_8_29_2025_20_12_04_video.mp4
+  start_s: 2280
+  end_s: 2430
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Design a movie poster'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go:
+- - 121.563
+  - 138.747
+must_keep:
+- - 23.165
+  - 34.665
+must_say:
+- text
+notes: Cut the waiting and the restarts; keep the work and the checks.

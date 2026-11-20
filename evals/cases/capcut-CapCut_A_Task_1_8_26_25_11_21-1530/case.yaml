@@ -1,0 +1,24 @@
+id: capcut-CapCut_A_Task_1_8_26_25_11_21-1530
+source:
+  kind: guide
+  video_id: CapCut_A_Task_1_8_26_25_11_21
+  app: CapCut
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/CapCut_A_Task_1_8_26_25_11_21_video.mp4
+  start_s: 1530
+  end_s: 1680
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Edit a short interview to improve clarity
+  and make it engaging.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 90.102
+  - 106.653
+must_say:
+- improve
+notes: Cut the waiting and the restarts; keep the work and the checks.

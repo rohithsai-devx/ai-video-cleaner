@@ -1,0 +1,23 @@
+id: google-sheets-Google_Sheets_B_Task_2_8_13_2025_13_47_36-570
+source:
+  kind: guide
+  video_id: Google_Sheets_B_Task_2_8_13_2025_13_47_36
+  app: Google Sheets
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Google_Sheets_B_Task_2_8_13_2025_13_47_36_video.mp4
+  start_s: 570
+  end_s: 720
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Summarize and visualize product sales by
+  category or region.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 14.328
+  - 40.012
+must_say: []
+notes: Cut the waiting and the restarts; keep the work and the checks.

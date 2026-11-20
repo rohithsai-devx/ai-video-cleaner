@@ -1,0 +1,23 @@
+id: google-sheets-Google_Sheets_A_Task_2_10-510
+source:
+  kind: guide
+  video_id: Google_Sheets_A_Task_2_10
+  app: Google Sheets
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Google_Sheets_A_Task_2_10_video.mp4
+  start_s: 510
+  end_s: 660
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Summarize and visualize responses from a
+  survey.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 21.847
+  - 43.987
+must_say: []
+notes: Cut the waiting and the restarts; keep the work and the checks.

@@ -1,0 +1,25 @@
+id: gimp-GIMP_A_Task_1_8_23_2025_12_10_23-2430
+source:
+  kind: guide
+  video_id: GIMP_A_Task_1_8_23_2025_12_10_23
+  app: GIMP
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/GIMP_A_Task_1_8_23_2025_12_10_23_video.mp4
+  start_s: 2430
+  end_s: 2580
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Create a Composite from Two Images'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go:
+- - 118.652
+  - 124.092
+must_keep:
+- - 35.705
+  - 45.205
+must_say:
+- blend
+notes: Cut the waiting and the restarts; keep the work and the checks.

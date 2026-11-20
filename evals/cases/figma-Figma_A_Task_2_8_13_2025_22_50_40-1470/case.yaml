@@ -1,0 +1,25 @@
+id: figma-Figma_A_Task_2_8_13_2025_22_50_40-1470
+source:
+  kind: guide
+  video_id: Figma_A_Task_2_8_13_2025_22_50_40
+  app: Figma
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Figma_A_Task_2_8_13_2025_22_50_40_video.mp4
+  start_s: 1470
+  end_s: 1600.642
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Design a custom 404 error page with a visual
+  and animated element.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 78.966
+  - 83.932
+- - 87.34
+  - 102.84
+must_say: []
+notes: Cut the waiting and the restarts; keep the work and the checks.

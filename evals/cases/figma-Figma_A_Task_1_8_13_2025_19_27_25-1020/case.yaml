@@ -1,0 +1,25 @@
+id: figma-Figma_A_Task_1_8_13_2025_19_27_25-1020
+source:
+  kind: guide
+  video_id: Figma_A_Task_1_8_13_2025_19_27_25
+  app: Figma
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Figma_A_Task_1_8_13_2025_19_27_25_video.mp4
+  start_s: 1020
+  end_s: 1170
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Design a mobile sign-up screen for a fictional
+  app.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go:
+- - 10.655
+  - 16.055
+must_keep:
+- - 87.667
+  - 100.632
+must_say: []
+notes: Cut the waiting and the restarts; keep the work and the checks.

@@ -1,0 +1,23 @@
+id: photoshop-Photoshop_B_Task_1_9_3_25_0_57-660
+source:
+  kind: guide
+  video_id: Photoshop_B_Task_1_9_3_25_0_57
+  app: Photoshop
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Photoshop_B_Task_1_9_3_25_0_57_video.mp4
+  start_s: 660
+  end_s: 810
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Replace a photo''s background with your
+  custom-designed pattern.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 9.212
+  - 31.012
+must_say: []
+notes: Cut the waiting and the restarts; keep the work and the checks.

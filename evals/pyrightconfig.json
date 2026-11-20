@@ -1,0 +1,9 @@
+{
+  "include": ["."],
+  "exclude": ["data", "renders", ".venv"],
+  "pythonVersion": "3.12",
+  "extraPaths": ["../backend"],
+  "venvPath": "../backend",
+  "venv": ".venv",
+  "typeCheckingMode": "basic"
+}

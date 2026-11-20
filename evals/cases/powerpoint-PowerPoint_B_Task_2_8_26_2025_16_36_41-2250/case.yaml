@@ -1,0 +1,25 @@
+id: powerpoint-PowerPoint_B_Task_2_8_26_2025_16_36_41-2250
+source:
+  kind: guide
+  video_id: PowerPoint_B_Task_2_8_26_2025_16_36_41
+  app: PowerPoint
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/PowerPoint_B_Task_2_8_26_2025_16_36_41_video.mp4
+  start_s: 2250
+  end_s: 2400
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Create a quiz deck with multiple-choice
+  questions that test the audience on sustainability facts.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go:
+- - 86.341
+  - 99.47
+must_keep:
+- - 20.292
+  - 38.492
+must_say: []
+notes: Cut the waiting and the restarts; keep the work and the checks.

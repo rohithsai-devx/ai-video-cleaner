@@ -1,0 +1,22 @@
+id: excel-Excel_B_Task_1_8_24_25_11_11-1890
+source:
+  kind: guide
+  video_id: Excel_B_Task_1_8_24_25_11_11
+  app: Excel
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/Excel_B_Task_1_8_24_25_11_11_video.mp4
+  start_s: 1890
+  end_s: 2040
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Visualize student performance across subjects.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go: []
+must_keep:
+- - 2.292
+  - 21.614
+must_say: []
+notes: Cut the waiting and the restarts; keep the work and the checks.

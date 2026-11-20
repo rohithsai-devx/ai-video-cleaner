@@ -1,0 +1,25 @@
+id: capcut-CapCut_A_Task_2_8_26_25_11_55-930
+source:
+  kind: guide
+  video_id: CapCut_A_Task_2_8_26_25_11_55
+  app: CapCut
+  url: https://prj-video-intent.s3.ap-northeast-2.amazonaws.com/screens/CapCut_A_Task_2_8_26_25_11_55_video.mp4
+  start_s: 930
+  end_s: 1080
+  license: KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench
+intent: 'A short walkthrough of the task: Design a creative intro using animated text.'
+voice: ai
+fix_options:
+  pauses: true
+  filler: true
+  retakes: true
+  slow_parts: true
+must_go:
+- - 95.71
+  - 118.373
+must_keep:
+- - 45.608
+  - 68.238
+must_say:
+- music
+notes: Cut the waiting and the restarts; keep the work and the checks.

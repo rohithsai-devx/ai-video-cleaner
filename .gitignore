@@ -23,3 +23,8 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+# Golden eval clips, renders, and smoke output
+/evals/data/
+/evals/renders/
+/evals/reports/smoke.json
+/evals/.venv/
