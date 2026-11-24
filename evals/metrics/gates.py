@@ -12,7 +12,17 @@ from typing import Any
 from harness.map import MappedPiece, map_units
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import CheckResult, EditPlan, Script, ScriptBlock, SegContext, Span, Word
+from app.contracts.pipeline import (
+    CheckResult,
+    Drop,
+    EditPlan,
+    Script,
+    ScriptBlock,
+    SegContext,
+    Segment,
+    Span,
+    Word,
+)
 from app.runs.checks import no_repetition
 from app.runs.holds import MAX_HOLD_S, long_holds
 from app.runs.packet import Scene
@@ -56,8 +66,8 @@ class MissingToolError(RuntimeError):
 class CaseInput:
     """One rendered case. Gates read the file, the units, the script, and the must-have lists.
 
-    ``plan``, ``seg_contexts``, ``scenes`` and ``clip_seconds`` feed ``app.runs.checks.plays`` for
-    the judge's rows; they never touch a gate.
+    ``plan``, ``seg_contexts``, ``scenes``, ``clip_seconds``, ``segments`` and ``drops`` feed
+    ``app.runs.checks.plays`` for the judge's rows; they never touch a gate.
     """
 
     case_id: str
@@ -74,6 +84,8 @@ class CaseInput:
     seg_contexts: Sequence[SegContext] = ()
     scenes: Sequence[Scene] = ()
     clip_seconds: Mapping[str, float] | None = None
+    segments: Sequence[Segment] = ()
+    drops: Sequence[Drop] = ()
     words: Sequence[Word] = ()
     checks: Sequence[CheckResult] = ()
     # Names of the checks in final state.checks that have passed=false (report only).

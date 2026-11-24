@@ -4,6 +4,7 @@ Stages own the transactions and the status moves; an engine only computes. ``ren
 object before returning, so the caller can commit the row that points to it.
 """
 
+from collections.abc import Sequence
 from typing import Protocol
 
 from pydantic import BaseModel
@@ -18,6 +19,7 @@ from app.contracts.pipeline import (
     Proposal,
     Script,
     SegContext,
+    Segment,
     Spot,
     TranscriptContext,
 )
@@ -71,6 +73,7 @@ class Engines(Protocol):
         *,
         voice: VoiceMode = "original",
         voice_id: str | None = None,
+        segments: Sequence[Segment],
     ) -> None: ...
 
     async def voice(self, run: RunRef, proposal: Proposal, *, voice_id: str | None = None) -> None: ...

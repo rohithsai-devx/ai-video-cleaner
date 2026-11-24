@@ -4,11 +4,12 @@ The proposal lives in ``tests/fixtures/proposal.json``. Preprocessing reports fi
 """
 
 import json
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import CheckResult, FixOptions, Issue, PreprocessResult, Proposal, Word
+from app.contracts.pipeline import CheckResult, FixOptions, Issue, PreprocessResult, Proposal, Segment, Word
 from app.pipeline import media
 from app.pipeline.engines import AgentOutput
 from app.runs.checks import FIX_OPTIONS_RESPECTED
@@ -143,8 +144,9 @@ class FixtureEngines:
         *,
         voice: VoiceMode = "original",
         voice_id: str | None = None,
+        segments: Sequence[Segment] = (),
     ) -> None:
-        del voice, voice_id  # the fixture copies the raw object in either voice mode
+        del voice, voice_id, segments  # the fixture copies the raw object in either voice mode
         # The raw object stands in for the rendered video. The copy lands before the caller commits the row.
         await self._storage.copy(self._storage.raw_uri(run.video_id), output_uri)
 

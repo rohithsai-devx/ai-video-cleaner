@@ -440,8 +440,9 @@ class _Broken(FixtureEngines):
         *,
         voice: str = "original",
         voice_id: str | None = None,
+        segments: Any = (),
     ) -> None:
-        del voice, voice_id
+        del voice, voice_id, segments
         if self.where == "render":
             raise self.failure
         await super().render(run, proposal, output_uri)

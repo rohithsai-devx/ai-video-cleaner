@@ -15,6 +15,7 @@ from app.contracts.pipeline import (
     Agent,
     AgentState,
     CheckResult,
+    Drop,
     EditPlan,
     EDLEntry,
     FixOptions,
@@ -551,6 +552,8 @@ def edl_covers_script(
     voice: VoiceMode = "ai",
     seg_contexts: Sequence[SegContext] = (),
     *,
+    segments: Sequence[Segment],
+    drops: Sequence[Drop],
     clip_seconds: Mapping[str, float] | None = None,
 ) -> CheckResult:
     """Every block keeps picture the fitter can play.
@@ -560,7 +563,7 @@ def edl_covers_script(
     needs some kept picture, because picture and sound are cut together.
     """
     if voice == "ai":
-        return _fitted_cover(script, plan, seg_contexts, clip_seconds)
+        return _fitted_cover(script, plan, seg_contexts, segments, drops, clip_seconds)
     issues: list[Issue] = []
     entries: dict[str, list[EDLEntry]] = {}
     for entry in plan.entries:
@@ -585,13 +588,15 @@ def _fitted_cover(
     script: Script,
     plan: EditPlan,
     seg_contexts: Sequence[SegContext],
+    segments: Sequence[Segment],
+    drops: Sequence[Drop],
     clip_seconds: Mapping[str, float] | None = None,
 ) -> CheckResult:
     # Imported here: timeline already imports MAX_SPEED from this module.
     from app.runs.timeline import narrated_units
 
     clips = {block.block_id: block.est_dur for block in script.blocks} | dict(clip_seconds or {})
-    units = narrated_units(plan.entries, seg_contexts, clips, 0)
+    units = narrated_units(plan.entries, seg_contexts, clips, 0, bounds=segment_bounds(segments), drops=drops)
     by_block: dict[str, list[Span]] = {}
     for unit in units:
         if unit.block_id is None:
@@ -683,6 +688,7 @@ def hold_bounded(
     voice: VoiceMode,
     voice_wps: float,
     *,
+    drops: Sequence[Drop],
     scenes: Sequence[Scene] | None = None,
     clip_seconds: Mapping[str, float] | None = None,
 ) -> list[CheckResult]:
@@ -697,7 +703,7 @@ def hold_bounded(
         return []
     from app.runs.holds import MAX_HOLD_S, long_holds  # holds -> timeline -> checks
 
-    clips, units = _narration(script, plan, seg_contexts, clip_seconds)
+    clips, units = _narration(script, plan, seg_contexts, clip_seconds, segments, drops)
     blocks = {block.block_id: block for block in script.blocks}
     by_target: dict[Agent, list[Issue]] = {}
     for hold in long_holds(units, plan.entries, seg_contexts, segments):
@@ -740,9 +746,12 @@ def plays(
     seg_contexts: Sequence[SegContext],
     scenes: Sequence[Scene],
     clip_seconds: Mapping[str, float] | None = None,
+    *,
+    segments: Sequence[Segment],
+    drops: Sequence[Drop],
 ) -> list[dict[str, object]]:
     """What will play, one row per narrated unit: the line, its clip, its picture and its hold."""
-    clips, units = _narration(script, plan, seg_contexts, clip_seconds)
+    clips, units = _narration(script, plan, seg_contexts, clip_seconds, segments, drops)
     lines = {block.block_id: block.text for block in script.blocks}
     rows: list[dict[str, object]] = []
     for unit in units:
@@ -770,13 +779,23 @@ def _narration(
     plan: EditPlan,
     seg_contexts: Sequence[SegContext],
     clip_seconds: Mapping[str, float] | None,
+    segments: Sequence[Segment],
+    drops: Sequence[Drop],
 ) -> tuple[dict[str, float], list["Unit"]]:
     """The AI-voice units as plan_render builds them: measured clips, the estimate for the rest."""
     from app.runs.timeline import narrated_units  # timeline imports checks
 
     clips = {block.block_id: block.est_dur for block in script.blocks} | dict(clip_seconds or {})
     # No frame grid here: the checks judge the plan's seconds, the renderer snaps them.
-    return clips, narrated_units(plan.entries, seg_contexts, clips, 0.0)
+    units = narrated_units(
+        plan.entries, seg_contexts, clips, 0.0, bounds=segment_bounds(segments), drops=drops
+    )
+    return clips, units
+
+
+def segment_bounds(segments: Sequence[Segment]) -> dict[str, Span]:
+    """Each segment's source span by id: how far the fitter may extend a block's picture."""
+    return {seg.seg_id: (seg.start, seg.end) for seg in segments}
 
 
 def matching_clips(
@@ -837,10 +856,26 @@ def recheck(
         nothing_invented(script, words, seg_contexts, scenes=scenes),
         clean_only(script, words, voice),
         edl_valid(plan, seg_contexts, duration_s, segments),
-        edl_covers_script(script, plan, voice, seg_contexts, clip_seconds=clip_seconds),
+        edl_covers_script(
+            script,
+            plan,
+            voice,
+            seg_contexts,
+            segments=segments,
+            drops=transcript.drops,
+            clip_seconds=clip_seconds,
+        ),
         cuts_spare_must_keep(plan, seg_contexts),
         *hold_bounded(
-            script, plan, seg_contexts, segments, voice, voice_wps, scenes=scenes, clip_seconds=clip_seconds
+            script,
+            plan,
+            seg_contexts,
+            segments,
+            voice,
+            voice_wps,
+            drops=transcript.drops,
+            scenes=scenes,
+            clip_seconds=clip_seconds,
         ),
         _fix_options_check(transcript, plan, segments, fix_options or FixOptions(), source, seg_contexts),
         _plain_reasons(transcript, plan),

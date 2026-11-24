@@ -407,6 +407,12 @@ def _summary(state: AgentState, scenes: list[Scene]) -> str:
         if state.voice == "ai" and state.script is not None:
             # what will actually play: each line over its fitted picture, and the frame it holds
             draft["plays"] = code_checks.plays(
-                state.script, state.edit_plan, state.seg_contexts, scenes, state.clip_seconds or None
+                state.script,
+                state.edit_plan,
+                state.seg_contexts,
+                scenes,
+                state.clip_seconds or None,
+                segments=state.pre.segments,
+                drops=[] if state.transcript_ctx is None else state.transcript_ctx.drops,
             )
     return json.dumps(draft)

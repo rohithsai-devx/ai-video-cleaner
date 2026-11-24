@@ -7,8 +7,9 @@ spans go. Code only applies those decisions to both tracks the same way:
 - Original voice: every kept source span is cut from the picture *and* the audio at the same
   times, so voice and picture stay in sync by construction. Drops come out of both tracks.
 - AI voice: each script block's narration clip plays over that block's kept entries. The picture
-  is trimmed (never below ``min_dur`` or past a ``must_keep`` span) or holds its last frame, and
-  the clip is padded with silence, so every block starts with its own picture.
+  is trimmed (never below ``min_dur`` or past a ``must_keep`` span), extended into source of its
+  own segments that nothing else claims, slowed, and only then holds its last frame; the clip is
+  padded with silence when the picture is longer. Every block starts with its own picture.
 
 Cut points snap to the mezzanine's frame grid so the audio is cut where a frame starts.
 """
@@ -18,8 +19,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import Drop, EDLEntry, Proposal, SegContext, Span, timeline_duration
+from app.contracts.pipeline import Drop, EDLEntry, Proposal, SegContext, Segment, Span, timeline_duration
 from app.runs.checks import MAX_SPEED
+from app.runs.packet import context_idle
 
 # Narration is slowed at most this far (picture at 0.85x) before the last piece holds a frame.
 MIN_SPEED = 0.85
@@ -76,9 +78,17 @@ def narrated_units(
     contexts: Sequence[SegContext],
     clip_seconds: Mapping[str, float],
     fps: float,
+    *,
+    bounds: Mapping[str, Span],
+    drops: Sequence[Drop],
 ) -> list[Unit]:
-    """One unit per narrated block (its clip over its fitted entries); silence under the rest."""
+    """One unit per narrated block (its clip over its fitted entries); silence under the rest.
+
+    ``bounds`` (segment id -> source span) and ``drops`` say where a short picture may grow: only
+    inside its own segment, never into another entry (kept or cut), a drop, or an idle segment.
+    """
     by_seg = {ctx.seg_id: ctx for ctx in contexts}
+    claimed = [entry.src for entry in entries] + [drop.span for drop in drops]
     kept = [entry for entry in sorted(entries, key=lambda e: e.src[0]) if entry.action != "cut"]
     units: list[Unit] = []
     index = 0
@@ -93,12 +103,18 @@ def narrated_units(
         if clip is None or clip <= 0:
             units.append(Unit(pieces=_pieces(group, fps), audio="silence"))
             continue
-        fitted = _fit_group(group, by_seg, clip)
+        fitted = _fit_group(group, by_seg, clip, bounds, claimed)
         units.append(Unit(pieces=_pieces(fitted, fps), audio="clip", block_id=block_id))
     return units
 
 
-def _fit_group(group: list[EDLEntry], by_seg: Mapping[str, SegContext], clip: float) -> list[EDLEntry]:
+def _fit_group(
+    group: list[EDLEntry],
+    by_seg: Mapping[str, SegContext],
+    clip: float,
+    bounds: Mapping[str, Span] | None = None,
+    claimed: Sequence[Span] = (),
+) -> list[EDLEntry]:
     """Share the clip's length across the block's entries by span, then fit each to its share."""
     total = sum(entry.src[1] - entry.src[0] for entry in group)
     if total <= 0:
@@ -106,6 +122,8 @@ def _fit_group(group: list[EDLEntry], by_seg: Mapping[str, SegContext], clip: fl
     fitted = [
         _fit(entry, by_seg.get(entry.seg_id), clip * (entry.src[1] - entry.src[0]) / total) for entry in group
     ]
+    if bounds:
+        fitted = _extend(group, fitted, by_seg, clip, bounds, claimed)
     # Narration is never sped up or cut: if the picture still runs short, slow every piece evenly
     # down to MIN_SPEED, then hold the last frame for whatever slowing cannot cover.
     picture = sum(timeline_duration(e.src, e.speed, e.freeze_s) for e in fitted)
@@ -120,6 +138,43 @@ def _fit_group(group: list[EDLEntry], by_seg: Mapping[str, SegContext], clip: fl
         last = fitted[-1]
         fitted[-1] = last.model_copy(update={"freeze_s": last.freeze_s + clip})
     return fitted
+
+
+def _extend(
+    original: Sequence[EDLEntry],
+    fitted: list[EDLEntry],
+    by_seg: Mapping[str, SegContext],
+    clip: float,
+    bounds: Mapping[str, Span],
+    claimed: Sequence[Span],
+) -> list[EDLEntry]:
+    """Grow a short picture into unclaimed source of its own segments: last entry first, tail then head.
+
+    A trim only shrinks, so the source an entry gave up stays its own; everything another entry
+    (kept or cut) or a drop covers is someone else's decision. Idle segments never pad narration:
+    a still screen under speech is a freeze by another name.
+    """
+    deficit = clip - sum(e.src[1] - e.src[0] for e in fitted)
+    if deficit <= 1e-9:
+        return fitted
+    grown = list(fitted)
+    for index in reversed(range(len(grown))):
+        entry, mine = grown[index], original[index].src
+        ctx, bound = by_seg.get(entry.seg_id), bounds.get(entry.seg_id)
+        if ctx is None or bound is None or context_idle(ctx):
+            continue
+        others = [span for span in claimed if span != mine]
+        start, end = entry.src
+        tail = min([bound[1]] + [s for s, _ in others if s >= end - 1e-9])
+        add = max(0.0, min(deficit, tail - end))
+        end, deficit = end + add, deficit - add
+        head = max([bound[0]] + [e for _, e in others if e <= start + 1e-9])
+        add = max(0.0, min(deficit, start - head))
+        start, deficit = start - add, deficit - add
+        grown[index] = entry.model_copy(update={"src": (start, end)})
+        if deficit <= 1e-9:
+            break
+    return grown
 
 
 def _fit(entry: EDLEntry, ctx: SegContext | None, target: float) -> EDLEntry:
@@ -173,12 +228,20 @@ def _snap(span: Span, fps: float) -> Span | None:
 
 
 def plan_render(
-    proposal: Proposal, *, voice: VoiceMode, fps: float, clip_seconds: Mapping[str, float] | None = None
+    proposal: Proposal,
+    *,
+    voice: VoiceMode,
+    fps: float,
+    segments: Sequence[Segment],
+    clip_seconds: Mapping[str, float] | None = None,
 ) -> list[Unit]:
     """The units to stitch: the agent's kept spans paired with the sound that plays over them."""
     entries = proposal.edit_plan.entries
     if voice == "ai":
         # measured clip lengths where they exist, the script's estimate for clips still to come
         clips = {block.block_id: block.est_dur for block in proposal.script.blocks} | dict(clip_seconds or {})
-        return narrated_units(entries, proposal.seg_contexts, clips, fps)
+        bounds = {seg.seg_id: (seg.start, seg.end) for seg in segments}
+        return narrated_units(
+            entries, proposal.seg_contexts, clips, fps, bounds=bounds, drops=proposal.transcript_ctx.drops
+        )
     return original_units(entries, proposal.transcript_ctx.drops, fps)

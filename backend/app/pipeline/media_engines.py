@@ -4,13 +4,13 @@ A missing bundle is never a silent fake: preprocess, propose and an AI-voice ren
 non-retryable ``ProviderError``.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from app.agent import run as agent_run
 from app.agent.state import make_call
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import FixOptions, Issue, PreprocessResult, Proposal, Word
+from app.contracts.pipeline import FixOptions, Issue, PreprocessResult, Proposal, Segment, Word
 from app.pipeline import media
 from app.pipeline.engines import AgentOutput
 from app.providers.bundle import Providers
@@ -110,6 +110,7 @@ class MediaEngines:
         *,
         voice: VoiceMode = "original",
         voice_id: str | None = None,
+        segments: Sequence[Segment],
     ) -> None:
         bundle = self._bundle
 
@@ -128,6 +129,7 @@ class MediaEngines:
             proposal,
             output_uri,
             voice=voice,
+            segments=segments,
             speaker=speaker,
             voice_id=resolve_voice(voice_id),
         )

@@ -86,9 +86,9 @@ def test_cut_points_snap_to_frames_and_sub_frame_slivers_vanish() -> None:
 
 def test_ai_voice_pairs_each_block_with_its_clip_and_pads_or_holds() -> None:
     ctx = _ctx(1, cuttable=False, span=4)
-    long_picture = narrated_units([_keep(4)], [ctx], {"b": 2.5}, fps=10)
+    long_picture = narrated_units([_keep(4)], [ctx], {"b": 2.5}, fps=10, bounds={}, drops=[])
     assert long_picture[0].audio == "clip" and long_picture[0].seconds == 4  # clip padded with silence
-    long_clip = narrated_units([_keep(4)], [ctx], {"b": 6.0}, fps=10)
+    long_clip = narrated_units([_keep(4)], [ctx], {"b": 6.0}, fps=10, bounds={}, drops=[])
     held = long_clip[0].pieces[-1]  # slowed to MIN_SPEED first, then the last frame holds the rest
     assert held.speed == pytest.approx(MIN_SPEED) and held.freeze_s == pytest.approx(6 - 4 / MIN_SPEED)
     assert long_clip[0].seconds == pytest.approx(6)
@@ -96,13 +96,15 @@ def test_ai_voice_pairs_each_block_with_its_clip_and_pads_or_holds() -> None:
 
 def test_ai_voice_trim_never_drops_a_must_keep_span() -> None:
     ctx = _ctx(1, cuttable=True, span=10, must_keep=[(5.0, 7.0)])
-    [unit] = narrated_units([_keep(10)], [ctx], {"b": 3.0}, fps=10)
+    [unit] = narrated_units([_keep(10)], [ctx], {"b": 3.0}, fps=10, bounds={}, drops=[])
     assert unit.pieces[0].src == (0.0, 7.0)
 
 
 def test_ai_voice_entries_without_a_block_play_silence() -> None:
     ctx = _ctx(1, cuttable=True, span=10)
-    units = narrated_units([_keep(2, block_id=None), _keep(2, start=2.0)], [ctx], {"b": 2.0}, fps=10)
+    units = narrated_units(
+        [_keep(2, block_id=None), _keep(2, start=2.0)], [ctx], {"b": 2.0}, fps=10, bounds={}, drops=[]
+    )
     assert [(u.audio, u.block_id) for u in units] == [("silence", None), ("clip", "b")]
 
 

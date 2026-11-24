@@ -412,6 +412,7 @@ async def _postprocess(task: Task, engines: Engines, storage: GcsStorage) -> lis
         if run is None:
             return []
         proposal = await _latest_proposal(conn, run)
+        segments = (await _pre_result(conn, run.id)).segments
         voice = await _voice(conn, run.id)
         voice_id = await _voice_id(conn, run.id)
         events: list[Event] = []
@@ -421,7 +422,7 @@ async def _postprocess(task: Task, engines: Engines, storage: GcsStorage) -> lis
     # Beat 2. Same rule as preprocess: render (ffmpeg) runs with no connection held.
     output_uri = storage.output_uri(run.id, proposal.version)
     try:
-        await engines.render(run, proposal, output_uri, voice=voice, voice_id=voice_id)
+        await engines.render(run, proposal, output_uri, voice=voice, voice_id=voice_id, segments=segments)
     except (OSError, RecordingTooLong, RuntimeError) as exc:
         raise MediaStageError(too_long=isinstance(exc, RecordingTooLong)) from exc
     async with worker_tx(task.workspace_id) as conn:

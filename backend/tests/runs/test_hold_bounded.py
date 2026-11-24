@@ -1,7 +1,8 @@
 """hold_bounded: a frozen frame over MAX_HOLD_S fails, routed to the step that can fix it (D4, D6).
 
-Expected values are literals. A 5 s clip over 2 s of picture slows to 0.85x (2.35 s of picture)
-and holds the last frame for 2.65 s.
+Expected values are literals. A 5 s clip over 2 s of picture first extends into unclaimed source of
+its own segment; when a cut entry blocks that, it slows to 0.85x (2.35 s of picture) and holds the
+last frame for 2.65 s.
 """
 
 from app.agent.nodes.orchestrator import _route_target
@@ -31,8 +32,12 @@ def _block(block_id: str, seg_id: str, span: tuple[float, float]) -> ScriptBlock
 def _ctx(seg_id: str, label: str = "the export dialog") -> SegContext:
     return SegContext(
         seg_id=seg_id, label=label, reasoning="r", cuttable=True,
-        min_dur=1.0, max_dur=10.0, max_speed=2.0, by="code",
+        min_dur=1.0, max_dur=10.0, max_speed=2.0, by="vlm", idle=False,
     )  # fmt: skip
+
+
+def _cut(seg_id: str, src: tuple[float, float]) -> EDLEntry:
+    return EDLEntry(seg_id=seg_id, src=src, action="cut", reasoning="r")
 
 
 def _entry(seg_id: str, src: tuple[float, float], block_id: str) -> EDLEntry:
@@ -64,9 +69,16 @@ def _run(
 
 
 def _spare_case() -> tuple[list[Segment], list[ScriptBlock], list[EDLEntry]]:
-    # The plan keeps 2 s of a 10 s scene: 8 s of its own picture is spare.
+    # The plan keeps 2 s of a 10 s scene and cuts the other 8 s: only the editor can release them.
     seg = Segment(seg_id="s1", start=0.0, end=10.0, frame_ids=[], active=True)
-    return [seg], [_block("b1", "s1", (0.0, 10.0))], [_entry("s1", (0.0, 2.0), "b1")]
+    entries = [_entry("s1", (0.0, 2.0), "b1"), _cut("s1", (2.0, 10.0))]
+    return [seg], [_block("b1", "s1", (0.0, 10.0))], entries
+
+
+def test_t1_unclaimed_source_of_the_scene_covers_the_clip_without_a_hold() -> None:
+    # Same scene, but the plan simply kept 2 s: the timeline extends to (0, 5) and nothing holds.
+    seg = Segment(seg_id="s1", start=0.0, end=10.0, frame_ids=[], active=True)
+    assert _run([seg], [_block("b1", "s1", (0.0, 10.0))], [_entry("s1", (0.0, 2.0), "b1")], {"b1": 5.0}) == []
 
 
 def _tight_case() -> tuple[list[Segment], list[ScriptBlock], list[EDLEntry]]:

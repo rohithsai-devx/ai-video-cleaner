@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
@@ -13,7 +13,7 @@ from sse_starlette import EventSourceResponse
 from app.auth import CurrentUser
 from app.contracts.enums import VoiceMode
 from app.contracts.events import RunEvent, RunStatusEvent
-from app.contracts.pipeline import Proposal
+from app.contracts.pipeline import Proposal, Segment
 from app.runs import lifecycle, review, voice_clips
 from app.runs.changes import changes
 from app.runs.chapters import chapters
@@ -105,6 +105,7 @@ async def _view(
     choices: dict[str, tuple[str, str]],
     voice: VoiceMode,
     peaks_uri: str | None,
+    segments: Sequence[Segment],
 ) -> ProposalView:
     uris = [*(keyframe.uri for keyframe in frames), *([peaks_uri] if peaks_uri is not None else [])]
     urls = await storage.sign(*uris)  # after commit, in a thread
@@ -128,7 +129,7 @@ async def _view(
             for spot in proposal.spots
         ],
         chapters=chapters(proposal),
-        script_lines=script_lines(proposal, voice=voice),
+        script_lines=script_lines(proposal, voice=voice, segments=segments),
         waveform_url=urls[-1] if peaks_uri is not None else None,
     )
 
@@ -158,7 +159,13 @@ async def _preview(
         )
     return Preview(
         voice=settings.voice,
-        units=review.preview_units(proposal, voice=settings.voice, fps=settings.fps, clip_seconds=seconds),
+        units=review.preview_units(
+            proposal,
+            voice=settings.voice,
+            fps=settings.fps,
+            segments=settings.segments,
+            clip_seconds=seconds,
+        ),
         clips=clips,
         failed_blocks=list(failed),
         failure_counts=failed,
@@ -203,7 +210,8 @@ async def get_proposal(run_id: UUID, user_id: CurrentUser, storage: StorageDep) 
     if voice is None:
         raise not_found("run")
     proposal, frames = found
-    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    segments = settings.segments if settings is not None else ()
+    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks, segments)
     if settings is not None:
         view.preview = await _preview(storage, run_id, proposal, settings)
     return view
@@ -229,7 +237,7 @@ async def update_proposal(
         raise not_found("proposal")
     if voice is None or settings is None:
         raise not_found("run")
-    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks, settings.segments)
     view.preview = await _preview(storage, run_id, proposal, settings)
     return view
 
@@ -257,7 +265,7 @@ async def restore_proposal(
         raise not_found("proposal")
     if voice is None or settings is None:
         raise not_found("run")
-    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks)
+    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks, settings.segments)
     view.preview = await _preview(storage, run_id, proposal, settings)
     return view
 
@@ -294,7 +302,9 @@ async def preview_draft(
             storage, run_id, draft, voice_clips.resolve_voice(settings.voice_id)
         )
         seconds = {block_id: ref.duration_s for block_id, ref in clips.items() if ref is not None}
-    units = review.preview_units(draft, voice=settings.voice, fps=settings.fps, clip_seconds=seconds)
+    units = review.preview_units(
+        draft, voice=settings.voice, fps=settings.fps, segments=settings.segments, clip_seconds=seconds
+    )
     return PreviewDraft(units=units, issues=issues)
 
 

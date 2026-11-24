@@ -5,7 +5,7 @@ Review lives outside the agent graph. The caller locks the run first.
 
 import hashlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -148,11 +148,12 @@ async def voice_mode(conn: Conn, run_id: UUID) -> VoiceMode | None:
 
 @dataclass(frozen=True)
 class VoiceSettings:
-    """What the preview needs from the run row: its voice mode, chosen voice and mezzanine fps."""
+    """What the preview needs from the run row: voice mode, chosen voice, mezzanine fps, segments."""
 
     voice: VoiceMode
     voice_id: str | None
     fps: float
+    segments: tuple[Segment, ...]
 
 
 async def voice_settings(conn: Conn, run_id: UUID) -> VoiceSettings | None:
@@ -160,12 +161,19 @@ async def voice_settings(conn: Conn, run_id: UUID) -> VoiceSettings | None:
     row = await cur.fetchone()
     if row is None:
         return None
-    fps = float((row["pre"] or {}).get("fps") or 30.0)
-    return VoiceSettings(voice=row["voice"], voice_id=row["voice_id"], fps=fps)
+    pre = row["pre"] or {}
+    fps = float(pre.get("fps") or 30.0)
+    segments = tuple(Segment.model_validate(s) for s in pre.get("segments") or [])
+    return VoiceSettings(voice=row["voice"], voice_id=row["voice_id"], fps=fps, segments=segments)
 
 
 def preview_units(
-    proposal: Proposal, *, voice: VoiceMode, fps: float, clip_seconds: dict[str, float]
+    proposal: Proposal,
+    *,
+    voice: VoiceMode,
+    fps: float,
+    segments: Sequence[Segment],
+    clip_seconds: dict[str, float],
 ) -> list[PreviewUnit]:
     """plan_render for this version, as the API shape. Measured clip lengths where they exist."""
     proposal = proposal.model_copy(update={"script": estimate_script(proposal.script)})
@@ -176,7 +184,7 @@ def preview_units(
             block_id=unit.block_id,
             seconds=unit.seconds,
         )
-        for unit in plan_render(proposal, voice=voice, fps=fps, clip_seconds=clip_seconds)
+        for unit in plan_render(proposal, voice=voice, fps=fps, segments=segments, clip_seconds=clip_seconds)
     ]
 
 

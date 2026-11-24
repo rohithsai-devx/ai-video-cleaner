@@ -400,7 +400,15 @@ def test_report_judge_sees_the_plays_rows_from_runs_checks(tmp_path: Path) -> No
     _written(tmp_path / "plays.json", [case], judge)
     assert not hasattr(report_module, "_plays")
     assert case.script is not None and case.plan is not None
-    expected = plays(case.script, case.plan, case.seg_contexts, case.scenes, case.clip_seconds)
+    expected = plays(
+        case.script,
+        case.plan,
+        case.seg_contexts,
+        case.scenes,
+        case.clip_seconds,
+        segments=case.segments,
+        drops=case.drops,
+    )
     assert seen == [expected]
     assert expected[0]["block_id"] == "b1"
     assert expected[0]["clip_s"] == 3.0

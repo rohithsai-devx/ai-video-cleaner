@@ -19,7 +19,7 @@ from typing import Any, TypedDict
 from uuid import UUID
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import Keyframe, PreprocessResult, Proposal, Word
+from app.contracts.pipeline import Keyframe, PreprocessResult, Proposal, Segment, Word
 from app.pipeline.segment import segment
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
@@ -251,6 +251,7 @@ async def render(
     output_uri: str,
     *,
     voice: VoiceMode,
+    segments: Sequence[Segment],
     speaker: Speaker | None = None,
     voice_id: str = "",
 ) -> None:
@@ -284,6 +285,7 @@ async def render(
             proposal,
             voice=voice,
             fps=fps,
+            segments=segments,
             clip_seconds={block_id: ref.duration_s for block_id, ref in clips.items()},
         )
         out = work / "final.mp4"

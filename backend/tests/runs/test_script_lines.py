@@ -30,7 +30,7 @@ def test_ai_lines_start_on_first_kept_segment_and_report_overflow() -> None:
         update={"script": proposal.script.model_copy(update={"blocks": [first, *proposal.script.blocks[1:]]})}
     )
 
-    [line, *_] = script_lines(proposal, voice="ai")
+    [line, *_] = script_lines(proposal, voice="ai", segments=[])
 
     assert line.block_id == "b1"
     assert line.start == 0.0
@@ -40,7 +40,7 @@ def test_ai_lines_start_on_first_kept_segment_and_report_overflow() -> None:
 
 
 def test_original_voice_has_no_script_lines() -> None:
-    assert script_lines(_proposal(), voice="original") == []
+    assert script_lines(_proposal(), voice="original", segments=[]) == []
 
 
 def test_a_measured_clip_replaces_the_word_count_on_the_review_line() -> None:
@@ -81,10 +81,10 @@ def test_a_measured_clip_replaces_the_word_count_on_the_review_line() -> None:
         checks=[],
         flags=[],
     )
-    [estimated] = script_lines(proposal, voice="ai")
+    [estimated] = script_lines(proposal, voice="ai", segments=[])
     assert estimated.start == 0.0
     assert estimated.end == 2.0
-    [measured] = script_lines(proposal, voice="ai", clip_seconds={"b1": 0.5})
+    [measured] = script_lines(proposal, voice="ai", clip_seconds={"b1": 0.5}, segments=[])
     assert measured.start == 0.0
     assert measured.end == 0.5
     assert measured.overflow_s == 0.0
@@ -132,7 +132,7 @@ def test_a_later_cut_on_the_same_scene_reports_the_keep() -> None:
         checks=[],
         flags=[],
     )
-    [line] = script_lines(proposal, voice="ai")
+    [line] = script_lines(proposal, voice="ai", segments=[])
     assert line.block_id == "b1"
     assert line.text == "alpha beta"
     assert line.start == 0.0

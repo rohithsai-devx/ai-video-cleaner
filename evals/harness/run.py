@@ -391,13 +391,14 @@ async def run_case(
             voice=voice,
             speaker=speaker,
             voice_id=resolved if voice == "ai" else "",
+            segments=pre.segments,
         )
         out = case_dir / "out.mp4"
         await asyncio.to_thread(_mkdir, out.parent)
         await store.download_to(output_uri, out)
         clips = await _sidecar_seconds(store, run.id, resolved, proposal) if voice == "ai" else {}
         fps = await _render_fps(store, run.id)
-        planned = plan_render(proposal, voice=voice, fps=fps, clip_seconds=clips)
+        planned = plan_render(proposal, voice=voice, fps=fps, segments=pre.segments, clip_seconds=clips)
     except Exception as exc:
         payload = _payload(raw_state, planned, logs, usage, nodes, f"{type(exc).__name__}: {exc}")
         await asyncio.to_thread(_write_json, case_dir / "result.json", payload)

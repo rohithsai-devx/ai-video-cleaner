@@ -185,7 +185,7 @@ async def test_preview_units_follow_plan_render_and_missing_clips_are_null(
             "block_id": unit.block_id,
             "seconds": unit.seconds,
         }
-        for unit in plan_render(proposal, voice="ai", fps=30.0)
+        for unit in plan_render(proposal, voice="ai", fps=30.0, segments=[])
     ]
     preview = view["preview"]
     assert preview["voice"] == "ai"

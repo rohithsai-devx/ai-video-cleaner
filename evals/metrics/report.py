@@ -143,6 +143,8 @@ def _quality(case: CaseInput, judge: Judge | None) -> tuple[Scores, str | None]:
             case.seg_contexts,
             case.scenes,
             case.clip_seconds,
+            segments=case.segments,
+            drops=case.drops,
         )
         item = QualityInput(
             case_id=case.case_id,

@@ -323,12 +323,12 @@ def test_edl_covers_script_passes_when_the_fitter_holds_an_uncuttable_scene() ->
     ctx = _ctx().model_copy(update={"cuttable": False, "min_dur": 4.0, "max_dur": 4.0})
     script = Script(blocks=[_block(est_dur=6.0)])
     plan = EditPlan(entries=[_entry(src=(0.0, 4.0), speed=1.0, freeze_s=0.0)])
-    [unit] = narrated_units(plan.entries, [ctx], {"b1": 6.0}, 0)
+    [unit] = narrated_units(plan.entries, [ctx], {"b1": 6.0}, 0, bounds={}, drops=[])
     assert unit.pieces[-1].src == (0.0, 4.0)
     assert unit.pieces[-1].speed == 0.85
     assert unit.pieces[-1].freeze_s == pytest.approx(6.0 - 4.0 / 0.85)
     assert unit.seconds == pytest.approx(6.0)
-    result = edl_covers_script(script, plan, "ai", [ctx])
+    result = edl_covers_script(script, plan, "ai", [ctx], segments=[], drops=[])
     assert (result.passed, result.target, result.ref_id, result.message) == (
         True,
         "video_editor",
@@ -343,12 +343,12 @@ def test_edl_covers_script_treats_a_reset_speed_as_the_same_picture() -> None:
     script = Script(blocks=[_block(est_dur=2.0)])
     fast = EditPlan(entries=[_entry(src=(0.0, 4.0), action="speed", speed=2.0, freeze_s=0.5)])
     normal = EditPlan(entries=[_entry(src=(0.0, 4.0), action="keep", speed=1.0, freeze_s=0.0)])
-    fast_units = narrated_units(fast.entries, [ctx], {"b1": 2.0}, 0)
-    normal_units = narrated_units(normal.entries, [ctx], {"b1": 2.0}, 0)
+    fast_units = narrated_units(fast.entries, [ctx], {"b1": 2.0}, 0, bounds={}, drops=[])
+    normal_units = narrated_units(normal.entries, [ctx], {"b1": 2.0}, 0, bounds={}, drops=[])
     assert [(p.src, p.speed, p.freeze_s) for p in fast_units[0].pieces] == [((0.0, 2.0), 1.0, 0.0)]
     assert [(p.src, p.speed, p.freeze_s) for p in normal_units[0].pieces] == [((0.0, 2.0), 1.0, 0.0)]
-    assert edl_covers_script(script, fast, "ai", [ctx]).passed is True
-    assert edl_covers_script(script, normal, "ai", [ctx]).passed is True
+    assert edl_covers_script(script, fast, "ai", [ctx], segments=[], drops=[]).passed is True
+    assert edl_covers_script(script, normal, "ai", [ctx], segments=[], drops=[]).passed is True
 
 
 def test_edl_covers_script_fails_when_the_fitted_picture_drops_a_must_keep() -> None:
@@ -360,7 +360,7 @@ def test_edl_covers_script_fails_when_the_fitted_picture_drops_a_must_keep() -> 
             _entry(src=(2.0, 4.0), action="cut"),
         ]
     )
-    result = edl_covers_script(script, plan, "ai", [ctx])
+    result = edl_covers_script(script, plan, "ai", [ctx], segments=[], drops=[])
     assert (result.passed, result.target, result.ref_id) == (False, "video_editor", "b1")
     assert result.message == "b1: This picture drops a moment that must stay."
     assert result.issues[0].span == (2.5, 3.5)
@@ -372,7 +372,7 @@ def test_edl_covers_script_ignores_narration_length_with_the_original_voice() ->
     plan = EditPlan(
         entries=[_entry(src=(0.0, 4.0)), _entry("s2", src=(4.0, 8.0), action="cut", block_id="b2")]
     )
-    result = edl_covers_script(script, plan, "original")
+    result = edl_covers_script(script, plan, "original", segments=[], drops=[])
     assert (result.passed, result.ref_id) == (False, "b2")
     assert result.message == "b2: This line has no picture left under it."
 
@@ -666,4 +666,4 @@ def test_nothing_invented_takes_its_vocabulary_from_the_block_scenes() -> None:
 def test_edl_covers_script_needs_some_picture_for_the_ai_voice_too() -> None:
     block = _block(est_dur=0.0)
     plan = EditPlan(entries=[_entry(action="cut", block_id=None)])
-    assert edl_covers_script(Script(blocks=[block]), plan, "ai").passed is False
+    assert edl_covers_script(Script(blocks=[block]), plan, "ai", segments=[], drops=[]).passed is False

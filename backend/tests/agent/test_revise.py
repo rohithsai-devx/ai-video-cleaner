@@ -344,14 +344,14 @@ def test_renamed_script_block_rebuilds_incompatible_plan_and_cannot_render_silen
     script = good_script(clip())
     script.blocks[0].block_id = "b9"
     plan = good_plan(clip())
-    assert not edl_covers_script(script, plan).passed
+    assert not edl_covers_script(script, plan, segments=[], drops=[]).passed
     state = _state(script=script, edit_plan=plan, seg_contexts=[fresh_segment()])
     command = _edit_after_script(state, {"attempts_log": {}})
     assert command.goto == "video_editor"
     assert isinstance(command.update, dict) and command.update["edit_plan"] is None
     plan.entries[0].block_id = "b9"
-    assert edl_covers_script(script, plan).passed
-    units = narrated_units(plan.entries, state.seg_contexts, {"b9": 1}, 30)
+    assert edl_covers_script(script, plan, segments=[], drops=[]).passed
+    units = narrated_units(plan.entries, state.seg_contexts, {"b9": 1}, 30, bounds={}, drops=[])
     assert [unit.audio for unit in units] == ["clip"]
 
 

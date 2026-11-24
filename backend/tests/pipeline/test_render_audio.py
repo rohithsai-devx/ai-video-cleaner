@@ -110,7 +110,9 @@ async def test_r3_mezzanine_without_audio_falls_back_to_the_wav(
     monkeypatch.setattr(media, "_poster", poster)
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=4)
     uri = storage.output_uri(_RUN.id, proposal.version)
-    await _engines(storage, _Fails(times=0, retryable=False)).render(_RUN, proposal, uri, voice="original")
+    await _engines(storage, _Fails(times=0, retryable=False)).render(
+        _RUN, proposal, uri, voice="original", segments=[]
+    )
     assert seen["audio"] == "audio.wav"
 
 

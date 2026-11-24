@@ -110,6 +110,8 @@ def case_input(case: Mapping[str, Any], result: Mapping[str, Any], output: Path)
         seg_contexts=state.seg_contexts if state is not None else [],
         scenes=scenes,
         clip_seconds=state.clip_seconds if state is not None else None,
+        segments=state.pre.segments if state is not None else [],
+        drops=state.transcript_ctx.drops if state is not None and state.transcript_ctx is not None else [],
         words=state.pre.words if state is not None else [],
         checks=state.checks if state is not None else [],
         failed_checks=(

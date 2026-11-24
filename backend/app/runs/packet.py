@@ -200,6 +200,11 @@ def is_idle(seg: Segment, ctx: SegContext | None) -> bool:
     pixel flag decides, as before the verdict existed."""
     if ctx is None:
         return not seg.active
+    return context_idle(ctx)
+
+
+def context_idle(ctx: SegContext) -> bool:
+    """``is_idle`` for a segment whose context is known: the analyst's verdict, else code's label."""
     if ctx.idle is not None:
         return ctx.idle
     return ctx.by == "code"

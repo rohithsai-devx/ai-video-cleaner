@@ -165,35 +165,35 @@ def _spans(units: list[Any]) -> list[tuple[str, list[tuple[float, float]]]]:
 
 def test_ai_voice_shares_the_clip_across_the_blocks_entries() -> None:
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=2, parts=2)
-    units = plan_render(proposal, voice="ai", fps=10)
+    units = plan_render(proposal, voice="ai", fps=10, segments=[])
     assert _spans(units) == [("clip", [(0.0, 1.0), (2.0, 3.0)])]
     assert units[0].seconds == 2
 
 
 def test_ai_voice_pads_the_clip_under_an_uncuttable_span() -> None:
     proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=2)
-    [unit] = plan_render(proposal, voice="ai", fps=10)
+    [unit] = plan_render(proposal, voice="ai", fps=10, segments=[])
     assert unit.pieces[0].src == (0.0, 4.0) and unit.pieces[0].speed == 1
     assert unit.seconds == 4  # the 2 s clip is padded, so the next block still starts on time
 
 
 def test_ai_voice_fits_the_spoken_duration() -> None:
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=2)
-    [unit] = plan_render(proposal, voice="ai", fps=10, clip_seconds={"b1": 0.5})
+    [unit] = plan_render(proposal, voice="ai", fps=10, clip_seconds={"b1": 0.5}, segments=[])
     assert unit.pieces[0].src == (0.0, 0.5)
 
 
 def test_ai_voice_overflow_holds_the_last_frame() -> None:
     """Narration longer than the picture slows it to MIN_SPEED, then holds a frame; never truncates (DC4)."""
     proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=6)
-    [unit] = plan_render(proposal, voice="ai", fps=10)
+    [unit] = plan_render(proposal, voice="ai", fps=10, segments=[])
     assert unit.pieces[-1].speed == pytest.approx(MIN_SPEED)
     assert unit.pieces[-1].freeze_s == pytest.approx(6 - 4 / MIN_SPEED) and unit.seconds == pytest.approx(6)
 
 
 def test_original_voice_removes_drops_from_both_tracks_at_the_agents_speed() -> None:
     proposal = _blocks(duration=4, cuttable=False, min_dur=4, est_dur=4, drops=[(1.0, 2.0)])
-    units = plan_render(proposal, voice="original", fps=10)
+    units = plan_render(proposal, voice="original", fps=10, segments=[])
     assert _spans(units) == [("source", [(0.0, 1.0)]), ("source", [(2.0, 4.0)])]
     assert all(piece.speed == 1 for unit in units for piece in unit.pieces)
 
@@ -648,7 +648,7 @@ async def test_render_original_keeps_the_head_when_the_tail_is_dropped(
     uri = storage.output_uri(run.id, proposal.version)
     poster_uri = storage.output_poster_uri(run.id, proposal.version)
     already = len(storage.uploads)
-    assert await engines.render(run, proposal, uri, voice="original") is None
+    assert await engines.render(run, proposal, uri, voice="original", segments=[]) is None
     info = await media.probe(storage._local(uri))
     assert info.duration == pytest.approx(pre.duration / 2, abs=0.45)
     assert await _level(storage._local(uri), info.duration / 2) < 40
@@ -723,7 +723,7 @@ async def test_render_ai_voice_does_not_speed_the_picture(
     proposal = _blocks(duration=pre.duration, cuttable=False, min_dur=pre.duration, est_dur=pre.duration / 2)
     speech = _Clips({"word": (_tone(pre.duration / 2), pre.duration / 2)})
     uri = storage.output_uri(run.id, proposal.version)
-    await _engines(storage, speech).render(run, proposal, uri, voice="ai")
+    await _engines(storage, speech).render(run, proposal, uri, voice="ai", segments=[])
     info = await media.probe(storage._local(uri))
     assert info.duration == pytest.approx(pre.duration, abs=0.45)
     assert await _level(storage._local(uri), info.duration * 0.8) > 180
@@ -920,7 +920,7 @@ async def test_ai_render_without_a_speaker_is_a_terminal_error() -> None:
     proposal = _two_blocks()
     uri = storage.output_uri(_RUN.id, proposal.version)
     with pytest.raises(ProviderError, match="speaker is not configured") as raised:
-        await MediaEngines(storage).render(_RUN, proposal, uri, voice="ai")
+        await MediaEngines(storage).render(_RUN, proposal, uri, voice="ai", segments=[])
     assert raised.value.retryable is False
     assert uri not in storage.objects
 
@@ -932,7 +932,7 @@ async def test_ai_render_speaks_in_the_runs_chosen_voice(monkeypatch: pytest.Mon
     speech = _Clips({"alpha": (b"wav-alpha", 0.4), "beta": (b"wav-beta", 1.25)})
     proposal = _two_blocks()
     uri = storage.output_uri(_RUN.id, proposal.version)
-    await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai", voice_id="sage")
+    await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai", voice_id="sage", segments=[])
     assert speech.voice_id == "sage"
 
 
@@ -944,7 +944,7 @@ async def test_ai_render_writes_each_block_and_fits_its_duration(monkeypatch: py
     speech = _Clips({"alpha": (b"wav-alpha", 0.4), "beta": (b"wav-beta", 1.25)})
     proposal = _two_blocks()
     uri = storage.output_uri(_RUN.id, proposal.version)
-    await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai")
+    await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai", segments=[])
     b1 = media.clip_uri(storage, _RUN.id, "coral", "alpha")
     b2 = media.clip_uri(storage, _RUN.id, "coral", "beta")
     assert speech.texts == ["alpha", "beta"]
@@ -966,7 +966,9 @@ async def test_retryable_speech_error_is_tried_three_times() -> None:
     storage = _Mem()
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=2)
     with pytest.raises(ProviderError, match="busy"):
-        await _engines(storage, speech).render(_RUN, proposal, storage.output_uri(_RUN.id, 1), voice="ai")
+        await _engines(storage, speech).render(
+            _RUN, proposal, storage.output_uri(_RUN.id, 1), voice="ai", segments=[]
+        )
     assert speech.calls == 3
     assert storage.uploads == []
 
@@ -978,7 +980,7 @@ async def test_speech_recovers_on_the_third_attempt(monkeypatch: pytest.MonkeyPa
     speech = _Fails(times=2, retryable=True, then=(b"wav-ok", 0.5))
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=2)
     uri = storage.output_uri(_RUN.id, proposal.version)
-    await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai")
+    await _engines(storage, speech).render(_RUN, proposal, uri, voice="ai", segments=[])
     assert speech.calls == 3
     voice = media.clip_uri(storage, _RUN.id, "coral", proposal.script.blocks[0].text)
     assert storage.objects[voice] == b"wav-ok"
@@ -990,7 +992,9 @@ async def test_terminal_speech_error_is_not_retried() -> None:
     storage = _Mem()
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=2)
     with pytest.raises(ProviderError, match="busy"):
-        await _engines(storage, speech).render(_RUN, proposal, storage.output_uri(_RUN.id, 1), voice="ai")
+        await _engines(storage, speech).render(
+            _RUN, proposal, storage.output_uri(_RUN.id, 1), voice="ai", segments=[]
+        )
     assert speech.calls == 1
     assert storage.uploads == []
 
@@ -1006,7 +1010,7 @@ async def test_original_voice_pairs_picture_and_sound_and_does_not_speak(
     speech = _Fails(times=1, retryable=False)
     proposal = _blocks(duration=4, cuttable=True, min_dur=0.3, est_dur=4, drops=[(1.0, 2.0)])
     uri = storage.output_uri(_RUN.id, proposal.version)
-    await _engines(storage, speech).render(_RUN, proposal, uri, voice="original")
+    await _engines(storage, speech).render(_RUN, proposal, uri, voice="original", segments=[])
     assert speech.calls == 0
     assert _spans(seen["units"]) == [("source", [(0.0, 1.0)]), ("source", [(2.0, 4.0)])]
     assert seen["audio"] == ["source"]
@@ -1061,7 +1065,7 @@ async def test_ai_voice_muxes_the_spoken_clip(
     speech = _Clips({"word": (tone, 0.5)})
     proposal = _blocks(duration=pre.duration, cuttable=True, min_dur=0.3, est_dur=pre.duration)
     uri = storage.output_uri(run.id, proposal.version)
-    await _engines(storage, speech).render(run, proposal, uri, voice="ai")
+    await _engines(storage, speech).render(run, proposal, uri, voice="ai", segments=[])
     info = await media.probe(storage._local(uri))
     assert info.duration == pytest.approx(0.5, abs=0.35)
     assert await _mean_volume(storage._local(uri)) > -30
@@ -1128,7 +1132,9 @@ async def test_render_reuses_existing_clips_without_calling_tts(monkeypatch: pyt
         _RUN, proposal
     )
     speech = _Clips({})
-    await _engines(storage, speech).render(_RUN, proposal, storage.output_uri(_RUN.id, 1), voice="ai")
+    await _engines(storage, speech).render(
+        _RUN, proposal, storage.output_uri(_RUN.id, 1), voice="ai", segments=[]
+    )
     assert speech.texts == []
     assert [(u.block_id, [p.src for p in u.pieces]) for u in seen["units"]] == [
         ("b1", [(0.0, 0.4)]),
