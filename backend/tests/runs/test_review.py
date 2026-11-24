@@ -587,3 +587,87 @@ async def test_review_on_a_run_not_awaiting_review_is_not_awaiting_review(
     assert r.status_code == 409 and r.json()["detail"]["code"] == "not_awaiting_review", r.text
     r = await api.post(f"/runs/{run_id}/approve", json={"base_version": 1}, headers=h)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "not_awaiting_review", r.text
+
+
+async def test_a_missing_key_term_is_soft_and_does_not_block_approve(
+    api: httpx.AsyncClient, storage: FakeStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # C4: a dropped key term is advice for the viewer, not a gate. The API fixture has no scene
+    # packet for key_terms_kept to read, so the recheck reports the failure directly.
+    missing = CheckResult(
+        name="key_terms_kept",
+        passed=False,
+        target="script_writer",
+        message="b2 drops PDF",
+        ref_id="b2",
+        issues=[
+            Issue(
+                issue_id="k1",
+                where="b2",
+                span=(18.0, 41.5),
+                problem="The narration drops PDF, which the speaker said here.",
+                source="check",
+                check="key_terms_kept",
+            )
+        ],
+    )
+    recheck = review.recheck
+    monkeypatch.setattr(review, "recheck", lambda *a, **k: [*recheck(*a, **k), missing])
+    h, uid, run_id = await _review_run(api, storage)
+
+    (issue,) = [issue for issue in review.issues_of([missing]) if issue.check == "key_terms_kept"]
+    assert issue.blocking is False
+    async with tenant_tx(uid) as conn:
+        run = await lifecycle.load(conn, run_id)
+        assert run is not None
+        await review.approve(conn, run)
+    assert (await api.get(f"/runs/{run_id}", headers=h)).json()["status"] == "approved"
+
+
+async def test_an_old_proposal_with_a_failed_length_fit_loads_and_approves(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    # C5: rows saved before the check was removed (no ``blocking`` key) still validate, and only a
+    # fresh recheck gates approve.
+    h = await _user(api)
+    video, run = await _run_awaiting_review(api, h, storage)
+    uid, run_id = _uid(h), UUID(run)
+    length_fit = {
+        "name": "length_fit",
+        "passed": False,
+        "target": "script_writer",
+        "message": "b2: 5 s of narration for 7–9.8 s of picture",
+        "ref_id": "b2",
+        "issues": [
+            {
+                "issue_id": "i1",
+                "where": "b2",
+                "span": [18.0, 41.5],
+                "problem": "5 s of narration for 7–9.8 s of picture",
+                "source": "check",
+                "check": "length_fit",
+            }
+        ],
+    }
+    async with worker_tx(video["workspace_id"]) as w:
+        await w.execute(
+            "insert into proposals (workspace_id, run_id, version, source, script, edit_plan,"
+            " seg_contexts, transcript_ctx, checks) values (%s, %s, 2, 'user', %s, %s, %s, %s, %s)",
+            (
+                video["workspace_id"],
+                run_id,
+                Jsonb(FIXTURE["script"]),
+                Jsonb(FIXTURE["edit_plan"]),
+                Jsonb(FIXTURE["seg_contexts"]),
+                Jsonb(FIXTURE["transcript_ctx"]),
+                Jsonb([*FIXTURE["checks"], length_fit]),
+            ),
+        )
+
+    view = await api.get(f"/runs/{run_id}/proposal", headers=h)
+    assert view.status_code == 200, view.text
+    async with tenant_tx(uid) as conn:
+        run_ref = await lifecycle.load(conn, run_id)
+        assert run_ref is not None
+        await review.approve(conn, run_ref)
+    assert (await api.get(f"/runs/{run_id}", headers=h)).json()["status"] == "approved"

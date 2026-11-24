@@ -224,6 +224,7 @@ class Issue(BaseModel):
     source: IssueSource
     check: str | None = None  # check name when source == "check"
     structural: bool = False  # needs regrouping / adding items: full redraft, not a patch
+    blocking: bool | None = None  # False for a soft finding (never blocks approve); None on old rows
 
 
 class Attempt(BaseModel):
@@ -231,6 +232,7 @@ class Attempt(BaseModel):
     draft: dict[str, Any]  # full merged draft as JSON (Script / EditPlan / …)
     issues: list[Issue]
     score: float  # share of checks passed; reviewer p_yes breaks ties
+    p_yes: float | None = None  # reviewer's p_yes for this attempt; None on old rows
 
 
 class CheckResult(BaseModel):

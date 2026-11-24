@@ -8,7 +8,7 @@ import pytest
 
 from app.contracts.pipeline import CheckResult, FixOptions, Issue, Proposal, TranscriptContext
 from app.runs import lifecycle, review
-from app.runs.checks import length_fit
+from app.runs.checks import no_repetition
 from app.runs.schemas import ProposalUpdate
 from tests.agent.test_graph import REF, clip, fresh_segment, good_plan, good_script
 
@@ -86,14 +86,12 @@ def test_run_duration_falls_back_to_video_metadata_before_preprocessing() -> Non
 async def test_fix_saves_only_when_the_selected_problem_is_resolved(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    script = good_script(clip(), text="alpha beta", target_min=7, target_max=10)
-    before = length_fit(script, 2)
+    looped = "alpha beta gamma delta epsilon alpha beta gamma delta epsilon"
+    script = good_script(clip(), text=looped, target_min=7, target_max=10)
+    before = no_repetition(script)
     selected = before.issues
-    after = length_fit(
-        script.model_copy(
-            update={"blocks": [script.blocks[0].model_copy(update={"text": "alpha beta gamma delta"})]}
-        ),
-        2,
+    after = no_repetition(
+        script.model_copy(update={"blocks": [script.blocks[0].model_copy(update={"text": f"{looped} zeta"})]})
     )
     advisory: list[CheckResult] = []
     script_after = script
@@ -105,7 +103,7 @@ async def test_fix_saves_only_when_the_selected_problem_is_resolved(
             issue_id="old-reviewer", where="b1", span=(0, 4), problem="Unnatural narration", source="reviewer"
         )
         before = CheckResult(name="reviewer", passed=True, target="script_writer", issues=[issue])
-        after = CheckResult(name="length_fit", passed=True, target="script_writer")
+        after = CheckResult(name="no_repetition", passed=True, target="script_writer")
         selected = [issue]
         advisory = [
             before.model_copy(update={"issues": [issue.model_copy(update={"issue_id": "new-reviewer"})]})
@@ -117,7 +115,7 @@ async def test_fix_saves_only_when_the_selected_problem_is_resolved(
             issue_id="old-reviewer", where="b1", span=(0, 4), problem="Unnatural narration", source="reviewer"
         )
         before = CheckResult(name="reviewer", passed=True, target="script_writer", issues=[issue])
-        after = CheckResult(name="length_fit", passed=True, target="script_writer")
+        after = CheckResult(name="no_repetition", passed=True, target="script_writer")
         selected = [issue]
         advisory = [
             before.model_copy(update={"issues": [issue.model_copy(update={"issue_id": "new-reviewer"})]})
@@ -126,7 +124,7 @@ async def test_fix_saves_only_when_the_selected_problem_is_resolved(
             update={"blocks": [script.blocks[0].model_copy(update={"text": "alpha beta gamma"})]}
         )
     elif kind == "resolved":
-        after = CheckResult(name="length_fit", passed=True, target="script_writer")
+        after = CheckResult(name="no_repetition", passed=True, target="script_writer")
     base = Proposal(
         run_id=str(REF.id),
         version=1,

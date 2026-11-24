@@ -407,29 +407,6 @@ def test_speech_keeps_the_transcript_call_and_no_flag() -> None:
     assert state.flags == []
 
 
-def test_non_plain_chapter_title_routes_back_to_transcript_context() -> None:
-    pre = clip()
-    invalid = TranscriptContext(
-        steps=[Step(step_id="s1", summary="Open the Reports page", span=(0.0, 4.0), title="Open block_b1")],
-        key_terms=[],
-        drops=[],
-    )
-    corrected = invalid.model_copy(
-        update={"steps": [invalid.steps[0].model_copy(update={"title": "Open Reports"})]}
-    )
-    bundle = Scripted(
-        script=good_script(pre),
-        plan=good_plan(pre),
-        transcripts=[invalid, corrected],
-    )
-
-    _compiled, raw = _run(bundle, initial_state(REF, pre))
-
-    assert bundle.log.count("TranscriptContext") == 2
-    assert raw["transcript_ctx"].steps[0].title == "Open Reports"
-    assert to_output(raw).accepted is True
-
-
 def test_capped_checks_write_one_needs_you_spot_with_generated_ids() -> None:
     pre = clip()
     bundle = Scripted(

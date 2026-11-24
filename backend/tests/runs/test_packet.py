@@ -105,13 +105,15 @@ def test_render_scenes_matches_golden_text() -> None:
         "  DID (from the screen): opens devix.com\n"
         "  ON SCREEN: Devix · Build faster\n"
         "  NEW HERE: Build faster\n"
-        "  LIMITS: picture 4.0–10.0 s · narration 4.0–10.0 s\n"
+        "  LIMITS: picture 4.0–10.0 s\n"
+        "  PACE (soft): about 10.0 s of picture; section budget 23.9 s\n"
         'SCENE 2 · 0:10–0:24 · seg_id=seg_02 · source=10.000–24.000 s · step "Landing page"\n'
         '  SAID (speaker, highest authority): "we have solutions"\n'
         "  DID (from the screen): hovers SOLUTIONS → hovers PRODUCTS → clicks INSIGHTS\n"
         "  ON SCREEN: SOLUTIONS · PRODUCTS · Blog\n"
         "  NEW HERE: SOLUTIONS · Blog\n"
-        "  LIMITS: picture 6.0–13.9 s · narration 6.0–13.9 s · must keep 0:22–0:24\n"
+        "  LIMITS: picture 6.0–13.9 s · must keep 0:22–0:24\n"
+        "  PACE (soft): about 13.9 s of picture; section budget 23.9 s\n"
         "SCENE 3 · 0:24–0:26 · seg_id=seg_03 · source=24.000–26.000 s · IDLE (will be cut)"
     )
 

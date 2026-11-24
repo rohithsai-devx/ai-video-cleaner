@@ -48,7 +48,7 @@ Old stored proposals therefore behave correctly with no migration. Their failed 
 
 | Check | After | Eval gate |
 |---|---|---|
-| `hold_bounded` | hard. Every remaining hold goes to the writer. | freeze |
+| `hold_bounded` | hard. To the editor when its own cuts block the picture, else to the writer. | freeze |
 | `dead_air` (new) | hard, details below | dead_air |
 | `no_repetition` | hard, within and across blocks | repeated_phrase |
 | `cuts_spare_must_keep` | hard. The only must-keep check. | must_keep |
@@ -110,7 +110,7 @@ Changes:
   - It puts back source inside the block's own segments, tail first, then head.
   - It never extends into an explicit `cut` entry (a user cut means it), another block's kept entry, a transcript drop, or an idle segment (`packet.is_idle`).
   - `max_dur` becomes a preference.
-- `holds.spare_s` is removed. Every hold that remains after trim, extend, slow and a 1 s freeze goes to the writer. Lane C deletes the video-editor branch at `checks.py:709`.
+- `holds.spare_s` now means "seconds the plan's own cut entries hold back in the block's segments". Extend never crosses an explicit cut, so only the editor can release that picture: those holds still route to the editor, and every other hold goes to the writer. (Changed during implementation: deleting the editor branch would have sent holds the writer cannot fix to the writer.)
 - Before merging, re-run the replay script (`scratchpad/replay.py`) under the "no explicit cut" rule and report how many freezes remain.
 - **Tests:**
   - **T1:** (0,2) kept of a 10 s active segment, with a 5 s clip. Result: src (0,5), speed 1, freeze 0.
@@ -137,7 +137,7 @@ Changes:
   - It measures the longest continuous run of silence: picture beyond its clip plus silence units, joined across unit boundaries. This is the gate's definition (`gates.py:304`).
   - The limit is 5 s. It applies to AI voice only.
   - Idle segments kept with `pauses=False` are exempt.
-  - Failures route to the writer ("say more about …").
+  - Failures route to the writer: "say more" when the silence trails a line, or "give <part> its own line" when the silence is picture no line covers.
   - It is agent-only in review, like `cuts_spare_must_keep`, so a user who deletes lines can still approve.
 - `no_repetition` adds a pass across blocks. The issue is placed on the later block.
 - **Numbers:** `_claims` and the source side both remove thousands separators and currency signs before comparing.

@@ -19,13 +19,15 @@ from app.contracts.pipeline import (
     Word,
 )
 from app.runs.checks import (
+    _claims,
     clean_only,
+    coverage_complete,
     coverage_order,
     cuts_spare_must_keep,
+    dead_air,
     edl_covers_script,
     fix_options_respected,
     key_terms_kept,
-    length_fit,
     no_repetition,
     nothing_invented,
     recheck,
@@ -100,58 +102,6 @@ def _expect(
         assert result.message == ""
 
 
-def test_length_fit_rejects_speech_outside_the_block_target() -> None:
-    # "one two three four five" is 5 words; 5 / 2 = 2.5, outside 1.0..2.0
-    script = Script(blocks=[_block(text="one two three four five")])
-    _expect(
-        length_fit(script, 2.0),
-        name="length_fit",
-        passed=False,
-        target="script_writer",
-        ref_id="b1",
-        message="b1: 2.5s outside 1.0..2.0",
-    )
-
-
-def test_length_fit_allows_speech_on_the_target_boundary() -> None:
-    # "alpha beta" is 2 words; 2 / 2 = 1.0, equal to target_min
-    script = Script(blocks=[_block(text="alpha beta", target_min=1.0, target_max=2.0)])
-    _expect(
-        length_fit(script, 2.0),
-        name="length_fit",
-        passed=True,
-        target="script_writer",
-        ref_id=None,
-        message="",
-    )
-
-
-def test_length_fit_uses_a_measured_clip_when_one_is_supplied() -> None:
-    # Four words at 2.0 words/s is 2 s, on a 2 s band. A 0.5 s clip is the duration instead.
-    block = _block(text="one two three four", target_min=2.0, target_max=2.0)
-    script = Script(blocks=[block])
-    assert length_fit(script, 2.0).passed is True
-    measured = length_fit(script, 2.0, clip_seconds={"b1": 0.5})
-    assert measured.passed is False
-    assert measured.message == "b1: 0.5 s of narration for 2–2 s of picture."
-
-
-def test_length_fit_tolerates_word_granularity_at_a_single_value_target() -> None:
-    # 22 words / 2 = 11.0s. A zero-width band of 10.777 cannot be hit exactly by any word count,
-    # so the check accepts the nearest step within half a word (0.25s at 2 words per second).
-    script = Script(
-        blocks=[_block(text=" ".join(["word"] * 22), target_min=10.777, target_max=10.777, est_dur=11.0)]
-    )
-    _expect(
-        length_fit(script, 2.0),
-        name="length_fit",
-        passed=True,
-        target="script_writer",
-        ref_id=None,
-        message="",
-    )
-
-
 def test_key_terms_kept_rejects_a_term_spoken_in_the_span_but_missing_from_the_block() -> None:
     words = [Word(w="Export", start=1.0, end=1.4)]
     script = Script(blocks=[_block(text="Open the menu.", source_span=(0.0, 5.0))])
@@ -179,11 +129,13 @@ def test_key_terms_kept_allows_a_different_case_and_ignores_a_term_outside_the_s
     )
 
 
-def test_coverage_order_rejects_an_unused_active_segment() -> None:
+def test_coverage_complete_flags_an_unused_active_segment() -> None:
     script = Script(blocks=[_block(seg_ids=["s2"])])
+    segments = [_seg("s1", active=True), _seg("s2", active=True, start=4.0)]
+    assert coverage_order(script, segments).passed is True  # a gap is soft, not an order failure
     _expect(
-        coverage_order(script, [_seg("s1", active=True), _seg("s2", active=True, start=4.0)]),
-        name="coverage_order",
+        coverage_complete(script, segments),
+        name="coverage_complete",
         passed=False,
         target="script_writer",
         ref_id="s1",
@@ -225,7 +177,7 @@ def test_coverage_order_rejects_blocks_out_of_source_order() -> None:
     )
 
 
-def test_coverage_order_allows_used_active_segments_and_an_unused_inactive_one() -> None:
+def test_coverage_complete_allows_used_active_segments_and_an_unused_inactive_one() -> None:
     script = Script(
         blocks=[
             _block(block_id="b1", seg_ids=["s1"], source_span=(0.0, 4.0)),
@@ -238,8 +190,8 @@ def test_coverage_order_allows_used_active_segments_and_an_unused_inactive_one()
         _seg("s3", active=False, start=8.0),
     ]
     _expect(
-        coverage_order(script, segments),
-        name="coverage_order",
+        coverage_complete(script, segments),
+        name="coverage_complete",
         passed=True,
         target="script_writer",
         ref_id=None,
@@ -412,18 +364,18 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
     script, plan, contexts, transcript, words, segments = _passing_inputs()
     fresh = recheck(script, plan, contexts, transcript, words, segments, 10.0, "original", 2.0)
     assert [c.name for c in fresh] == [
-        "length_fit",
         "one_scene_per_block",
         "no_repetition",
         "key_terms_kept",
         "coverage_order",
+        "coverage_complete",
         "nothing_invented",
         "clean_only",
         "edl_valid",
         "edl_covers_script",
         "cuts_spare_must_keep",
+        "dead_air",
         "fix_options_respected",
-        "reasons_plain",
     ]
     assert all(c.passed for c in fresh)
 
@@ -436,30 +388,7 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
     assert (
         by_name["nothing_invented"].message == "b1: The narration says 99, which is not said or shown here."
     )
-    assert by_name["length_fit"].passed is True
     assert by_name["clean_only"].passed is True
-
-
-def test_recheck_judges_narration_by_the_measured_clip() -> None:
-    # "Export the PDF" is 3 words. At 2 words/s that is 1.5 s, inside the 0.3–10 s scene band.
-    script, plan, contexts, transcript, words, segments = _passing_inputs()
-    guessed = recheck(script, plan, contexts, transcript, words, segments, 10.0, "ai", 2.0)
-    assert next(check for check in guessed if check.name == "length_fit").passed is True
-    measured = recheck(
-        script,
-        plan,
-        contexts,
-        transcript,
-        words,
-        segments,
-        10.0,
-        "ai",
-        2.0,
-        clip_seconds={"b1": 12.0},
-    )
-    fit = next(check for check in measured if check.name == "length_fit")
-    assert fit.passed is False
-    assert fit.message == "b1: 12 s of narration for 0.3–10 s of picture."
 
 
 def test_user_edit_is_not_rejected_by_agent_fix_options() -> None:
@@ -548,52 +477,6 @@ def _limited(seg_id: str, min_dur: float, max_dur: float, screen: list[str] | No
     return _ctx(seg_id, screen).model_copy(update={"min_dur": min_dur, "max_dur": max_dur})
 
 
-def test_length_fit_takes_the_band_from_the_covered_scenes_not_the_writer() -> None:
-    segments = [
-        _seg("s1", active=True),
-        _seg("s2", active=False, start=4.0),
-        _seg("s3", active=True, start=8.0),
-    ]
-    contexts = [_limited("s1", 2.0, 3.0), _limited("s2", 1.0, 4.0), _limited("s3", 2.0, 3.0)]
-    scenes = _scenes(contexts, segments, [])
-    # The writer claims 0..100, but s1+s3 play 4..6 s and the idle s2 counts 0: 2 words = 1 s is short.
-    block = _block(seg_ids=["s1", "s2", "s3"], target_min=0.0, target_max=100.0)
-    result = length_fit(Script(blocks=[block]), 2.0, voice="ai", scenes=scenes)
-    _expect(
-        result,
-        name="length_fit",
-        passed=False,
-        target="script_writer",
-        ref_id="b1",
-        message="b1: 1.0s outside 4.0..6.0",
-    )
-    ten = _block(text=" ".join(["word"] * 10), seg_ids=["s1", "s2", "s3"], target_min=0.0, target_max=0.0)
-    assert length_fit(Script(blocks=[ten]), 2.0, voice="ai", scenes=scenes).passed is True
-
-
-def test_an_idle_block_uses_picture_length_when_pauses_must_stay() -> None:
-    # Four words at 2.0 words/s is 2 s. The idle scene is 4 s of picture.
-    segment = _seg("s1", active=False)
-    block = _block(text="one two three four", seg_ids=["s1"], target_min=0.0, target_max=0.0)
-    script = Script(blocks=[block])
-    empty = TranscriptContext(steps=[], key_terms=[], drops=[])
-    cut = scene_packet([], [segment], [], empty, pauses=True)
-    stayed = scene_packet([], [segment], [], empty, pauses=False)
-    allowed = length_fit(script, 2.0, voice="ai", scenes=cut)
-    assert allowed.passed is False
-    assert allowed.issues[0].structural is True
-    assert allowed.message == "b1: 2 s of narration for 0–0 s of picture."
-    kept = length_fit(script, 2.0, voice="ai", scenes=stayed)
-    assert kept.passed is False
-    assert kept.issues[0].structural is False
-    assert kept.message == "b1: 2 s of narration for 4–4 s of picture."
-
-
-def test_length_fit_skips_the_original_voice() -> None:
-    block = _block(target_min=50.0, target_max=60.0)
-    assert length_fit(Script(blocks=[block]), 2.0, voice="original").passed is True
-
-
 def test_no_repetition_rejects_a_repeated_five_word_phrase() -> None:
     padded = _block(text="Comments that the code is long, the code is long, the code is long.")
     result = no_repetition(Script(blocks=[padded]), "ai")
@@ -667,3 +550,93 @@ def test_edl_covers_script_needs_some_picture_for_the_ai_voice_too() -> None:
     block = _block(est_dur=0.0)
     plan = EditPlan(entries=[_entry(action="cut", block_id=None)])
     assert edl_covers_script(Script(blocks=[block]), plan, "ai", segments=[], drops=[]).passed is False
+
+
+# ---------- Lane C: numbers, repetition across blocks, dead air ----------
+
+
+def test_c1_numbers_compare_without_thousands_separators() -> None:
+    assert _claims("costs 2,200") == ["2200"]
+    script = Script(blocks=[_block(text="It costs 2,200.")])
+    shown = nothing_invented(script, [], [_ctx("s1", ["Total: 2,200"])])
+    assert shown.passed is True
+    other = nothing_invented(script, [], [_ctx("s1", ["Total: 2,300"])])
+    assert other.passed is False
+    assert other.message == "b1: The narration says 2200, which is not said or shown here."
+
+
+def test_c2_no_repetition_flags_a_phrase_repeated_in_a_later_block() -> None:
+    script = Script(
+        blocks=[
+            _block(block_id="b1", text="Now open the export dialog now."),
+            _block(
+                block_id="b2", seg_ids=["s2"], source_span=(4.0, 8.0), text="Then open the export dialog now."
+            ),
+        ]
+    )
+    result = no_repetition(script, "ai")
+    assert result.passed is False
+    assert [issue.where for issue in result.issues] == ["b2"]
+
+
+@pytest.mark.parametrize(
+    ("clip_s", "passed", "message"),
+    [
+        (3.0, False, "b1: The voice goes quiet for 7 s here."),
+        (6.0, True, ""),
+    ],
+)
+def test_c3_dead_air_measures_picture_beyond_the_clip(clip_s: float, passed: bool, message: str) -> None:
+    segment = Segment(seg_id="s1", start=0.0, end=10.0, frame_ids=[], active=True)
+    script = Script(blocks=[_block(text="Open the export dialog.", source_span=(0.0, 10.0))])
+    plan = EditPlan(entries=[_entry(src=(0.0, 10.0))])
+    result = dead_air(
+        script, plan, [_ctx("s1")], [segment], "ai", 2.0, drops=[], pauses=True, clip_seconds={"b1": clip_s}
+    )
+    _expect(
+        result,
+        name="dead_air",
+        passed=passed,
+        target="script_writer",
+        ref_id=None if passed else "b1",
+        message=message,
+    )
+
+
+def test_c3_dead_air_over_unnarrated_picture_asks_for_a_line_for_that_part() -> None:
+    # b1 narrates s1, b2 narrates s3; the editor keeps 8 s of s2 with no line. A longer b1 could
+    # not fill s2 (it would only freeze b1's own picture), so the fix names s2's part.
+    segments = [
+        Segment(seg_id="s1", start=0.0, end=2.0, frame_ids=[], active=True),
+        Segment(seg_id="s2", start=2.0, end=10.0, frame_ids=[], active=True),
+        Segment(seg_id="s3", start=10.0, end=12.0, frame_ids=[], active=True),
+    ]
+    script = Script(
+        blocks=[
+            _block(block_id="b1", text="Open the export dialog.", source_span=(0.0, 2.0)),
+            _block(block_id="b2", seg_ids=["s3"], text="Save the file.", source_span=(10.0, 12.0)),
+        ]
+    )
+    plan = EditPlan(
+        entries=[
+            _entry(src=(0.0, 2.0)),
+            _entry(seg_id="s2", src=(2.0, 10.0), block_id=None),
+            _entry(seg_id="s3", src=(10.0, 12.0), block_id="b2"),
+        ]
+    )
+    contexts = [_ctx("s1"), _ctx("s2"), _ctx("s3")]
+    result = dead_air(
+        script,
+        plan,
+        contexts,
+        segments,
+        "ai",
+        2.0,
+        drops=[],
+        pauses=True,
+        clip_seconds={"b1": 2.0, "b2": 2.0},
+    )
+    (issue,) = result.issues
+    assert issue.where == "b1"
+    assert issue.fix.startswith("Nothing is said over ")
+    assert "give it its own line" in issue.fix

@@ -9,13 +9,17 @@ export type IssueCard = {
   range: string;
   step: string | null;
   text: string;
-  /** Check issues block rendering; reviewer and user notes are advice. */
+  /** Check issues block rendering unless marked soft (`blocking: false`); reviewer and user notes are advice. */
   blocking: boolean;
 };
 
 /** Numbers in the problem text read with at most one decimal ("3.14159 s" → "3.1 s"). */
 export function plainText(text: string): string {
   return text.replace(/\d+\.\d+/g, (number) => String(Number(Number(number).toFixed(1))));
+}
+
+function blocks(issue: Issue): boolean {
+  return issue.source === "check" && issue.blocking !== false;
 }
 
 export function issueCard(issue: Issue, chapters: ChapterLike[]): IssueCard {
@@ -26,12 +30,12 @@ export function issueCard(issue: Issue, chapters: ChapterLike[]): IssueCard {
     range: end > start ? `${formatClock(start)}-${formatClock(end)}` : "Whole video",
     step: step?.title ?? null,
     text: plainText(issue.problem),
-    blocking: issue.source === "check",
+    blocking: blocks(issue),
   };
 }
 
 export function blockingCount(issues: Issue[]): number {
-  return issues.filter((issue) => issue.source === "check").length;
+  return issues.filter(blocks).length;
 }
 
 /** "1 problem blocks rendering" / "2 problems block rendering". */

@@ -134,14 +134,15 @@ def test_d6_each_check_routes_to_the_step_that_owns_it() -> None:
 
     script, plan, contexts, transcript, words, segments = _passing_inputs()
     results = recheck(script, plan, contexts, transcript, words, segments, 10.0, "ai", 2.0)
-    special = ("fix_options_respected", "reasons_plain")  # their target depends on what failed
+    special = ("fix_options_respected",)  # its target depends on what failed
     routes = {r.name: _route_target(r) for r in results if r.name not in special}
     assert routes == {
-        "length_fit": "script_writer",
         "one_scene_per_block": "script_writer",
         "no_repetition": "script_writer",
         "key_terms_kept": "script_writer",
         "coverage_order": "script_writer",
+        "coverage_complete": "script_writer",
+        "dead_air": "script_writer",
         "nothing_invented": "script_writer",
         "clean_only": "script_writer",
         "edl_valid": "video_editor",

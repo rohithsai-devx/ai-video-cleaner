@@ -26,7 +26,6 @@ from app.contracts.pipeline import (
     SegContext,
     Segment,
     Span,
-    Spot,
     TranscriptContext,
     Word,
 )
@@ -41,12 +40,21 @@ REVIEWER_CHECK = "reviewer"
 NO_REPETITION = "no_repetition"
 FIX_OPTIONS_RESPECTED = "fix_options_respected"
 HOLD_BOUNDED = "hold_bounded"
+DEAD_AIR = "dead_air"
+DEAD_AIR_S = 5.0  # the longest silence the AI voice may leave (the eval's dead_air gate)
+# Findings that never block approve, a Fix with AI or a spot fix: evidence for the writer, not limits.
+# length_fit and reasons_plain no longer run; their names stay so old stored rows do not block.
+SOFT_CHECKS = frozenset(
+    {"key_terms_kept", "one_scene_per_block", "coverage_complete", "length_fit", "reasons_plain"}
+)
 MAX_SPEED = 2.0
 MIN_DUR = 0.3
 # Assumed speaking rate (words/s) until a measured rate per voice is stored.
 VOICE_WPS = 2.0
 MIN_LINE_S = 2.5  # 5 words at VOICE_WPS: the shortest stretch that can carry one spoken line
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# A thousands-grouped number ("2,200") is one token; _numbers drops the commas. Currency signs are
+# never part of a match, so "$2,200" and "2,200" compare equal.
+_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 _URL = re.compile(r"https?://\S+|www\.\S+")
 _QUOTE = re.compile(r'"([^"]+)"')
 _WORD = re.compile(r"[\w']+")
@@ -60,6 +68,8 @@ _CHECK_NAMES = (
     NO_REPETITION,
     "key_terms_kept",
     "coverage_order",
+    "coverage_complete",
+    DEAD_AIR,
     "nothing_invented",
     "clean_only",
     EDL_VALID,
@@ -165,57 +175,6 @@ def edl_valid(
     return _result(EDL_VALID, "video_editor", issues)
 
 
-def length_fit(
-    script: Script,
-    voice_wps: float,
-    *,
-    voice: VoiceMode = "ai",
-    scenes: Sequence[Scene] | None = None,
-    clip_seconds: Mapping[str, float] | None = None,
-) -> CheckResult:
-    """AI narration must fill what its scenes can play: shorter leaves dead air, longer holds frames.
-
-    With ``scenes`` the band comes from code, not from the writer's own target. An idle scene is 0–0
-    when this run may cut pauses, and its picture length when pauses must stay. The original voice
-    is never spoken from the script, so it is skipped.
-    """
-    issues: list[Issue] = []
-    if voice == "original":
-        return _script("length_fit", issues)
-    # Speech is quantized to whole words (steps of 1/voice_wps), so a band finer than half a step
-    # cannot be hit by any text; a single-value target (10.777..10.777) is checked with that slack.
-    tolerance = 0.5 / voice_wps
-    for block in script.blocks:
-        low, high = _band(block, scenes)
-        measured = None if clip_seconds is None else clip_seconds.get(block.block_id)
-        duration = len(block.text.split()) / voice_wps if measured is None else measured
-        if duration < low - tolerance or duration > high + tolerance:
-            short = duration < low
-            words = round(abs((low if short else high) - duration) * voice_wps) or 1
-            covered = [] if scenes is None else scenes_in(scenes, block.seg_ids)
-            impossible = high <= 0 < len(block.text.split())
-            issues.append(
-                _issue(
-                    "length_fit",
-                    block.block_id,
-                    block.source_span,
-                    f"{_s(duration)} s of narration for {_s(low)}–{_s(high)} s of picture.",
-                    evidence=_evidence(covered),
-                    fix=(
-                        f"{'Measured' if measured is not None else 'About'} {_s(duration)} s for "
-                        f"{_s(low)}–{_s(high)} s of picture; "
-                        + (
-                            f"add about {words} words about what happens on screen here."
-                            if short
-                            else f"cut about {words} words; keep what the screen shows."
-                        )
-                    ),
-                    structural=impossible,
-                )
-            )
-    return _script("length_fit", issues)
-
-
 def one_scene_per_block(
     script: Script, scenes: Sequence[Scene] | None, *, voice: VoiceMode = "ai"
 ) -> CheckResult:
@@ -258,12 +217,16 @@ def _scene_name(scene: Scene) -> str:
 
 
 def no_repetition(script: Script, voice: VoiceMode = "ai") -> CheckResult:
-    """AI narration never repeats a 5-word phrase or a sentence inside a block (padding to fit time)."""
+    """AI narration never repeats a 5-word phrase or a sentence inside a block, or a 5-word phrase of
+    an earlier block (padding to fit time). A repeat across blocks is placed on the later block."""
     issues: list[Issue] = []
     if voice == "original":
         return _script(NO_REPETITION, issues)
+    said: set[tuple[str, ...]] = set()
     for block in script.blocks:
-        repeated = _repeated(block.text)
+        grams = _grams(block.text)
+        repeated = _repeated(block.text) or next((" ".join(g) for g in grams if g in said), None)
+        said.update(grams)
         if repeated is not None:
             issues.append(
                 _issue(
@@ -309,27 +272,10 @@ def key_terms_kept(
 def coverage_order(
     script: Script, segments: list[Segment], seg_contexts: Sequence[SegContext] | None = None
 ) -> CheckResult:
-    """Every non-idle segment is narrated once, in order. Without ``seg_contexts`` the pixel flag
-    decides idle (packet.is_idle with no context)."""
+    """No segment is narrated twice, and the lines run in source order (hard)."""
     issues: list[Issue] = []
-    contexts = {ctx.seg_id: ctx for ctx in seg_contexts or []}
     spans = {seg.seg_id: (seg.start, seg.end) for seg in segments}
-    used: dict[str, int] = {}
-    for block in script.blocks:
-        for seg_id in set(block.seg_ids):
-            used[seg_id] = used.get(seg_id, 0) + 1
-    for seg in segments:
-        if not is_idle(seg, contexts.get(seg.seg_id)) and used.get(seg.seg_id, 0) == 0:
-            issues.append(
-                _issue(
-                    "coverage_order",
-                    seg.seg_id,
-                    (seg.start, seg.end),
-                    "This part of the video has no narration.",
-                    fix="Give this part a line in the script.",
-                    structural=True,
-                )
-            )
+    used = Counter(seg_id for block in script.blocks for seg_id in set(block.seg_ids))
     for seg_id, count in used.items():
         if count > 1:
             issues.append(
@@ -358,6 +304,28 @@ def coverage_order(
             )
         prev = start
     return _script("coverage_order", issues)
+
+
+def coverage_complete(
+    script: Script, segments: list[Segment], seg_contexts: Sequence[SegContext] | None = None
+) -> CheckResult:
+    """Every non-idle segment has a line (soft). Without ``seg_contexts`` the pixel flag decides idle
+    (packet.is_idle with no context)."""
+    contexts = {ctx.seg_id: ctx for ctx in seg_contexts or []}
+    used = {seg_id for block in script.blocks for seg_id in block.seg_ids}
+    issues = [
+        _issue(
+            "coverage_complete",
+            seg.seg_id,
+            (seg.start, seg.end),
+            "This part of the video has no narration.",
+            fix="Give this part a line in the script.",
+            structural=True,
+        )
+        for seg in segments
+        if not is_idle(seg, contexts.get(seg.seg_id)) and seg.seg_id not in used
+    ]
+    return _script("coverage_complete", issues)
 
 
 def nothing_invented(
@@ -438,54 +406,6 @@ def fix_options_respected(state: AgentState, source: ProposalSource = "agent") -
     )
 
 
-def reasons_plain(state: AgentState) -> CheckResult:
-    return _plain_reasons(state.transcript_ctx, state.edit_plan, state.spots)
-
-
-def _plain_reasons(
-    transcript: TranscriptContext | None, plan: EditPlan | None, spots: list[Spot] | None = None
-) -> CheckResult:
-    problem: str | None = None
-    target: Agent = "transcript_context"
-    if transcript is not None:
-        copy = next(
-            (
-                text
-                for text in [
-                    *(step.title for step in transcript.steps),
-                    *(drop.reason for drop in transcript.drops),
-                ]
-                if _contains_internal_copy(text)
-            ),
-            None,
-        )
-        problem = copy
-    if problem is None and plan is not None:
-        target = "video_editor"
-        problem = next(
-            (entry.reasoning for entry in plan.entries if _contains_internal_copy(entry.reasoning)), None
-        )
-    if problem is None and spots:
-        target = "spot_writer"
-        problem = next(
-            (
-                text
-                for text in [
-                    *(spot.question for spot in spots),
-                    *(fix.label for spot in spots for fix in spot.fixes),
-                ]
-                if _contains_internal_copy(text)
-            ),
-            None,
-        )
-    issues = (
-        []
-        if problem is None
-        else [_issue("reasons_plain", "", (0.0, 0.0), "Write reasons for the viewer, without ids.")]
-    )
-    return _result("reasons_plain", target, issues)
-
-
 def _contains_internal_copy(text: str) -> bool:
     folded = text.casefold()
     return _INTERNAL_ID.search(text) is not None or any(name in folded for name in _CHECK_NAMES)
@@ -494,7 +414,9 @@ def _contains_internal_copy(text: str) -> bool:
 # Checks that steer the agent only. The user cannot edit the text they judge, so review never shows
 # them and approve never blocks on them; the API swaps that text for plain copy instead (plain_copy).
 # A user who cuts a must_keep span in review means it; only the agent is held to it.
-AGENT_ONLY_CHECKS = frozenset({"reasons_plain", "cuts_spare_must_keep"})
+# dead_air is the same: a user who deletes lines in review means the quiet. reasons_plain no longer
+# runs; it stays here so old stored rows stay hidden.
+AGENT_ONLY_CHECKS = frozenset({"reasons_plain", "cuts_spare_must_keep", DEAD_AIR})
 
 
 def plain_copy(text: str, fallback: str) -> str:
@@ -740,6 +662,86 @@ def hold_bounded(
     return [_result(HOLD_BOUNDED, target, issues) for target, issues in by_target.items()]
 
 
+def dead_air(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: Sequence[SegContext],
+    segments: Sequence[Segment],
+    voice: VoiceMode,
+    voice_wps: float,
+    *,
+    drops: Sequence[Drop],
+    pauses: bool,
+    scenes: Sequence[Scene] | None = None,
+    clip_seconds: Mapping[str, float] | None = None,
+) -> CheckResult:
+    """AI narration never leaves more than DEAD_AIR_S of silence: picture beyond its clip plus
+    unnarrated picture, joined across units (the eval gate's longest-silence measure). An idle
+    segment kept because pauses must stay is the user's choice and breaks the run instead."""
+    issues: list[Issue] = []
+    if voice != "ai":
+        return _script(DEAD_AIR, issues)
+    clips, units = _narration(script, plan, seg_contexts, clip_seconds, segments, drops)
+    contexts = {ctx.seg_id: ctx for ctx in seg_contexts}
+    kept_idle = [] if pauses else [(s.start, s.end) for s in segments if is_idle(s, contexts.get(s.seg_id))]
+    blocks = {block.block_id: block for block in script.blocks}
+    flagged: set[str] = set()
+    # The silence so far, the block whose line it follows, and the unnarrated segments inside it.
+    run, tail, after, quiet = 0.0, 0.0, None, []
+    for index, unit in enumerate([*units, None]):
+        if unit is None or unit.audio == "clip" or _within(unit, kept_idle):
+            next_block = next((u.block_id for u in units[index:] if u.audio == "clip"), None)
+            owner = after or next_block
+            if run > DEAD_AIR_S + 1e-9 and owner is not None and owner not in flagged:
+                flagged.add(owner)
+                block = blocks.get(owner)
+                words = math.ceil((run - DEAD_AIR_S) * voice_wps - 1e-9) or 1
+                unsaid = [] if scenes is None else scenes_in(scenes, list(dict.fromkeys(quiet)))
+                if run - tail > tail and quiet:
+                    # Mostly picture no line covers: a longer line elsewhere would only freeze its own
+                    # picture, so the fix is a line for that part (or the editor cutting it).
+                    name = ", ".join(_scene_name(scene) for scene in unsaid) or "the part after this line"
+                    fix = f"Nothing is said over {name}; give it its own line of about {words} words."
+                    covered = unsaid
+                else:
+                    fix = f"Say more about what happens on screen here: about {words} more words."
+                    covered = [] if scenes is None or block is None else scenes_in(scenes, block.seg_ids)
+                issues.append(
+                    _issue(
+                        DEAD_AIR,
+                        owner,
+                        block.source_span if block is not None else (0.0, 0.0),
+                        f"The voice goes quiet for {_s(run)} s here.",
+                        evidence=_evidence(covered),
+                        fix=fix,
+                    )
+                )
+            run, tail, after, quiet = 0.0, 0.0, None, []
+            if unit is not None and unit.audio == "clip":
+                tail = run = max(0.0, unit.seconds - clips.get(unit.block_id or "", 0.0))
+                after = unit.block_id
+            continue
+        run += unit.seconds
+        quiet.extend(_segments_under(unit, segments))
+    return _script(DEAD_AIR, issues)
+
+
+def _segments_under(unit: "Unit", segments: Sequence[Segment]) -> list[str]:
+    return [
+        seg.seg_id
+        for piece in unit.pieces
+        for seg in segments
+        if piece.src[0] < seg.end - 1e-6 and piece.src[1] > seg.start + 1e-6
+    ]
+
+
+def _within(unit: "Unit", spans: Sequence[Span]) -> bool:
+    return bool(spans) and all(
+        any(start - 1e-6 <= piece.src[0] and piece.src[1] <= end + 1e-6 for start, end in spans)
+        for piece in unit.pieces
+    )
+
+
 def plays(
     script: Script,
     plan: EditPlan,
@@ -847,23 +849,102 @@ def recheck(
     if not references.passed:
         return [references]
     script = estimate_script(script, voice_wps)
+    options = fix_options or FixOptions()
     results = [
-        length_fit(script, voice_wps, voice=voice, scenes=scenes, clip_seconds=clip_seconds),
+        *_script_results(script, transcript, words, segments, seg_contexts, voice, scenes),
+        *_edit_results(
+            script,
+            plan,
+            seg_contexts,
+            segments,
+            duration_s,
+            voice,
+            voice_wps,
+            drops=transcript.drops,
+            pauses=options.pauses,
+            scenes=scenes,
+            clip_seconds=clip_seconds,
+        ),
+        _fix_options_check(transcript, plan, segments, options, source, seg_contexts),
+    ]
+    return [r for r in results if r.name not in AGENT_ONLY_CHECKS] if for_review else results
+
+
+def script_checks(state: AgentState, scenes: Sequence[Scene]) -> list[CheckResult]:
+    """The checks on a script before there is an edit plan (the orchestrator's script stage)."""
+    assert state.script is not None and state.transcript_ctx is not None
+    return [
+        *_script_results(
+            state.script,
+            state.transcript_ctx,
+            state.pre.words,
+            state.pre.segments,
+            state.seg_contexts,
+            state.voice,
+            scenes,
+        ),
+        fix_options_respected(state, state.source),
+    ]
+
+
+def edit_checks(state: AgentState, scenes: Sequence[Scene]) -> list[CheckResult]:
+    """Every check on a script and its edit plan: recheck from the agent's state."""
+    assert state.script is not None and state.transcript_ctx is not None and state.edit_plan is not None
+    return recheck(
+        state.script,
+        state.edit_plan,
+        state.seg_contexts,
+        state.transcript_ctx,
+        state.pre.words,
+        state.pre.segments,
+        state.pre.duration,
+        state.voice,
+        state.voice_wps,
+        state.fix_options,
+        state.source,
+        scenes=scenes,
+        clip_seconds=state.clip_seconds or None,
+    )
+
+
+def _script_results(
+    script: Script,
+    transcript: TranscriptContext,
+    words: list[Word],
+    segments: list[Segment],
+    seg_contexts: list[SegContext],
+    voice: VoiceMode,
+    scenes: Sequence[Scene],
+) -> list[CheckResult]:
+    return [
         one_scene_per_block(script, scenes, voice=voice),
         no_repetition(script, voice),
         key_terms_kept(script, transcript.key_terms, words, scenes=scenes),
-        coverage_order(script, segments, seg_contexts),
+        coverage_order(script, segments),
+        coverage_complete(script, segments, seg_contexts),
         nothing_invented(script, words, seg_contexts, scenes=scenes),
         clean_only(script, words, voice),
+    ]
+
+
+def _edit_results(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: list[SegContext],
+    segments: list[Segment],
+    duration_s: float | None,
+    voice: VoiceMode,
+    voice_wps: float,
+    *,
+    drops: Sequence[Drop],
+    pauses: bool,
+    scenes: Sequence[Scene],
+    clip_seconds: Mapping[str, float] | None,
+) -> list[CheckResult]:
+    return [
         edl_valid(plan, seg_contexts, duration_s, segments),
         edl_covers_script(
-            script,
-            plan,
-            voice,
-            seg_contexts,
-            segments=segments,
-            drops=transcript.drops,
-            clip_seconds=clip_seconds,
+            script, plan, voice, seg_contexts, segments=segments, drops=drops, clip_seconds=clip_seconds
         ),
         cuts_spare_must_keep(plan, seg_contexts),
         *hold_bounded(
@@ -873,14 +954,23 @@ def recheck(
             segments,
             voice,
             voice_wps,
-            drops=transcript.drops,
+            drops=drops,
             scenes=scenes,
             clip_seconds=clip_seconds,
         ),
-        _fix_options_check(transcript, plan, segments, fix_options or FixOptions(), source, seg_contexts),
-        _plain_reasons(transcript, plan),
+        dead_air(
+            script,
+            plan,
+            seg_contexts,
+            segments,
+            voice,
+            voice_wps,
+            drops=drops,
+            pauses=pauses,
+            scenes=scenes,
+            clip_seconds=clip_seconds,
+        ),
     ]
-    return [r for r in results if r.name not in AGENT_ONLY_CHECKS] if for_review else results
 
 
 def scene_packet(
@@ -902,18 +992,13 @@ def scene_packet(
     return build_packet(pre, seg_contexts, transcript, intent, summary, pauses=pauses)
 
 
-def _band(block: ScriptBlock, scenes: Sequence[Scene] | None) -> tuple[float, float]:
-    covered = [] if scenes is None else scenes_in(scenes, block.seg_ids)
-    if not covered:
-        return block.target_min, block.target_max
-    low = sum(scene.limits.narration[0] for scene in covered)
-    high = sum(scene.limits.narration[1] for scene in covered)
-    return round(low, 3), round(high, 3)
+def _grams(text: str) -> list[tuple[str, ...]]:
+    tokens = [token.casefold() for token in _WORD.findall(text)]
+    return [tuple(tokens[i : i + _PHRASE_WORDS]) for i in range(len(tokens) - _PHRASE_WORDS + 1)]
 
 
 def _repeated(text: str) -> str | None:
-    tokens = [token.casefold() for token in _WORD.findall(text)]
-    grams = Counter(tuple(tokens[i : i + _PHRASE_WORDS]) for i in range(len(tokens) - _PHRASE_WORDS + 1))
+    grams = Counter(_grams(text))
     phrase = next((gram for gram, count in grams.items() if count > 1), None)
     if phrase is not None:
         return " ".join(phrase)
@@ -1005,14 +1090,18 @@ def _span_text(words: list[Word], span: tuple[float, float]) -> str:
 def _has_term(term: str, text: str) -> bool:
     """A number, URL, or quote matches as its own token. ``C++`` matches ``C++``; ``20`` is not ``2026``."""
     if _NUMBER.fullmatch(term):
-        return term.casefold() in {number.casefold() for number in _NUMBER.findall(text)}
+        return _numbers(term)[0] in _numbers(text)
     if _URL.fullmatch(term):
         return term.casefold() in {url.casefold() for url in _URL.findall(text)}
     return re.search(rf"(?<![\w]){re.escape(term)}(?![\w])", text, re.IGNORECASE) is not None
 
 
+def _numbers(text: str) -> list[str]:
+    return [number.replace(",", "") for number in _NUMBER.findall(text)]
+
+
 def _claims(text: str) -> list[str]:
-    return [*_NUMBER.findall(text), *_URL.findall(text), *_QUOTE.findall(text)]
+    return [*_numbers(text), *_URL.findall(text), *_QUOTE.findall(text)]
 
 
 def _edited(

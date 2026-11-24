@@ -35,6 +35,12 @@ describe("issue cards", () => {
     expect(blockingCount([issue, { ...issue, source: "reviewer" as const }])).toBe(1);
   });
 
+  it("never blocks on a soft check finding", () => {
+    const soft = { ...issue, blocking: false };
+    expect(blockingCount([issue, soft, { ...issue, blocking: null }])).toBe(2);
+    expect(issueCard(soft, chapters).blocking).toBe(false);
+  });
+
   it("renders no ids or check names, seeks on click and asks to fix", () => {
     const onSeek = vi.fn();
     const onFix = vi.fn();

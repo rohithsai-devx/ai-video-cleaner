@@ -22,7 +22,14 @@ from app.contracts.pipeline import (
     TranscriptContext,
 )
 from app.providers.errors import NodeRetriesExhausted
-from app.runs.checks import MAX_SPEED, VOICE_WPS, _contains_internal_copy, matching_clips, recheck
+from app.runs.checks import (
+    MAX_SPEED,
+    SOFT_CHECKS,
+    VOICE_WPS,
+    _contains_internal_copy,
+    matching_clips,
+    recheck,
+)
 from app.runs.packet import packet_for, render_scenes
 
 
@@ -73,7 +80,12 @@ def _open_pairs(state: AgentState, script: Script, plan: EditPlan) -> set[tuple[
         if state.script is None
         else matching_clips(state.script, script, state.clip_seconds),
     )
-    return {(check.name, issue.where) for check in checks if not check.passed for issue in check.issues}
+    return {
+        (check.name, issue.where)
+        for check in checks
+        if not check.passed and check.name not in SOFT_CHECKS
+        for issue in check.issues
+    }
 
 
 def _with_patch(state: AgentState, patch: FixPatch) -> tuple[Script, EditPlan]:

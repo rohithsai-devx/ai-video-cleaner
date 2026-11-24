@@ -89,7 +89,7 @@ def test_an_idle_or_short_scene_may_join_a_neighbour() -> None:
 
 
 # A2
-def test_the_script_stage_reviews_measured_seconds() -> None:
+def test_the_script_stage_does_not_judge_measured_seconds() -> None:
     pre = clip()
     speaker = _Speaker(seconds=30.0)  # the word estimate for "alpha beta" is 1 s
     state = _state(seg_contexts=[fresh_segment()])
@@ -98,12 +98,10 @@ def test_the_script_stage_reviews_measured_seconds() -> None:
     assert out["clip_seconds"] == {"b1": 30.0}
     reviewed = state.model_copy(update=out)
     results = {r.name: r for r in _results(reviewed, packet_for(reviewed))}
-    assert "one_scene_per_block" in results
-    fit = results["length_fit"]
-    assert not fit.passed
-    assert fit.issues[0].problem.startswith("30 s of narration")
-    assert (fit.issues[0].fix or "").startswith("Measured 30 s for ")
-    assert "cut about" in (fit.issues[0].fix or "")
+    # The script stage runs only script checks; the measured clip is judged against the fitted
+    # picture at the edit stage (hold_bounded, dead_air), not by a length band.
+    assert set(results) == {r.name for r in checks.script_checks(reviewed, packet_for(reviewed))}
+    assert "one_scene_per_block" in results and "length_fit" not in results
 
 
 # A3

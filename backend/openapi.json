@@ -465,6 +465,17 @@
       },
       "Issue": {
         "properties": {
+          "blocking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking"
+          },
           "check": {
             "anyOf": [
               {
@@ -1751,6 +1762,17 @@
             },
             "title": "Headings",
             "type": "array"
+          },
+          "idle": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle"
           },
           "label": {
             "title": "Label",

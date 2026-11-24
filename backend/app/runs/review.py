@@ -33,6 +33,7 @@ from app.runs import voice_clips
 from app.runs.checks import (
     AGENT_ONLY_CHECKS,
     REVIEWER_CHECK,
+    SOFT_CHECKS,
     VOICE_WPS,
     estimate_script,
     matching_clips,
@@ -67,7 +68,7 @@ def issues_of(checks: list[CheckResult]) -> list[Issue]:
     that id is structural. Order is otherwise preserved.
     """
     open_issues = [
-        issue
+        issue.model_copy(update={"blocking": False}) if check.name in SOFT_CHECKS else issue
         for check in checks
         if check.name not in AGENT_ONLY_CHECKS and (not check.passed or check.name == REVIEWER_CHECK)
         for issue in check.issues
@@ -591,7 +592,7 @@ async def approve(
             storage, conn, run, proposal.model_copy(update={"script": script, "edit_plan": edit_plan}), voice
         ),
     )
-    failed = [check for check in checks if not check.passed]
+    failed = [check for check in checks if not check.passed and check.name not in SOFT_CHECKS]
     if failed:
         raise InvalidEdl(failed[0], sum(len(check.issues) or 1 for check in failed))
     if open_spots:
@@ -973,7 +974,7 @@ def _failed_items(checks: list[CheckResult]) -> set[tuple[str, str]]:
     return {
         (check.name, where)
         for check in checks
-        if not check.passed and check.name != REVIEWER_CHECK
+        if not check.passed and check.name != REVIEWER_CHECK and check.name not in SOFT_CHECKS
         for where in ([issue.where for issue in check.issues] or [""])
     }
 

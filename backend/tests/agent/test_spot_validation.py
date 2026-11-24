@@ -31,9 +31,9 @@ BAND = (7.0, 9.8)  # narration seconds the scene can play
 WPS = 2.0  # words per second of the AI voice
 # 19 words -> 9.5 s of narration: inside the 7–9.8 s band. The fitter holds the 9.8 s picture.
 FITTING = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
-# 21 words -> 10.5 s: over the band. The fitter still holds the picture, so only the length check fails.
-OVER_LONG = FITTING + " upsilon phi"
-# 20 words -> 10.0 s: inside the band (tolerance 0.25 at 2 words per second).
+# 33 words -> 16.5 s: the uncuttable picture freezes 5 s at its end, so only hold_bounded fails.
+OVER_LONG = FITTING + " upsilon phi chi psi omega aleph beth gimel daleth he vav zayin heth teth"
+# 20 words -> 10.0 s: a reworded line that fits the picture.
 REWORDED = FITTING + " upsilon"
 
 
@@ -148,8 +148,8 @@ def test_an_over_long_fix_is_dropped_and_takes_its_spot_with_it() -> None:
     assert _open_pairs(state, *_draft(state)) == set()  # a clean base allows nothing new
 
     script, plan = _with_patch(state, _block_fix(OVER_LONG).patch)
-    length = next(check for check in _rechecked(state, script, plan) if check.name == "length_fit")
-    assert length.issues[0].problem == "10.5 s of narration for 7–9.8 s of picture."
+    hold = next(check for check in _rechecked(state, script, plan) if check.name == "hold_bounded")
+    assert hold.issues[0].problem == "The picture freezes for 5 s while the narration finishes."
     covers = next(check for check in _rechecked(state, script, plan) if check.name == "edl_covers_script")
     assert covers.passed is True
 
@@ -179,8 +179,8 @@ def test_a_fix_that_fits_survives() -> None:
 
 
 def test_a_fix_that_resolves_an_open_issue_survives() -> None:
-    state = _state(text="alpha beta gamma")  # 1.5 s for a 7–9.8 s band; the uncuttable picture still plays
-    assert _open_pairs(state, *_draft(state)) == {("length_fit", "b1")}
+    state = _state(text=OVER_LONG)  # the uncuttable picture freezes 5 s under the long line
+    assert _open_pairs(state, *_draft(state)) == {("hold_bounded", "b1")}
 
     spots = _spots(state, SpotIdeas(spots=[_spot_idea(_block_fix(FITTING))]))
 
@@ -214,3 +214,16 @@ def test_a_spot_keeps_only_the_fixes_that_pass_validation_in_order() -> None:
 
     assert len(spots) == 1
     assert [fix.label for fix in spots[0].fixes] == ["Speed this part up", "Reword the line"]
+
+
+def test_a_fix_with_only_a_soft_failure_stays_offered() -> None:
+    # C6: dropping a key term is a soft finding: advice in review, never a reason to reject a fix.
+    state = _state(transcript_ctx=TranscriptContext(steps=[], key_terms=["alpha"], drops=[]))
+    without_term = FITTING.removeprefix("alpha ") + " upsilon phi"  # 20 words, inside the band
+    script, plan = _with_patch(state, _block_fix(without_term).patch)
+    key_terms = next(check for check in _rechecked(state, script, plan) if check.name == "key_terms_kept")
+    assert key_terms.passed is False
+
+    spots = _spots(state, SpotIdeas(spots=[_spot_idea(_block_fix(without_term))]))
+
+    assert len(spots) == 1 and len(spots[0].fixes) == 1

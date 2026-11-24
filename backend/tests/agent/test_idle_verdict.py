@@ -2,7 +2,7 @@
 
 from app.agent.nodes.vlm_context import NOISE_FLOOR, unchanged_context
 from app.contracts.pipeline import Keyframe, PreprocessResult, Script, ScriptBlock, SegContext, Segment
-from app.runs.checks import coverage_order
+from app.runs.checks import coverage_complete
 from app.runs.packet import build_packet, is_idle
 from tests.agent.test_graph import clip
 from tests.agent.test_vlm_context import Sequenced, _pre, _run_node
@@ -80,7 +80,7 @@ def test_p2_an_analyst_not_idle_verdict_beats_the_pixel_flag() -> None:
     assert scene.limits.idle is False and scene.limits.narration == (1.0, 3.0)  # the band is its plays
 
     empty = Script(blocks=[])
-    result = coverage_order(empty, [seg], seg_contexts=[ctx])
+    result = coverage_complete(empty, [seg], seg_contexts=[ctx])
     assert not result.passed  # a not-idle scene needs narration even though active=False
 
 
@@ -109,7 +109,7 @@ def test_p2_an_old_row_reads_as_today() -> None:
     assert is_idle(seg, _ctx("s0")) is False  # an old vlm row (idle=None) is not idle
     assert is_idle(seg, None) is True  # no context: the pixel flag, as today
     assert is_idle(seg.model_copy(update={"active": True}), None) is False
-    assert coverage_order(Script(blocks=[]), [seg], seg_contexts=[ctx]).passed
+    assert coverage_complete(Script(blocks=[]), [seg], seg_contexts=[ctx]).passed
 
 
 # ---------- P3: an analyst idle verdict gives a zero narration band ----------
@@ -134,7 +134,7 @@ def test_p3_an_idle_active_segment_needs_no_narration() -> None:
         block_id="b1", text="x", seg_ids=["s1"], source_span=(0.0, 0.0), target_min=0, target_max=0, est_dur=0
     )
     other = Segment(seg_id="s1", start=4.0, end=8.0, frame_ids=[], active=True)
-    result = coverage_order(Script(blocks=[block]), [seg, other], seg_contexts=[_ctx("s0", idle=True)])
+    result = coverage_complete(Script(blocks=[block]), [seg, other], seg_contexts=[_ctx("s0", idle=True)])
     assert result.passed
 
 

@@ -566,6 +566,8 @@ export interface components {
         };
         /** Issue */
         Issue: {
+            /** Blocking */
+            blocking?: boolean | null;
             /** Check */
             check?: string | null;
             /**
@@ -1095,6 +1097,8 @@ export interface components {
              * @default []
              */
             headings: string[];
+            /** Idle */
+            idle?: boolean | null;
             /** Label */
             label: string;
             /** Max Dur */

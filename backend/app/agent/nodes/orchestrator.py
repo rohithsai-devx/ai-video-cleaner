@@ -152,39 +152,8 @@ def _results(state: AgentState, scenes: list[Scene]) -> list[CheckResult]:
     if not references.passed:
         return [references]
     if state.stage == "edit":
-        assert state.edit_plan is not None
-        return code_checks.recheck(
-            state.script,
-            state.edit_plan,
-            state.seg_contexts,
-            state.transcript_ctx,
-            state.pre.words,
-            state.pre.segments,
-            state.pre.duration,
-            state.voice,
-            state.voice_wps,
-            state.fix_options,
-            state.source,
-            scenes=scenes,
-            clip_seconds=state.clip_seconds or None,
-        )
-    # script_writer spoke the AI lines; keep only lengths whose text is still the text spoken.
-    clips = code_checks.matching_clips(state.script, state.script, state.clip_seconds)
-    return [
-        code_checks.length_fit(
-            state.script, state.voice_wps, voice=state.voice, scenes=scenes, clip_seconds=clips
-        ),
-        code_checks.one_scene_per_block(state.script, scenes, voice=state.voice),
-        code_checks.no_repetition(state.script, state.voice),
-        code_checks.key_terms_kept(
-            state.script, state.transcript_ctx.key_terms, state.pre.words, scenes=scenes
-        ),
-        code_checks.coverage_order(state.script, state.pre.segments),
-        code_checks.nothing_invented(state.script, state.pre.words, state.seg_contexts, scenes=scenes),
-        code_checks.clean_only(state.script, state.pre.words, state.voice),
-        code_checks.fix_options_respected(state, state.source),
-        code_checks.reasons_plain(state),
-    ]
+        return code_checks.edit_checks(state, scenes)
+    return code_checks.script_checks(state, scenes)
 
 
 def _route_target(result: CheckResult) -> str:

@@ -20,7 +20,7 @@ from app.contracts.pipeline import (
 TRUST_ORDER = (
     "How to weigh the scenes: SAID is what the speaker meant and has the highest authority. "
     "DID and ON SCREEN are a reading of the screen: usually right, but they may miss things. "
-    "LIMITS are exact numbers from code."
+    "LIMITS are exact numbers from code. PACE is a soft guide for the voice's length."
 )
 
 SceneField = Literal["said", "did", "on_screen", "new_here", "limits"]
@@ -42,7 +42,7 @@ class SceneScreen(BaseModel):  # from the VLM; a reading of the pixels
 
 class SceneLimits(BaseModel):  # from code; exact
     plays: Span  # min_dur..max_dur the picture can run
-    narration: Span  # the length_fit band for AI voice (0..0 for an idle scene the editor cuts)
+    narration: Span  # the picture AI voice can fill (0..0 for an idle scene the editor cuts)
     must_keep: list[Span] = []
     idle: bool
 
@@ -135,7 +135,13 @@ def render_scenes(scenes: Sequence[Scene], fields: Sequence[SceneField] = ALL_FI
     the output is byte-identical to the original rendering (golden tests and prompt caches depend
     on that).
     """
-    body = "\n".join(_render(index, scene, fields) for index, scene in enumerate(scenes, start=1))
+    budgets: dict[str | None, float] = {}
+    for scene in scenes:
+        budgets[scene.step] = budgets.get(scene.step, 0.0) + scene.limits.narration[1]
+    body = "\n".join(
+        _render(index, scene, fields, budgets[scene.step] if scene.step else scene.limits.narration[1])
+        for index, scene in enumerate(scenes, start=1)
+    )
     packet = scenes if isinstance(scenes, ScenePacket) else None
     head = ""
     if packet is not None and packet.intent:
@@ -147,7 +153,7 @@ def render_scenes(scenes: Sequence[Scene], fields: Sequence[SceneField] = ALL_FI
     return head + body
 
 
-def _render(number: int, scene: Scene, fields: Sequence[SceneField]) -> str:
+def _render(number: int, scene: Scene, fields: Sequence[SceneField], budget: float) -> str:
     head = (
         f"SCENE {number} · {_clock(scene.at[0])}–{_clock(scene.at[1])}"
         f" · seg_id={scene.seg_id} · source={scene.at[0]:.3f}–{scene.at[1]:.3f} s"
@@ -175,10 +181,11 @@ def _render(number: int, scene: Scene, fields: Sequence[SceneField]) -> str:
     if "limits" in fields:
         limits = scene.limits
         text = f"  LIMITS: picture {_secs(limits.plays[0])}–{_secs(limits.plays[1])} s"
-        text += f" · narration {_secs(limits.narration[0])}–{_secs(limits.narration[1])} s"
         if limits.must_keep:
             text += " · must keep " + ", ".join(f"{_clock(a)}–{_clock(b)}" for a, b in limits.must_keep)
         lines.append(text)
+        about = _secs(limits.narration[1])
+        lines.append(f"  PACE (soft): about {about} s of picture; section budget {_secs(budget)} s")
     return "\n".join(lines)
 
 

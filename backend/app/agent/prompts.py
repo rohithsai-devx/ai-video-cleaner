@@ -16,7 +16,7 @@ def _writer_input(blocks: str) -> str:
 _WRITER_HEAD = (
     """You are the script writer for a screen-recording cleaner. You receive the recording
 as scenes in time order (what was SAID, what the person DID, what was ON SCREEN, the scene's
-LIMITS), the key terms worth keeping, and any feedback from a previous attempt.
+LIMITS and PACE), the key terms worth keeping, and any feedback from a previous attempt.
 
 """
     + TRUST_ORDER
@@ -50,8 +50,8 @@ _BLOCKS_GROUPED = """\
 # The AI voice sets the picture: one line per scene, so each scene plays under its own words.
 _BLOCKS_ONE_SCENE = """\
 - Each block narrates one scene: seg_ids is that scene, source_span is its start and end. A scene
-  joins a neighbouring block only when it is IDLE or its narration limit (LIMITS: narration a-b s)
-  is below {min_line_s} s, too short to carry a line; then seg_ids lists the joined scenes in order
+  joins a neighbouring block only when it is IDLE or its picture (PACE: about N s of picture) is
+  below {min_line_s} s, too short to carry a line; then seg_ids lists the joined scenes in order
   and source_span runs from the first one's start to the last one's end. A block's words describe
   only its own scenes.
 """
@@ -66,15 +66,19 @@ each block's scenes, grounded in what was said, what was done and the headings o
 the landing page. The menu has Solutions, Products and Insights; let's open the blog.").
 
 - Name only things the scenes contain (SAID, DID, ON SCREEN). Never restore words removed as filler.
-- Length is measured: a block's narration runs its word count divided by {voice_wps} words per
-  second, and must land inside the band its scenes can play. Set target_min and target_max to the
-  sums of the covered scenes' narration limits (LIMITS: narration a-b s) and est_dur to the word
-  count divided by {voice_wps}. Code recomputes est_dur; this estimate cannot override timing checks.
-- Fill each band with real content from its scenes: what is on screen, what was done, what was
-  said. Repeating yourself fails a check just like a short block. If a scene has too little to
-  say, it may join a neighbouring block only when it is IDLE or under """
+- Follow the section budget: each scene's PACE says about how many seconds of picture it has and
+  how many its section (one step) has in all. Aim a block at its scenes' picture at about
+  {voice_wps} words per second, and keep each section near its budget. Set target_min and
+  target_max to the sums of the covered scenes' PACE seconds and est_dur to the word count
+  divided by {voice_wps}. The spoken clip is measured: too long freezes the picture, too short
+  leaves the voice quiet.
+- Numbers take longer to say than to read: "2,200" is "two thousand two hundred". Count them as
+  the words spoken.
+- Fill that time with real content from its scenes: what is on screen, what was done, what was
+  said. Repeating yourself fails a check, in a block or across blocks. If a scene has too little
+  to say, it may join a neighbouring block only when it is IDLE or under """
     + str(MIN_LINE_S)
-    + """ s of narration."""
+    + """ s of picture."""
 )
 
 SCRIPT_WRITER_ORIGINAL = (
@@ -205,8 +209,11 @@ recorder. Invent nothing that the intent and the scene lines do not contain. Wri
 REVIEWER = (
     """You are the reviewer for a screen-recording cleaner. You judge one draft against the
 recording, given as scenes (what was SAID, what the person DID, what was ON SCREEN, LIMITS), and
-the user's allowed fixes. Code has already checked the mechanical rules (timing bounds, coverage,
-ordering, repetition, invented terms), so judge what code cannot.
+the user's allowed fixes. Code has already run the hard checks for this stage (for a script:
+coverage order, repetition, invented numbers and terms; for an edit plan also frozen picture, dead
+air and must-keep moments): what they passed is fact, so do not re-judge it. Code's soft
+findings (a dropped key term, a line over two scenes, a part with no line) are evidence to weigh,
+not verdicts. Judge what code cannot.
 
 """
     + TRUST_ORDER
