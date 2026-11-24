@@ -543,7 +543,7 @@ def test_issues_of_returns_one_card_per_issue_id() -> None:
     alone = _card("only-here")
     checks = [
         _result("length_fit", [first, alone]),
-        _result(REVIEWER_CHECK, [repeated], passed=True),  # advisory reviewer issues are kept
+        _result("edl_valid", [repeated]),  # the same check issue saved again by a later version
     ]
 
     issues = review.issues_of(checks)
@@ -568,13 +568,14 @@ def test_issues_of_skips_agent_only_and_passing_checks() -> None:
     checks = [
         _result("edl_valid", []),  # passing: its (empty) issues never show
         _result(agent_only, [_card("agent-only")]),  # the user cannot fix these
-        _result(REVIEWER_CHECK, [_card("reviewer")], passed=True),
+        _result(REVIEWER_CHECK, [_card("reviewer")], passed=True),  # advisory reviewer issues are kept
         _result("length_fit", [_card("open")]),
     ]
 
     issues = review.issues_of(checks)
 
-    assert [issue.issue_id for issue in issues] == ["reviewer", "open"]
+    # A reviewer note's id is re-keyed to its content hash, so it is stable across versions.
+    assert [issue.issue_id for issue in issues] == [review.reviewer_issue_id(_card("reviewer")), "open"]
 
 
 async def test_review_on_a_run_not_awaiting_review_is_not_awaiting_review(
@@ -671,3 +672,39 @@ async def test_an_old_proposal_with_a_failed_length_fit_loads_and_approves(
         assert run_ref is not None
         await review.approve(conn, run_ref)
     assert (await api.get(f"/runs/{run_id}", headers=h)).json()["status"] == "approved"
+
+
+async def test_restore_writes_the_old_versions_spots_and_answers(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    """A1-2 and A1-8: Undo brings back the restored version's spots, answered as they were then."""
+    h, uid, run_id = await _review_run_with_spot(api, storage)
+    assert (await api.put(f"/runs/{run_id}/proposal", json=_body(), headers=h)).status_code == 200  # v2
+    answer = {**_body(), "base_version": 2, "chosen_fixes": {"spot_01": "fix_01"}}
+    v3 = await api.put(f"/runs/{run_id}/proposal", json=answer, headers=h)
+    assert v3.status_code == 200, v3.text
+    assert v3.json()["spots"][0]["chosen_fix_id"] == "fix_01"
+    async with tenant_tx(uid) as conn:
+        cur = await conn.execute("select workspace_id from runs where id = %s", (run_id,))
+        row = await cur.fetchone()
+    assert row is not None
+    # v4 loses the spot (as a fix that reworded its block would), so restoring v2 must not copy v4's
+    async with worker_tx(str(row["workspace_id"])) as w:
+        await w.execute(
+            "insert into proposals (workspace_id, run_id, version, source, origin, script, edit_plan,"
+            " seg_contexts, transcript_ctx, checks, spots) select workspace_id, run_id, 4, 'user', 'fix',"
+            " script, edit_plan, seg_contexts, transcript_ctx, checks, '[]'::jsonb from proposals"
+            " where run_id = %s and version = 3",
+            (run_id,),
+        )
+
+    r = await api.post(f"/runs/{run_id}/proposal/restore", json={"base_version": 4, "version": 2}, headers=h)
+
+    assert r.status_code == 200, r.text
+    view = r.json()
+    assert view["proposal"]["version"] == 5 and view["proposal"]["origin"] == "restore"
+    assert [spot["spot_id"] for spot in view["spots"]] == ["spot_01"]
+    assert view["spots"][0]["chosen_fix_id"] is None  # unanswered at v2, though answered on v3
+    assert view["needs_you_summary"]["questions"] == 1
+    again = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
+    assert again["spots"][0]["chosen_fix_id"] is None

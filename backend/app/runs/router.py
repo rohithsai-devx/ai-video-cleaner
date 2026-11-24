@@ -18,6 +18,7 @@ from app.runs import lifecycle, review, voice_clips
 from app.runs.changes import changes
 from app.runs.chapters import chapters
 from app.runs.checks import AGENT_ONLY_CHECKS
+from app.runs.needs_you import answered, needs_you_summary
 from app.runs.schemas import (
     ApproveRequest,
     FixRequest,
@@ -101,14 +102,21 @@ async def _view(
     storage: GcsStorage,
     proposal: Proposal,
     frames: list[review.Keyframe],
-    agent_v1: Proposal,
+    history: list[Proposal],
     choices: dict[str, tuple[str, str]],
+    defaults: dict[str, str],
     voice: VoiceMode,
     peaks_uri: str | None,
     segments: Sequence[Segment],
 ) -> ProposalView:
     uris = [*(keyframe.uri for keyframe in frames), *([peaks_uri] if peaks_uri is not None else [])]
     urls = await storage.sign(*uris)  # after commit, in a thread
+    spots = [
+        spot
+        if spot.chosen_fix_id is not None
+        else spot.model_copy(update={"default_fix_id": defaults.get(spot.spot_id)})
+        for spot in answered(proposal.spots, choices)
+    ]
     thumbs = [
         KeyframeThumb(frame_id=k.frame_id, t=k.t, url=url)
         for k, url in zip(frames, urls[: len(frames)], strict=True)
@@ -120,14 +128,9 @@ async def _view(
             update={"checks": [c for c in proposal.checks if c.name not in AGENT_ONLY_CHECKS]}
         ),
         keyframes=thumbs,
-        changes=changes(agent_v1, proposal),
-        spots=[
-            spot.model_copy(update={"chosen_fix_id": choice[0], "chosen_by": choice[1]})
-            if (choice := choices.get(spot.spot_id)) is not None
-            and choice[0] in {fix.fix_id for fix in spot.fixes}
-            else spot
-            for spot in proposal.spots
-        ],
+        changes=changes(*history),  # oldest first; the latest is this version
+        spots=spots,
+        needs_you_summary=needs_you_summary(proposal.issues, spots),
         chapters=chapters(proposal),
         script_lines=script_lines(proposal, voice=voice, segments=segments),
         waveform_url=urls[-1] if peaks_uri is not None else None,
@@ -196,8 +199,13 @@ async def get_proposal(run_id: UUID, user_id: CurrentUser, storage: StorageDep) 
     async with tenant_tx(user_id) as conn:
         try:
             found = await review.read(conn, run_id)
-            agent_v1 = await review.first_version(conn, run_id) if found is not None else None
+            history = await review.versions(conn, run_id) if found is not None else []
             choices = await review.chosen_fixes(conn, run_id) if found is not None else {}
+            defaults = (
+                await review.default_fix_ids(conn, run_id, found[0], choices, storage=storage)
+                if found is not None
+                else {}
+            )
             voice = await review.voice_mode(conn, run_id) if found is not None else None
             peaks = await review.peaks_uri(conn, run_id) if found is not None else None
             settings = await review.voice_settings(conn, run_id)
@@ -205,13 +213,13 @@ async def get_proposal(run_id: UUID, user_id: CurrentUser, storage: StorageDep) 
             raise not_found("proposal") from None
     if found is None:
         raise not_found("run")
-    if agent_v1 is None:
+    if not history:
         raise not_found("proposal")
     if voice is None:
         raise not_found("run")
     proposal, frames = found
     segments = settings.segments if settings is not None else ()
-    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks, segments)
+    view = await _view(storage, proposal, frames, history, choices, defaults, voice, peaks, segments)
     if settings is not None:
         view.preview = await _preview(storage, run_id, proposal, settings)
     return view
@@ -228,16 +236,17 @@ async def update_proposal(
         with _domain_errors():
             proposal = await review.save_edit(conn, run, body, storage=storage)
         frames = await review.keyframes(conn, run)
-        agent_v1 = await review.first_version(conn, run_id)
+        history = await review.versions(conn, run_id)
         choices = await review.chosen_fixes(conn, run_id)
+        defaults = await review.default_fix_ids(conn, run_id, proposal, choices, storage=storage)
         voice = await review.voice_mode(conn, run_id)
         peaks = await review.peaks_uri(conn, run_id)
         settings = await review.voice_settings(conn, run_id)
-    if agent_v1 is None:
+    if not history:
         raise not_found("proposal")
     if voice is None or settings is None:
         raise not_found("run")
-    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks, settings.segments)
+    view = await _view(storage, proposal, frames, history, choices, defaults, voice, peaks, settings.segments)
     view.preview = await _preview(storage, run_id, proposal, settings)
     return view
 
@@ -256,16 +265,17 @@ async def restore_proposal(
                 conn, run, body.base_version, body.version, storage=storage
             )
         frames = await review.keyframes(conn, run)
-        agent_v1 = await review.first_version(conn, run_id)
+        history = await review.versions(conn, run_id)
         choices = await review.chosen_fixes(conn, run_id)
+        defaults = await review.default_fix_ids(conn, run_id, proposal, choices, storage=storage)
         voice = await review.voice_mode(conn, run_id)
         peaks = await review.peaks_uri(conn, run_id)
         settings = await review.voice_settings(conn, run_id)
-    if agent_v1 is None:
+    if not history:
         raise not_found("proposal")
     if voice is None or settings is None:
         raise not_found("run")
-    view = await _view(storage, proposal, frames, agent_v1, choices, voice, peaks, settings.segments)
+    view = await _view(storage, proposal, frames, history, choices, defaults, voice, peaks, settings.segments)
     view.preview = await _preview(storage, run_id, proposal, settings)
     return view
 

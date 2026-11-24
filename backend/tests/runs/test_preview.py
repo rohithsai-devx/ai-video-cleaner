@@ -12,8 +12,9 @@ from uuid import UUID
 import httpx
 from psycopg.types.json import Jsonb
 
-from app.contracts.pipeline import Script
+from app.contracts.pipeline import Issue, Script
 from app.runs.checks import REVIEWER_CHECK, estimate_script
+from app.runs.review import reviewer_issue_id
 from tests.factories import (
     FIXTURE,
     FakeStorage,
@@ -80,6 +81,11 @@ async def _run_with_stored_version(
         )
         assert cur.rowcount == 1
     return h, run_id, video["workspace_id"]
+
+
+def _stable_id(where: str) -> str:
+    """The id the API gives _reviewer_issue's note on ``where`` (a hash, the same on every version)."""
+    return reviewer_issue_id(Issue.model_validate(_reviewer_issue("", where)))
 
 
 def _reviewer_issue(issue_id: str, where: str) -> dict[str, Any]:
@@ -157,8 +163,8 @@ async def test_preview_carries_untouched_reviewer_issues_forward_like_a_save(
 
     r = await api.post(f"/runs/{run_id}/preview", json=_draft_body(), headers=h)
     assert [issue["issue_id"] for issue in r.json()["issues"]] == [
-        "rev-b1",
-        "rev-b2",
+        _stable_id("b1"),
+        _stable_id("b2"),
     ]  # an untouched draft keeps both notes
 
     body = _draft_body()
@@ -166,10 +172,10 @@ async def test_preview_carries_untouched_reviewer_issues_forward_like_a_save(
     r = await api.post(f"/runs/{run_id}/preview", json=body, headers=h)
     assert r.status_code == 200, r.text
     reviewer = [issue for issue in r.json()["issues"] if issue["source"] == "reviewer"]
-    assert [issue["issue_id"] for issue in reviewer] == ["rev-b2"]  # the edited block's note clears
+    assert [issue["issue_id"] for issue in reviewer] == [_stable_id("b2")]  # the edited block's note clears
 
     # A save of the same draft carries forward exactly the same reviewer issues.
     saved = await api.put(f"/runs/{run_id}/proposal", json={**body, "base_version": 1}, headers=h)
     assert saved.status_code == 200, saved.text
     saved_reviewer = [issue for issue in saved.json()["proposal"]["issues"] if issue["source"] == "reviewer"]
-    assert [issue["issue_id"] for issue in saved_reviewer] == ["rev-b2"]
+    assert [issue["issue_id"] for issue in saved_reviewer] == [_stable_id("b2")]

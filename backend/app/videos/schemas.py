@@ -45,6 +45,7 @@ class Video(BaseModel):
     created_at: datetime
     updated_at: datetime
     current_run: RunSummary | None = None
+    output_run_id: str | None = None  # the run whose render is the output; null before one is done
     playback_url: str | None = None
     poster_url: str | None = None
     original_url: str | None = None

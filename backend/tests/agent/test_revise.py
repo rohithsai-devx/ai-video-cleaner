@@ -269,7 +269,7 @@ def test_plan_patch_identifies_one_entry_inside_a_split_scene() -> None:
         merge_plan(plan, PlanPatch.model_validate({"entries": [{"seg_id": "s1", "action": "keep"}]}))
 
 
-def test_fix_instruction_includes_and_scopes_the_current_problem() -> None:
+def test_fix_instruction_scopes_a_chosen_problem_and_alone_is_whole_video() -> None:
     pre = clip()
     selected = _issue("b1", "too long")
     proposal = Proposal(
@@ -284,9 +284,14 @@ def test_fix_instruction_includes_and_scopes_the_current_problem() -> None:
         flags=[],
         issues=[selected],
     )
-    issues = fix_issues(proposal, {"instruction": "shorten it", "issue_ids": []}, pre.duration)
+    issues = fix_issues(
+        proposal, {"instruction": "shorten it", "issue_ids": [selected.issue_id]}, pre.duration
+    )
     assert issues[0] == selected
     assert issues[-1].where == "b1" and not issues[-1].structural
+    # free text with no chosen cards is a whole-video request, not every open card (A1-3)
+    alone = fix_issues(proposal, {"instruction": "shorten it", "issue_ids": []}, pre.duration)
+    assert [(i.source, i.where, i.structural) for i in alone] == [("user", "video", True)]
 
 
 def test_plan_patch_cannot_change_another_block_on_the_same_scene() -> None:

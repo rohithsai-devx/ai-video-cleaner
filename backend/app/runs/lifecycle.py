@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from app.contracts.enums import RunMode, RunStatus, VoiceMode
 from app.contracts.events import RunFailedEvent, RunStatusEvent
-from app.contracts.pipeline import FixOptions
+from app.contracts.pipeline import CheckResult, FixOptions, Spot
 from app.runs.exceptions import LiveRunExists as LiveRunExists
 from app.runs.exceptions import Lost as Lost
 from app.runs.exceptions import RunNotCurrent as RunNotCurrent
@@ -24,7 +24,8 @@ from app.runs.exceptions import RunNotFailed as RunNotFailed
 from app.runs.exceptions import RunNotRetryable as RunNotRetryable
 from app.runs.exceptions import VideoNotFound as VideoNotFound
 from app.runs.exceptions import VideoNotStartable as VideoNotStartable
-from app.runs.schemas import Run, RunListItem
+from app.runs.needs_you import answered, issues_of, needs_you_summary
+from app.runs.schemas import LastFix, Run, RunListItem
 from app.shared.db import Conn, Queue, enqueue
 from app.shared.events import Event
 
@@ -42,7 +43,7 @@ _FINISHED = ("done", "failed", "cancelled")
 _VIDEO_SET: dict[str, LiteralString] = {
     "awaiting_review": "status = 'awaiting_review'::video_status",
     "approved": "status = 'rendering'::video_status",
-    "done": "status = 'ready'::video_status, output_uri = %(output_uri)s",
+    "done": "status = 'ready'::video_status, output_uri = %(output_uri)s, output_run_id = %(run_id)s",
     "failed": "status = 'failed'::video_status",
     "cancelled": (
         "status = case when output_uri is not null then 'ready'::video_status"
@@ -118,6 +119,8 @@ def _to_run(row: dict[str, Any]) -> Run:
         attempt=row["attempt"],
         flags=list(row["flags"] or []),
         error=RunFailedEvent.model_validate(row["error"]) if row["error"] else None,
+        last_fix=LastFix.model_validate(row["last_fix"]) if row.get("last_fix") else None,
+        output_run_id=str(row["output_run_id"]) if row.get("output_run_id") else None,
         created_at=row["created_at"],
         started_at=row["started_at"],
         finished_at=row["finished_at"],
@@ -132,7 +135,11 @@ async def load(conn: Conn, run_id: UUID, *, for_update: bool = True) -> RunRef |
 
 
 async def get(conn: Conn, run_id: UUID) -> Run | None:
-    row = await _one(conn, "select * from runs where id = %s", (run_id,))
+    row = await _one(
+        conn,
+        "select r.*, v.output_run_id from runs r join videos v on v.id = r.video_id where r.id = %s",
+        (run_id,),
+    )
     return None if row is None else _to_run(row)
 
 
@@ -140,29 +147,42 @@ async def list_for_video(conn: Conn, video_id: UUID) -> list[RunListItem]:
     """Return a video's latest 20 attempts; visibility of the video is checked by the caller."""
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            "select r.id, r.status, r.created_at, r.voice, r.voice_id,"
-            " coalesce((select count(*)::int from jsonb_array_elements(coalesce(p.spots, '[]'::jsonb))"
-            " as spot(value) where not exists (select 1 from review_edits e"
+            "select r.id, r.status, r.created_at, r.voice, r.voice_id, p.checks, p.spots,"
+            # the latest answer per spot, as review.chosen_fixes reads it (a null fix_id clears it)
+            " (select coalesce(jsonb_object_agg(c.target_id, c.user_value), '{}'::jsonb)"
+            " from (select distinct on (e.target_id) e.target_id, e.user_value from review_edits e"
             " join proposals chosen on chosen.id = e.proposal_id"
             " where chosen.run_id = r.id and e.kind = 'fix_chosen'"
-            " and e.target_id = spot.value->>'spot_id')), 0) as needs_you"
-            " from runs r left join lateral (select spots from proposals"
+            " order by e.target_id, chosen.version desc, e.id desc) c) as choices"
+            " from runs r left join lateral (select checks, spots from proposals"
             " where run_id = r.id order by version desc limit 1) p on true"
             " where r.video_id = %s order by r.created_at desc limit 20",
             (video_id,),
         )
         rows = await cur.fetchall()
-    return [
-        RunListItem(
-            run_id=str(row["id"]),
-            status=row["status"],
-            created_at=row["created_at"],
-            voice=row["voice"],
-            voice_id=row["voice_id"],
-            needs_you=row["needs_you"],
+    items: list[RunListItem] = []
+    for row in rows:
+        choices = {
+            spot_id: (str(value["fix_id"]), str(value.get("by", "user")))
+            for spot_id, value in (row["choices"] or {}).items()
+            if value and value.get("fix_id")
+        }
+        summary = needs_you_summary(
+            issues_of([CheckResult.model_validate(c) for c in row["checks"] or []]),
+            answered([Spot.model_validate(s) for s in row["spots"] or []], choices),
         )
-        for row in rows
-    ]
+        items.append(
+            RunListItem(
+                run_id=str(row["id"]),
+                status=row["status"],
+                created_at=row["created_at"],
+                voice=row["voice"],
+                voice_id=row["voice_id"],
+                needs_you=summary.blocking + summary.questions,
+                needs_you_summary=summary,
+            )
+        )
+    return items
 
 
 async def start(

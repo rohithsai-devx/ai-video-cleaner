@@ -22,6 +22,7 @@ from app.contracts.pipeline import (
     FixOptions,
     Issue,
     Proposal,
+    ProposalOrigin,
     Script,
     SegContext,
     Segment,
@@ -31,7 +32,6 @@ from app.contracts.pipeline import (
 )
 from app.runs import voice_clips
 from app.runs.checks import (
-    AGENT_ONLY_CHECKS,
     REVIEWER_CHECK,
     SOFT_CHECKS,
     VOICE_WPS,
@@ -45,6 +45,9 @@ from app.runs.exceptions import NoProposal as NoProposal
 from app.runs.exceptions import NotReviewable as NotReviewable
 from app.runs.exceptions import VersionConflict as VersionConflict
 from app.runs.lifecycle import Event, RunRef, advance, load
+from app.runs.needs_you import issues_of as issues_of
+from app.runs.needs_you import rekeyed as _rekeyed
+from app.runs.needs_you import reviewer_issue_id as reviewer_issue_id
 from app.runs.schemas import PreviewPiece, PreviewUnit, ProposalUpdate
 from app.runs.timeline import plan_render
 from app.shared.db import Conn, enqueue
@@ -60,38 +63,13 @@ class Keyframe:
     uri: str  # gs:// URI; only signed URLs leave the server
 
 
-def issues_of(checks: list[CheckResult]) -> list[Issue]:
-    """Open issues for review cards: failed checks' issues plus advisory reviewer issues.
-
-    One card per issue_id: the same reviewer issue can be saved in more than one check result
-    across versions, so the first occurrence is kept, upgraded to structural when any copy of
-    that id is structural. Order is otherwise preserved.
-    """
-    open_issues = [
-        issue.model_copy(update={"blocking": False}) if check.name in SOFT_CHECKS else issue
-        for check in checks
-        if check.name not in AGENT_ONLY_CHECKS and (not check.passed or check.name == REVIEWER_CHECK)
-        for issue in check.issues
-    ]
-    structural = {issue.issue_id for issue in open_issues if issue.structural}
-    cards: dict[str, Issue] = {}
-    for issue in open_issues:
-        if issue.issue_id in cards:
-            continue
-        cards[issue.issue_id] = (
-            issue
-            if issue.structural or issue.issue_id not in structural
-            else issue.model_copy(update={"structural": True})
-        )
-    return list(cards.values())
-
-
 def _to_proposal(row: dict[str, Any]) -> Proposal:
-    checks = [CheckResult.model_validate(c) for c in row["checks"]]
+    checks = _rekeyed([CheckResult.model_validate(c) for c in row["checks"]])
     return Proposal(
         run_id=str(row["run_id"]),
         version=row["version"],
         source=row["source"],
+        origin=row.get("origin"),
         script=Script.model_validate(row["script"]),
         edit_plan=EditPlan.model_validate(row["edit_plan"]),
         seg_contexts=[SegContext.model_validate(s) for s in row["seg_contexts"]],
@@ -115,23 +93,24 @@ async def latest(conn: Conn, run: RunRef) -> tuple[UUID, Proposal] | None:
     return row["id"], _to_proposal(row)
 
 
-async def first_version(conn: Conn, run_id: UUID) -> Proposal | None:
+async def versions(conn: Conn, run_id: UUID) -> list[Proposal]:
+    """Every saved version, oldest first (the agent's v1 first); empty when there is none."""
     cur = await conn.execute(
         "select p.*, r.flags from proposals p join runs r on r.id = p.run_id"
-        " where p.run_id = %s and p.version = 1",
+        " where p.run_id = %s order by p.version",
         (run_id,),
     )
-    row = await cur.fetchone()
-    return None if row is None else _to_proposal(row)
+    return [_to_proposal(row) for row in await cur.fetchall()]
 
 
-async def chosen_fixes(conn: Conn, run_id: UUID) -> dict[str, tuple[str, str]]:
+async def chosen_fixes(conn: Conn, run_id: UUID, *, up_to: int | None = None) -> dict[str, tuple[str, str]]:
+    """The latest answer per spot (fix_id, by), as of version ``up_to`` when given; a null fix_id clears."""
     cur = await conn.execute(
         "select distinct on (e.target_id) e.target_id, e.user_value"
         " from review_edits e join proposals p on p.id = e.proposal_id"
-        " where p.run_id = %s and e.kind = 'fix_chosen'"
+        " where p.run_id = %s and e.kind = 'fix_chosen' and (%s::int is null or p.version <= %s)"
         " order by e.target_id, p.version desc, e.id desc",
-        (run_id,),
+        (run_id, up_to, up_to),
     )
     rows = await cur.fetchall()
     return {
@@ -303,15 +282,19 @@ def _review_edits(old: Proposal, new: ProposalUpdate) -> list[tuple[str, str, An
 
 
 def _stored_spots(spots: list[Spot]) -> list[Spot]:
-    return [spot.model_copy(update={"chosen_fix_id": None, "chosen_by": None}) for spot in spots]
+    return [
+        spot.model_copy(update={"chosen_fix_id": None, "chosen_by": None, "default_fix_id": None})
+        for spot in spots
+    ]
 
 
 async def _write_fix_choices(
     conn: Conn,
     run: RunRef,
     proposal_id: UUID,
-    choices: list[tuple[str, str, str]],
+    choices: list[tuple[str, str | None, str]],
 ) -> None:
+    """(spot_id, fix_id, by) answers on this version; a null fix_id clears the spot's answer."""
     if not choices:
         return
     async with conn.cursor() as cur:
@@ -395,6 +378,7 @@ async def save_edit(
         update={
             "version": old.version + 1,  # safe: the run row is locked
             "source": "user",
+            "origin": "edit",
             "script": update.script,
             "edit_plan": update.edit_plan,
             "seg_contexts": update.seg_contexts,
@@ -404,9 +388,9 @@ async def save_edit(
         }
     )
     cur = await conn.execute(
-        "insert into proposals (workspace_id, run_id, version, source, script, edit_plan,"
+        "insert into proposals (workspace_id, run_id, version, source, origin, script, edit_plan,"
         " seg_contexts, transcript_ctx, checks, spots)"
-        " values (%s, %s, %s, 'user', %s, %s, %s, %s, %s, %s)"
+        " values (%s, %s, %s, 'user', 'edit', %s, %s, %s, %s, %s, %s)"
         " returning id",
         (
             run.workspace_id,
@@ -480,15 +464,16 @@ async def restore_version(
         update={
             "version": current.version + 1,  # safe: the run row is locked
             "source": "user",
-            "spots": _stored_spots(current.spots),
+            "origin": "restore",
+            "spots": _stored_spots(old.spots),
             "checks": checks,
             "issues": issues_of(checks),
         }
     )
-    await conn.execute(
-        "insert into proposals (workspace_id, run_id, version, source, script, edit_plan,"
+    cur = await conn.execute(
+        "insert into proposals (workspace_id, run_id, version, source, origin, script, edit_plan,"
         " seg_contexts, transcript_ctx, checks, spots)"
-        " values (%s, %s, %s, 'user', %s, %s, %s, %s, %s, %s)",
+        " values (%s, %s, %s, 'user', 'restore', %s, %s, %s, %s, %s, %s) returning id",
         (
             run.workspace_id,
             run.id,
@@ -500,6 +485,23 @@ async def restore_version(
             Jsonb([item.model_dump(mode="json") for item in new.checks]),
             Jsonb([spot.model_dump(mode="json") for spot in new.spots]),
         ),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    # Each answer goes back to what it was at the restored version: one given later is cleared.
+    then = await chosen_fixes(conn, run.id, up_to=version)
+    now = await chosen_fixes(conn, run.id)
+    await _write_fix_choices(
+        conn,
+        run,
+        row["id"],
+        [
+            (spot.spot_id, then[spot.spot_id][0], then[spot.spot_id][1])
+            if spot.spot_id in then
+            else (spot.spot_id, None, "user")
+            for spot in old.spots
+            if then.get(spot.spot_id) != now.get(spot.spot_id)
+        ],
     )
     if voice == "ai":
         await enqueue_voice(conn, run, new.version)
@@ -525,55 +527,12 @@ async def approve(
     open_spots = [spot for spot in proposal.spots if not _valid_choice(spot, choices.get(spot.spot_id))]
     script = proposal.script
     edit_plan = proposal.edit_plan
-    clips = await _measured(storage, conn, run, proposal, voice)
-    defaults: list[tuple[str, str, str]] = []
+    defaults: list[tuple[str, str | None, str]] = []
     if open_spots:
-        # A default is only applied when it keeps the draft no worse than it already is. A spot saved
-        # before fixes were validated can offer a choice that no longer fits, and that must not block
-        # a render of the draft the user is looking at: the spot is left open instead.
-        def keeps_clean(candidate: tuple[Script, EditPlan]) -> bool:
-            return not (
-                _failing_pairs(
-                    *candidate,
-                    proposal.seg_contexts,
-                    proposal.transcript_ctx,
-                    words,
-                    segments,
-                    run.duration_s,
-                    voice,
-                    fix_options,
-                    clip_seconds=matching_clips(proposal.script, candidate[0], clips),
-                )
-                - base_pairs
-            )
-
-        base_pairs = _failing_pairs(
-            script,
-            edit_plan,
-            proposal.seg_contexts,
-            proposal.transcript_ctx,
-            words,
-            segments,
-            run.duration_s,
-            voice,
-            fix_options,
-            clip_seconds=clips,
-        )
-        picked: list[tuple[Spot, Fix]] = []
-        running: tuple[Script, EditPlan] = (script, edit_plan)
-        for spot in open_spots:
-            fix = next((fix for fix in spot.fixes if keeps_clean(_patched(*running, fix))), None)
-            if fix is None:
-                log.warning(
-                    "spot %s left open at approval for run %s: no fix keeps the draft clean",
-                    spot.spot_id,
-                    run.id,
-                )
-                continue
-            picked.append((spot, fix))
-            running = _apply_default_fixes(proposal, picked)
+        clips = await _measured(storage, conn, run, proposal, voice)
+        picked = _pick_defaults(run, proposal, open_spots, voice, fix_options, words, segments, clips)
         if picked:
-            script, edit_plan = running
+            script, edit_plan = _apply_default_fixes(proposal, picked)
             defaults = [(spot.spot_id, fix.fix_id, "default") for spot, fix in picked]
     checks = recheck(
         script,
@@ -600,6 +559,7 @@ async def approve(
             update={
                 "version": proposal.version + 1,
                 "source": "user",
+                "origin": "approve",
                 "script": script,
                 "edit_plan": edit_plan,
                 "spots": _stored_spots(proposal.spots),
@@ -607,9 +567,9 @@ async def approve(
             }
         )
         cur = await conn.execute(
-            "insert into proposals (workspace_id, run_id, version, source, script, edit_plan,"
+            "insert into proposals (workspace_id, run_id, version, source, origin, script, edit_plan,"
             " seg_contexts, transcript_ctx, checks, spots)"
-            " values (%s, %s, %s, 'user', %s, %s, %s, %s, %s, %s) returning id",
+            " values (%s, %s, %s, 'user', 'approve', %s, %s, %s, %s, %s, %s) returning id",
             (
                 run.workspace_id,
                 run.id,
@@ -630,6 +590,89 @@ async def approve(
         "update proposals set approved_by = app.uid(), approved_at = now() where id = %s", (pid,)
     )
     return await advance(conn, run, "approved", stage="approved")
+
+
+def _pick_defaults(
+    run: RunRef,
+    proposal: Proposal,
+    open_spots: list[Spot],
+    voice: VoiceMode,
+    fix_options: FixOptions,
+    words: list[Word],
+    segments: list[Segment],
+    clips: dict[str, float] | None,
+) -> list[tuple[Spot, Fix]]:
+    """The fix approve applies to each open spot: the first that keeps the draft no worse.
+
+    A spot saved before fixes were validated can offer a choice that no longer fits, and that must
+    not block a render of the draft the user is looking at: the spot is left open instead.
+    """
+
+    def failing(
+        candidate: tuple[Script, EditPlan], clip_seconds: dict[str, float] | None
+    ) -> set[tuple[str, str]]:
+        return _failing_pairs(
+            *candidate,
+            proposal.seg_contexts,
+            proposal.transcript_ctx,
+            words,
+            segments,
+            run.duration_s,
+            voice,
+            fix_options,
+            clip_seconds=clip_seconds,
+        )
+
+    base_pairs = failing((proposal.script, proposal.edit_plan), clips)
+    picked: list[tuple[Spot, Fix]] = []
+    running: tuple[Script, EditPlan] = (proposal.script, proposal.edit_plan)
+    for spot in open_spots:
+        fix = next(
+            (
+                fix
+                for fix in spot.fixes
+                if not (
+                    failing(
+                        (candidate := _patched(*running, fix)),
+                        matching_clips(proposal.script, candidate[0], clips),
+                    )
+                    - base_pairs
+                )
+            ),
+            None,
+        )
+        if fix is None:
+            log.warning("spot %s left open for run %s: no fix keeps the draft clean", spot.spot_id, run.id)
+            continue
+        picked.append((spot, fix))
+        running = _apply_default_fixes(proposal, picked)
+    return picked
+
+
+async def default_fix_ids(
+    conn: Conn,
+    run_id: UUID,
+    proposal: Proposal,
+    choices: dict[str, tuple[str, str]],
+    *,
+    storage: GcsStorage | None = None,
+) -> dict[str, str]:
+    """spot_id -> the fix approve would choose for each open spot; a spot with none is absent."""
+    open_spots = [spot for spot in proposal.spots if not _valid_choice(spot, choices.get(spot.spot_id))]
+    if not open_spots:
+        return {}
+    run = await load(conn, run_id, for_update=False)
+    if run is None:
+        return {}
+    voice, fix_options, words, segments = await _check_inputs(conn, run)
+    clips = await _measured(storage, conn, run, proposal, voice)
+    try:
+        picked = _pick_defaults(run, proposal, open_spots, voice, fix_options, words, segments, clips)
+    except ValueError:
+        # A stored spot whose patch names a missing block or scene: approve reports it, but reading
+        # the proposal must not fail. The dialog then says the AI leaves those parts as they are.
+        return {}
+    return {spot.spot_id: fix.fix_id for spot, fix in picked}
 
 
 def _valid_choice(spot: Spot, choice: tuple[str, str] | None) -> bool:
@@ -745,7 +788,23 @@ def _changed_targets(old: Proposal, script: Script, plan: EditPlan) -> set[str]:
         for entry in plan.entries
         if old_entries.get((entry.seg_id, tuple(entry.src))) != (entry.action, entry.speed)
     }
+    # a block or segment the draft removed changed too: nothing that pointed at it still holds
+    ids |= set(before) - {block.block_id for block in script.blocks}
+    ids |= {e.seg_id for e in old.edit_plan.entries} - {e.seg_id for e in plan.entries}
     return ids
+
+
+def _spot_targets(spot: Spot) -> set[str]:
+    """Every block or segment the spot's fixes patch."""
+    return {
+        target
+        for fix in spot.fixes
+        for target in (
+            fix.patch.block.block_id if fix.patch.block is not None else None,
+            fix.patch.entry.seg_id if fix.patch.entry is not None else None,
+        )
+        if target is not None
+    }
 
 
 def _untouched_reviewer(old: Proposal, script: Script, plan: EditPlan) -> list[CheckResult]:
@@ -804,7 +863,9 @@ def fix_issues(base: Proposal, payload: dict[str, Any], duration: float) -> list
     """The chosen issues plus the instruction as a user issue."""
     wanted = set(payload.get("issue_ids") or [])
     instruction = (payload.get("instruction") or "").strip()
-    chosen = [issue for issue in base.issues if issue.issue_id in wanted or (instruction and not wanted)]
+    # An instruction with no chosen cards is a whole-video request, judged by no new failures: it
+    # does not take on every card that happens to be open.
+    chosen = [issue for issue in base.issues if issue.issue_id in wanted]
     if instruction:
         raw_span = payload.get("span")
         scoped = chosen and len({issue.where for issue in chosen}) == 1
@@ -888,6 +949,7 @@ async def save_fix(
     issues: list[Issue],
     *,
     storage: GcsStorage | None = None,
+    origin: ProposalOrigin = "fix",
 ) -> Proposal | None:
     """Save the fix as version n+1 (source 'user') when it succeeded, else None (n stays current).
 
@@ -937,28 +999,57 @@ async def save_fix(
             sorted(still_flagged),
         )
         return None
-    checks += advisory
+    # Reviewer notes: the base's stay for targets the fix left alone, the fix graph's count only for
+    # targets it changed. A structural fix reworks the whole draft, so the base's whole-video notes go.
+    structural = any(issue.structural for issue in issues)
+    kept_review = [
+        check.model_copy(
+            update={
+                "issues": [
+                    issue
+                    for issue in check.issues
+                    if issue.where not in edited and not (structural and issue.where in ("draft", "video"))
+                ]
+            }
+        )
+        for check in base.checks
+        if check.name == REVIEWER_CHECK
+    ]
+    new_review = [
+        check.model_copy(update={"issues": [issue for issue in check.issues if issue.where in edited]})
+        for check in advisory
+    ]
+    checks += _rekeyed([check for check in [*kept_review, *new_review] if check.issues])
+    # Questions survive a fix: a base spot whose targets all still exist unchanged keeps its ids
+    # (and so its answer); the fix graph's spots count only where the fix changed something.
+    carried = [spot for spot in base.spots if not (_spot_targets(spot) & edited)]
+    carried_ids = {spot.spot_id for spot in carried}
+    spots = carried + [
+        spot for spot in fixed.spots if spot.spot_id not in carried_ids and _spot_targets(spot) & edited
+    ]
     new = base.model_copy(
         update={
             "version": base.version + 1,
             "source": "user",
+            "origin": origin,
             "script": fixed.script,
             "edit_plan": fixed.edit_plan,
             "seg_contexts": fixed.seg_contexts,
             "transcript_ctx": fixed.transcript_ctx,
             "checks": checks,
-            "spots": _stored_spots(fixed.spots),
+            "spots": _stored_spots(spots),
             "issues": issues_of(checks),
         }
     )
     await conn.execute(
-        "insert into proposals (workspace_id, run_id, version, source, script, edit_plan,"
+        "insert into proposals (workspace_id, run_id, version, source, origin, script, edit_plan,"
         " seg_contexts, transcript_ctx, checks, spots)"
-        " values (%s, %s, %s, 'user', %s, %s, %s, %s, %s, %s)",
+        " values (%s, %s, %s, 'user', %s, %s, %s, %s, %s, %s, %s)",
         (
             run.workspace_id,
             run.id,
             new.version,
+            origin,
             Jsonb(new.script.model_dump(mode="json")),
             Jsonb(new.edit_plan.model_dump(mode="json")),
             Jsonb([item.model_dump(mode="json") for item in new.seg_contexts]),

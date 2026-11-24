@@ -13,7 +13,8 @@ from psycopg.types.json import Jsonb
 from app.contracts.pipeline import Proposal
 from app.pipeline import stages
 from app.pipeline.relay import Task
-from app.runs import voice_clips
+from app.providers.errors import ProviderError
+from app.runs import review, voice_clips
 from app.runs.timeline import plan_render
 from app.shared import db
 from app.shared.config import get_settings
@@ -153,23 +154,89 @@ async def test_fix_worker_saves_version_two_that_passes_checks(
     assert all(check["passed"] for check in proposal["checks"])
 
 
-async def test_failed_fix_keeps_version_one_and_reports_a_plain_error(
-    api: httpx.AsyncClient, storage: FakeStorage, worker_pool: None
-) -> None:
-    h, run_id, ws = await _review(api, storage)
-    assert (
-        await api.post(f"/runs/{run_id}/fix", json={"base_version": 1, "instruction": INSTRUCTION}, headers=h)
-    ).status_code == 202
+async def _run_row(ws: str, run_id: str) -> dict[str, Any]:
+    async with worker_tx(ws) as w:
+        cur = await w.execute("select status, flags, last_fix from runs where id = %s", (run_id,))
+        row = await cur.fetchone()
+    assert row is not None
+    return dict(zip(("status", "flags", "last_fix"), row, strict=True))
+
+
+async def _fix_row(api: httpx.AsyncClient, h: dict[str, str], ws: str, run_id: str) -> dict[str, Any]:
+    body = {"base_version": 1, "instruction": INSTRUCTION}
+    assert (await api.post(f"/runs/{run_id}/fix", json=body, headers=h)).status_code == 202
     (row,) = [row for row in await _outbox(ws, run_id) if row["payload"].get("stage") == "fix"]
+    return row
+
+
+@pytest.mark.parametrize("failure", ["engine", "terminal_provider", "save_fix"])
+async def test_failed_fix_keeps_version_one_and_reports_a_plain_error(
+    api: httpx.AsyncClient,
+    storage: FakeStorage,
+    worker_pool: None,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    """A2-1/A2-4: caught in _fix, a terminal ProviderError, or save_fix raising: never a failed run."""
+    h, run_id, ws = await _review(api, storage)
+    row = await _fix_row(api, h, ws, run_id)
     engines = FixtureEngines(cast(GcsStorage, storage))
-    engines.fix_error = RuntimeError("model returned garbage")
+    if failure == "engine":
+        engines.fix_error = RuntimeError("model returned garbage")
+    elif failure == "terminal_provider":
+        engines.fix_error = ProviderError("model returned garbage", retryable=False)
+    else:
+
+        async def boom(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("save returned garbage")
+
+        monkeypatch.setattr(review, "save_fix", boom)
 
     events = await stages.handle(_fix_task(row, run_id, ws), engines, cast(GcsStorage, storage))
 
     failed = [payload for name, payload in events if name == "run.fix_failed"]
     assert failed and "garbage" not in failed[0].model_dump_json()
-    assert (await api.get(f"/runs/{run_id}", headers=h)).json()["status"] == "awaiting_review"
+    assert "run.failed" not in [name for name, _ in events]
+    run = await _run_row(ws, run_id)
+    assert run["status"] == "awaiting_review"
+    assert run["last_fix"]["status"] == "failed" and run["last_fix"]["base_version"] == 1
     assert (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()["proposal"]["version"] == 1
+
+
+async def test_a_landed_fix_replaces_flags_and_drops_max_attempts(
+    api: httpx.AsyncClient, storage: FakeStorage, worker_pool: None
+) -> None:
+    """A2-2: no hard check fails on v2, so max_attempts is cleared from runs.flags and the event."""
+    h, run_id, ws = await _review(api, storage)
+    async with worker_tx(ws) as w:
+        await w.execute("update runs set flags = %s where id = %s", (Jsonb(["max_attempts"]), run_id))
+    row = await _fix_row(api, h, ws, run_id)
+    engines = FixtureEngines(cast(GcsStorage, storage))
+
+    events = await stages.handle(_fix_task(row, run_id, ws), engines, cast(GcsStorage, storage))
+
+    (ready,) = [payload.model_dump() for name, payload in events if name == "run.proposal_ready"]
+    assert ready["version"] == 2 and "max_attempts" not in ready["flags"]
+    run = await _run_row(ws, run_id)
+    assert "max_attempts" not in run["flags"]
+    assert run["last_fix"]["status"] == "landed" and run["last_fix"]["version"] == 2
+
+
+async def test_a_fix_on_a_stale_base_is_dropped_and_recorded(
+    api: httpx.AsyncClient, storage: FakeStorage, worker_pool: None
+) -> None:
+    """A2-5: the base is no longer the latest version, so the fix is set aside."""
+    h, run_id, ws = await _review(api, storage)
+    row = await _fix_row(api, h, ws, run_id)
+    row = {**row, "payload": {**row["payload"], "base_version": 7}}
+    engines = FixtureEngines(cast(GcsStorage, storage))
+
+    await stages.handle(_fix_task(row, run_id, ws), engines, cast(GcsStorage, storage))
+
+    assert not engines.fixed
+    run = await _run_row(ws, run_id)
+    assert run["status"] == "awaiting_review"
+    assert run["last_fix"]["status"] == "dropped" and run["last_fix"]["base_version"] == 7
 
 
 async def test_preview_units_follow_plan_render_and_missing_clips_are_null(

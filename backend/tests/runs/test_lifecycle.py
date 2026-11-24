@@ -183,3 +183,26 @@ async def test_failed_requires_an_error_and_records_it(api: httpx.AsyncClient, s
     assert run["status"] == "failed" and run["finished_at"] is not None
     assert RunFailedEvent.model_validate(run["error"]) == err
     assert (await api.get(f"/videos/{vid}", headers=h)).json()["status"] == "failed"
+
+
+async def test_a2_3_output_run_survives_a_cancelled_reclean(
+    api: httpx.AsyncClient, storage: FakeStorage, enqueued: list[Any]
+) -> None:
+    """A done run becomes the video's output run; a later re-clean that is cancelled never moves it."""
+    h = await _user(api)
+    video = await _uploaded_video(api, h, storage)
+    ws, vid = video["workspace_id"], video["id"]
+    first = await _start(_uid(h), UUID(vid), mode="auto")
+    for to in ("preprocessing", "agent_running", "approved", "postprocessing"):
+        await _advance_as_worker(ws, first.id, to)
+    out = f"gs://test-bucket/videos/{vid}/runs/{first.id}/post/v1/final.mp4"
+    await _advance_as_worker(ws, first.id, "done", output_uri=out)
+    body = (await api.get(f"/videos/{vid}", headers=h)).json()
+    assert body["output_run_id"] == str(first.id)
+
+    second = await _start(_uid(h), UUID(vid))
+    await _advance_as_api(_uid(h), second.id, "cancelled")
+    body = (await api.get(f"/videos/{vid}", headers=h)).json()
+    assert body["status"] == "ready"
+    assert body["output_run_id"] == str(first.id)
+    assert body["current_run"]["run_id"] == str(second.id)

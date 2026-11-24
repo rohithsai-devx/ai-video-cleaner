@@ -28,13 +28,32 @@ class RunSummary(BaseModel):
     stage: str | None = None
 
 
+class NeedsYouSummary(BaseModel):
+    """Review cards by what they ask of the viewer (needs_you.needs_you_summary)."""
+
+    blocking: int = 0  # failed checks that block approve
+    questions: int = 0  # spots with no chosen fix
+    suggestions: int = 0  # soft checks and reviewer notes; never gate anything
+
+
+class LastFix(BaseModel):
+    """The outcome of the run's latest Fix with AI (runs.last_fix)."""
+
+    status: Literal["landed", "failed", "dropped"]
+    base_version: int
+    version: int | None = None  # the version it saved, when it landed
+    message: str = ""
+    at: datetime | None = None
+
+
 class RunListItem(BaseModel):
     run_id: str
     status: RunStatus
     created_at: datetime
     voice: VoiceMode
     voice_id: str | None
-    needs_you: int = 0
+    needs_you: int = 0  # blocking cards plus unanswered questions
+    needs_you_summary: NeedsYouSummary = Field(default_factory=NeedsYouSummary)
 
 
 class VoiceOption(BaseModel):
@@ -83,6 +102,8 @@ class Run(BaseModel):
     attempt: int = Field(ge=1)
     flags: list[str] = []
     error: RunFailedEvent | None = None
+    last_fix: LastFix | None = None
+    output_run_id: str | None = None  # the run whose render the video shows; null before any is done
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -203,3 +224,4 @@ class ProposalView(BaseModel):
     script_lines: list[ScriptLine] = []
     waveform_url: str | None = None
     preview: Preview | None = None
+    needs_you_summary: NeedsYouSummary = Field(default_factory=NeedsYouSummary)

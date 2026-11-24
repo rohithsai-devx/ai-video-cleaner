@@ -457,6 +457,17 @@ async def test_share_and_public_page(api: httpx.AsyncClient, storage: FakeStorag
     )
 
 
+async def test_video_exposes_the_run_that_made_its_output(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    h = await _user(api)
+    video, run_id = await _run_awaiting_review(api, h, storage)
+    assert (await api.get(f"/videos/{video['id']}", headers=h)).json()["output_run_id"] is None
+    async with worker_tx(video["workspace_id"]) as w:
+        await w.execute("update videos set output_run_id = %s where id = %s", (run_id, video["id"]))
+    assert (await api.get(f"/videos/{video['id']}", headers=h)).json()["output_run_id"] == run_id
+
+
 async def test_other_tenant_gets_404(api: httpx.AsyncClient, storage: FakeStorage) -> None:
     a = await _user(api)
     video, run_id = await _run_awaiting_review(api, a, storage)

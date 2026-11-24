@@ -55,6 +55,7 @@ def to_video(row: dict[str, Any], playback_url: str | None = None, poster_url: s
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         current_run=run,
+        output_run_id=str(row["output_run_id"]) if row.get("output_run_id") else None,
         playback_url=playback_url,
         poster_url=poster_url,
     )

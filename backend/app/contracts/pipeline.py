@@ -124,6 +124,9 @@ class ScriptLine(BaseModel):
 
 
 ChangeKind = Literal["pause", "filler", "retake", "cut", "speed"]
+# Who made a saved version: the agent (v1), Fix with AI, a hand edit (spot choices included), Undo, or
+# approve filling open spots with defaults. Null on rows saved before the column existed.
+ProposalOrigin = Literal["agent", "fix", "edit", "restore", "approve"]
 
 
 class Change(BaseModel):
@@ -133,6 +136,7 @@ class Change(BaseModel):
     speed: float | None = None
     reason: str
     undone: bool
+    origin: ProposalOrigin | None = None  # who first made this change; None from old consumers
 
 
 class TranscriptContext(BaseModel):  # transcript_context
@@ -203,6 +207,7 @@ class Spot(BaseModel):
     fixes: list[Fix]
     chosen_fix_id: str | None = None
     chosen_by: Literal["user", "default"] | None = None
+    default_fix_id: str | None = None  # view only: the fix approve would choose for an open spot
 
 
 class EditPlan(BaseModel):  # video_editor
@@ -284,6 +289,7 @@ class Proposal(BaseModel):
     run_id: str
     version: int
     source: ProposalSource
+    origin: ProposalOrigin | None = None
     script: Script
     edit_plan: EditPlan
     seg_contexts: list[SegContext]
@@ -302,6 +308,7 @@ __all__ = [
     "AgentState",
     "Change",
     "ChangeKind",
+    "ProposalOrigin",
     "Chapter",
     "CheckResult",
     "Drop",

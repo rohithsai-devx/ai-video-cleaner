@@ -11,7 +11,8 @@ and overwrites the result.
 Any other status returns no events and does not call the engine.
 
 A stage that raises is moved to ``failed`` (retryable) in a fresh transaction. ``approved`` has no
-edge to ``failed``, so that failure goes through ``postprocessing`` first.
+edge to ``failed``, so that failure goes through ``postprocessing`` first. A fix never fails the run:
+a run that raised while ``fixing`` goes back to ``awaiting_review`` on its base version.
 
 Stages: pre-cpu (queued -> preprocessing -> agent_running), agent (agent_running -> approved only when
 the run is auto and the proposal was accepted, otherwise awaiting_review), post-io
@@ -21,6 +22,7 @@ the run is auto and the proposal was accepted, otherwise awaiting_review), post-
 import dataclasses
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -33,6 +35,7 @@ from app.pipeline.engines import AgentOutput, Engines
 from app.pipeline.media import RecordingTooLong
 from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError
 from app.runs import lifecycle, review
+from app.runs.checks import REVIEWER_CHECK, SOFT_CHECKS
 from app.runs.lifecycle import Event, Lost, RunRef
 from app.shared.config import get_settings
 from app.shared.db import Conn, Queue, worker_tx
@@ -169,6 +172,8 @@ async def _fail(task: Task, exc: Exception) -> list[Event]:
                     task.attempt,
                 )
                 return []
+            if run.status == "fixing":
+                return await _fix_not_landed(conn, run, task, "failed", _FIX_FAILED)
             events: list[Event] = []
             if run.status in _VIA:
                 events += await lifecycle.advance(conn, run, _VIA[run.status])
@@ -277,8 +282,9 @@ async def _save_agent_output(
 ) -> list[Event]:
     # v1 is idempotent: a replayed agent task re-saves it as a no-op
     await conn.execute(
-        "insert into proposals (workspace_id, run_id, version, source, script, edit_plan, seg_contexts,"
-        " transcript_ctx, checks, spots) values (%s, %s, 1, 'agent', %s, %s, %s, %s, %s, %s)"
+        "insert into proposals (workspace_id, run_id, version, source, origin, script, edit_plan,"
+        " seg_contexts, transcript_ctx, checks, spots)"
+        " values (%s, %s, 1, 'agent', 'agent', %s, %s, %s, %s, %s, %s)"
         " on conflict do nothing",
         (
             run.workspace_id,
@@ -316,14 +322,50 @@ async def _save_agent_output(
 
 
 _FIX_FAILED = "Fix with AI couldn't improve this version, so nothing changed. You can try again."
+_FIX_DROPPED = (
+    "This version changed while Fix with AI was working, so its result was set aside. You can try again."
+)
+_FIX_LANDED = "Fix with AI made a new version. You can undo it."
+
+
+async def _set_last_fix(
+    conn: Conn, run: RunRef, status: str, base_version: int, message: str, version: int | None = None
+) -> None:
+    last_fix: dict[str, Any] = {
+        "status": status,
+        "base_version": base_version,
+        "message": message,
+        "at": datetime.now(UTC).isoformat(),
+    }
+    if version is not None:
+        last_fix["version"] = version
+    await conn.execute("update runs set last_fix = %s where id = %s", (Jsonb(last_fix), run.id))
+
+
+async def _fix_not_landed(conn: Conn, run: RunRef, task: Task, status: str, message: str) -> list[Event]:
+    """fixing -> awaiting_review on the base version, with the outcome stored for a reload."""
+    await _set_last_fix(conn, run, status, int(task.payload.get("base_version", 0)), message)
+    events = await lifecycle.advance(conn, run, "awaiting_review", stage="review")
+    if status == "dropped":
+        return events
+    return [("run.fix_failed", RunFailedEvent(stage="fix", message=message, retryable=True)), *events]
+
+
+def _fix_flags(out: AgentOutput, saved: Proposal) -> list[str]:
+    """The fix output's flags; ``max_attempts`` only while a hard check still fails."""
+    hard_failing = any(
+        not check.passed and check.name != REVIEWER_CHECK and check.name not in SOFT_CHECKS
+        for check in saved.checks
+    )
+    return [flag for flag in out.flags if flag != "max_attempts" or hard_failing]
 
 
 async def _fix(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]:
     """Fix with AI: fixing -> awaiting_review with version n+1, or n unchanged.
 
     Same three beats as the agent stage: read in one transaction, run the graph with no connection
-    held, save and advance in a second. A terminal provider error fails the run; any other failure
-    keeps the base version and reports a plain error.
+    held, save and advance in a second. Any failure keeps the base version and reports a plain error;
+    one that raises (a terminal provider error, save_fix, recheck) does so through ``_fail``.
     """
     base_version = int(task.payload.get("base_version", 0))
     async with worker_tx(task.workspace_id) as conn:
@@ -333,7 +375,7 @@ async def _fix(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]
         latest = await review.latest(conn, run)
         if latest is None or latest[1].version != base_version:
             # A fix whose base is no longer the latest is dropped.
-            return await lifecycle.advance(conn, run, "awaiting_review", stage="review")
+            return await _fix_not_landed(conn, run, task, "dropped", _FIX_DROPPED)
         base = latest[1]
         pre = await _pre_result(conn, run.id)
         voice = await _voice(conn, run.id)
@@ -348,7 +390,7 @@ async def _fix(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]
         failure = None
     except ProviderError as exc:
         if not exc.retryable:
-            raise  # terminal: _fail moves fixing -> failed
+            raise  # terminal: _fail moves fixing -> awaiting_review
         out, failure = None, exc
     except Exception as exc:  # noqa: BLE001 - a failed fix keeps the base version
         log.warning("fix failed for run %s (task %s)", task.run_id, task.task_id, exc_info=True)
@@ -360,21 +402,20 @@ async def _fix(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]
         if out is not None and failure is None:
             saved = await review.save_fix(conn, run, base, out, issues, storage=storage)
             if saved is not None:
+                flags = _fix_flags(out, saved)
+                await conn.execute("update runs set flags = %s where id = %s", (Jsonb(flags), run.id))
+                await _set_last_fix(conn, run, "landed", base_version, _FIX_LANDED, saved.version)
                 events = await lifecycle.advance(conn, run, "awaiting_review", stage="review")
                 if voice == "ai":
                     await review.enqueue_voice(conn, run, saved.version)
                 return [
                     (
                         "run.proposal_ready",
-                        RunProposalReadyEvent(version=saved.version, flags=saved.flags, auto_approved=False),
+                        RunProposalReadyEvent(version=saved.version, flags=flags, auto_approved=False),
                     ),
                     *events,
                 ]
-        events = await lifecycle.advance(conn, run, "awaiting_review", stage="review")
-        return [
-            ("run.fix_failed", RunFailedEvent(stage="fix", message=_FIX_FAILED, retryable=True)),
-            *events,
-        ]
+        return await _fix_not_landed(conn, run, task, "failed", _FIX_FAILED)
 
 
 async def _voice_clips(task: Task, engines: Engines) -> list[Event]:

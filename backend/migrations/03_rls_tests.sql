@@ -245,3 +245,10 @@ do $$ begin perform 1 from app.credentials_for('a@x.com'); raise exception 'FAIL
 exception when insufficient_privilege then raise notice 'PASS T23 worker cannot read credentials'; end $$;
 rollback;
 
+-- T24 output_run_id of another video rejected (same composite FK shape as current_run_id)
+begin;
+do $$ begin
+  update videos set output_run_id = '30000000-0000-0000-0000-000000000002' where id = '20000000-0000-0000-0000-000000000001';
+  raise exception 'FAIL T24 cross-video output_run_id accepted';
+exception when foreign_key_violation then raise notice 'PASS T24 cross-video output_run_id rejected'; end $$;
+rollback;
