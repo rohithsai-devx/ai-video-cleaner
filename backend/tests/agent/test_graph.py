@@ -506,22 +506,20 @@ def test_spot_writer_drops_invalid_fixes_and_spots_without_fixes() -> None:
     assert out.spots[0].fixes[0].patch.block is not None
 
 
-def test_rejection_below_the_threshold_returns_to_the_writer() -> None:
+def test_flat_rejections_accept_when_stuck_in_each_stage() -> None:
     pre = clip()
     bundle = Scripted(script=good_script(pre), plan=good_plan(pre), p_yes=0.69)
     _compiled, raw = _run(bundle, initial_state(REF, pre))
     out = to_output(raw)
+    # Three reviewed turns with no progress: the stuck script moves on, the stuck plan ships.
     assert bundle.log.count("Script") == 3
     assert bundle.log.count("EditPlan") == 3
-    # 3 writer critiques + 3 editor critiques once the capped script reaches the editor.
     assert bundle.log.count("Critique") == 0  # issues come with the verdict
     assert bundle.log.count("yes_no:script_writer") == 3
     assert bundle.log.count("yes_no:video_editor") == 3
-    assert len(raw["attempts_log"]["script_writer"]) == 3
-    assert len(raw["attempts_log"]["video_editor"]) == 3
-    assert "max_attempts" in raw["flags"]
-    assert out.accepted is False
-    assert len(out.edit_plan.entries) == 1
+    assert "max_attempts" not in raw["flags"]
+    assert out.accepted is True
+    assert any(issue.source == "reviewer" for check in out.checks for issue in check.issues)
 
 
 def test_yes_no_rejection_of_the_editor_returns_to_the_editor() -> None:
@@ -534,8 +532,8 @@ def test_yes_no_rejection_of_the_editor_returns_to_the_editor() -> None:
     assert bundle.log.count("EditPlan") == 3
     assert bundle.log.count("yes_no:video_editor") == 3
     assert len(raw["attempts_log"]["video_editor"]) == 3
-    assert "max_attempts" in raw["flags"]
-    assert to_output(raw).accepted is False
+    assert "max_attempts" not in raw["flags"]  # stuck at 0.69, not out of turns
+    assert to_output(raw).accepted is True
 
 
 def test_failed_check_returns_to_script_writer_without_a_verdict() -> None:
@@ -543,12 +541,12 @@ def test_failed_check_returns_to_script_writer_without_a_verdict() -> None:
     bundle = Scripted(script=good_script(pre, text="alpha 99"), plan=good_plan(pre), p_yes=0.99)
     _compiled, raw = _run(bundle, initial_state(REF, pre))
     out = to_output(raw)
-    assert bundle.log.count("Script") == 3
+    assert bundle.log.count("Script") == 4  # the writer leaves 2 of the 6 turns for the editor
     # The capped script still gets one editor pass, so the proposal is complete for review.
     assert bundle.log.count("EditPlan") == 1
     assert not any(item.startswith("yes_no:") for item in bundle.log)
-    # 3 writer attempts, then the edit-stage reroute counts a 4th before END.
-    assert len(raw["attempts_log"]["script_writer"]) == 4
+    # 4 writer turns, then the edit-stage reroute counts a 5th before END.
+    assert len(raw["attempts_log"]["script_writer"]) == 5
     assert len(raw["attempts_log"].get("video_editor", [])) == 0
     assert out.accepted is False
     assert "max_attempts" in out.flags
@@ -599,10 +597,10 @@ def test_failed_edit_check_returns_to_the_editor() -> None:
     bundle = Scripted(script=good_script(pre), plan=good_plan(pre, speed=9.0), p_yes=0.99)
     _compiled, raw = _run(bundle, initial_state(REF, pre))
     assert bundle.log.count("Script") == 1
-    assert bundle.log.count("EditPlan") == 3
+    assert bundle.log.count("EditPlan") == 5  # every turn the writer did not use
     assert bundle.log.count("yes_no:script_writer") == 1
     assert bundle.log.count("yes_no:video_editor") == 0
-    assert len(raw["attempts_log"]["video_editor"]) == 3
+    assert len(raw["attempts_log"]["video_editor"]) == 5
     assert to_output(raw).accepted is False
 
 
@@ -625,9 +623,9 @@ def test_edit_stage_check_can_return_to_script_writer() -> None:
     # The writer's cap rechecks the existing plan instead of rebuilding valid cuts.
     assert bundle.log.count("EditPlan") == 0
     assert raw["edit_plan"] == state.edit_plan
-    assert bundle.log.count("Script") == 2
+    assert bundle.log.count("Script") == 3
     assert not any(item.startswith("yes_no:") for item in bundle.log)
-    assert len(raw["attempts_log"]["script_writer"]) == 4
+    assert len(raw["attempts_log"]["script_writer"]) == 5
     assert "max_attempts" in raw["flags"]
     assert to_output(raw).accepted is False
 

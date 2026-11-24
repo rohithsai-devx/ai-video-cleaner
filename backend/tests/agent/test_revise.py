@@ -88,7 +88,7 @@ def test_attempt_one_sends_system_and_task_only() -> None:
     assert schema.__name__ == "Script"
 
 
-def test_retry_sends_one_consolidated_message_with_the_draft_and_exactly_the_open_issues() -> None:
+def test_retry_sends_the_draft_and_each_focus_block_history() -> None:
     pre = clip()
     draft = good_script(pre)
     resolved = _issue("b1", "old problem")
@@ -110,7 +110,12 @@ def test_retry_sends_one_consolidated_message_with_the_draft_and_exactly_the_ope
     assert retry.startswith(RETRY_PATCH)
     body = json.loads(retry.split("\n\n", 1)[1])
     assert body["current_draft"] == draft.model_dump(mode="json")
-    assert [i["problem"] for i in body["open_issues"]] == ["too short"]
+    assert body["open_issues"] == []  # every issue here names a block: it lives in that block's history
+    tries = body["block_history"]["b1"]
+    assert [[i["problem"] for i in t["issues"]] for t in tries] == [["old problem"], ["too short"]]
+    assert set(tries[-1]) == {"text", "measured_s", "picture_s", "hold_s", "issues"}
+    # Each issue keeps where it points, so a patch can be scoped to it (an entry's seg_id included).
+    assert [i["where"] for t in tries for i in t["issues"]] == ["b1", "b1"]
     assert "fail" not in RETRY_PATCH.casefold() and "attempt" not in RETRY_PATCH.casefold()
 
 
@@ -369,7 +374,7 @@ def test_all_cut_block_keeps_its_existing_plan_as_the_repair_draft() -> None:
     assert seed.n == 0 and seed.draft == plan.model_dump(mode="json")
 
 
-def test_fix_allows_three_new_writer_attempts_beyond_its_seed() -> None:
+def test_fix_seed_is_not_a_turn() -> None:
     pre = clip()
     proposal = Proposal(
         run_id=str(REF.id),
@@ -393,7 +398,8 @@ def test_fix_allows_three_new_writer_attempts_beyond_its_seed() -> None:
     bundle = Scripted(script=proposal.script, plan=proposal.edit_plan, p_yes=0.1)
     _, raw = _run(bundle, state)
     assert state.attempts_log["script_writer"][0].n == 0
-    assert len([a for a in raw["attempts_log"]["script_writer"] if a.n > 0]) == 3
+    # 4 writer turns beyond the seed: 6 turns less the 2 the editor keeps.
+    assert len([a for a in raw["attempts_log"]["script_writer"] if a.n > 0]) == 4
 
 
 def test_best_attempt_wins_at_the_cap_not_the_last() -> None:
@@ -415,7 +421,7 @@ def test_capped_writer_ships_its_best_script() -> None:
     class Drafts(Scripted):
         def __init__(self) -> None:
             super().__init__(script=bad, plan=good_plan(pre), p_yes=0.99)
-            self.order = [bad, better, bad]
+            self.order = [bad, better, bad, bad]
 
         def complete(self, call: Any, messages: list[Any], schema: type[Any], tools: Any = None) -> Any:
             if schema.__name__ in ("Script", "ScriptPatch"):

@@ -18,7 +18,8 @@ class Ctx:
     workspace_id: str
     reviewer: "Bundle | None" = None  # REVIEWER_MODEL; a different model from the writer
     accept_threshold: float = 0.7
-    max_attempts: int = 3
+    max_attempts: int = 3  # provider repair retries; transcript_context redos
+    max_turns: int = 6  # writer and editor turns together; the writer leaves 2 for the editor
     speak: Callable[[str], float] | None = None  # AI voice: store the line and return its measured seconds
 
 

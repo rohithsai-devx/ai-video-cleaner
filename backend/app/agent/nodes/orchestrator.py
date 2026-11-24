@@ -24,6 +24,10 @@ from app.runs import checks as code_checks
 from app.runs.packet import Scene, packet_for, render_scenes
 
 REVIEWER_CHECK = code_checks.REVIEWER_CHECK
+_TURN_NODES = ("script_writer", "video_editor")
+EDITOR_TURNS = 2  # turns the writer must leave for the editor
+STUCK_GAIN = 0.1  # a reviewed turn that raises the best p_yes by no more than this made no progress
+STUCK_FLOOR = 0.3  # below this best p_yes, being stuck is not good enough to ship
 _TASK = {
     "script_writer": "Judge this cleaned script.",
     "video_editor": "Judge this edit plan.",
@@ -68,20 +72,17 @@ def _review(state: AgentState, runtime: Runtime[Ctx]) -> Command[Any]:
         raise RuntimeError("review before the script exists")
     scenes = packet_for(state)
     results = _results(state, scenes)
-    failed = [item for item in results if not item.passed]
+    failed = [item for item in results if not item.passed and item.name not in code_checks.SOFT_CHECKS]
     if failed:
-        # Route to a responsible node that still has attempts: a capped writer must not swallow
-        # the editor's own loop when the plan is what failed.
-        alive = next(
-            (
-                item
-                for item in failed
-                if sum(a.n > 0 for a in state.attempts_log.get(_route_target(item), []))
-                < runtime.context.max_attempts
-            ),
-            failed[0],
-        )
-        target = _route_target(alive)
+        targets = [_route_target(item) for item in failed]
+        target = targets[0]
+        if (
+            target == "script_writer"
+            and state.stage == "edit"
+            and "video_editor" in targets
+            and not _has_turn(state.attempts_log, "script_writer", runtime.context, logging=True)
+        ):
+            target = "video_editor"  # the writer's turns are spent; the editor keeps its reserve
         issues = [issue for item in failed if _route_target(item) == target for issue in item.issues]
         return _redo(state, target, issues, results, None, runtime)
 
@@ -91,7 +92,12 @@ def _review(state: AgentState, runtime: Runtime[Ctx]) -> Command[Any]:
     verdict = judge(state, scenes, node, runtime)
     if verdict.p_yes >= runtime.context.accept_threshold:
         return _accept(state, node, results, verdict.p_yes, runtime)
-    return _redo(state, node, reviewer_issues(state, verdict), results, verdict.p_yes, runtime)
+    issues = reviewer_issues(state, verdict)
+    log = _log_with(state, node, issues, results, verdict.p_yes)
+    chosen = _stuck(log[node])
+    if chosen is not None:
+        return _ship_stuck(state, node, log, chosen, runtime)
+    return _redo(state, node, issues, results, verdict.p_yes, runtime)
 
 
 def judge(state: AgentState, scenes: list[Scene], node: str, runtime: Runtime[Ctx]) -> Verdict:
@@ -162,10 +168,43 @@ def _route_target(result: CheckResult) -> str:
     return result.target
 
 
-def score(results: list[CheckResult], p_yes: float | None) -> float:
-    """Share of checks passed; the reviewer's p_yes only breaks ties."""
-    passed = sum(item.passed for item in results) / len(results) if results else 1.0
-    return round(passed + (0.0 if p_yes is None else p_yes / 100), 6)
+def score(results: list[CheckResult]) -> float:
+    """Share of hard checks passed, less 0.001 per failed soft check (p_yes is kept on the Attempt)."""
+    hard = [item for item in results if item.name not in code_checks.SOFT_CHECKS]
+    soft_failed = sum(not item.passed for item in results if item.name in code_checks.SOFT_CHECKS)
+    passed = sum(item.passed for item in hard) / len(hard) if hard else 1.0
+    return round(passed - soft_failed / 1000, 6)
+
+
+def _turns(log: dict[str, list[Attempt]]) -> int:
+    """Writer and editor turns so far: attempts carry a run-wide turn number (a seed is n=0)."""
+    return max((attempt.n for node in _TURN_NODES for attempt in log.get(node, [])), default=0)
+
+
+def _has_turn(log: dict[str, list[Attempt]], target: str, ctx: Ctx, *, logging: bool = False) -> bool:
+    """Whether target may take another turn; logging=True counts the draft about to be logged."""
+    if target not in _TURN_NODES:
+        return sum(attempt.n > 0 for attempt in log.get(target, [])) < ctx.max_attempts
+    used = _turns(log) + (1 if logging else 0)
+    reserve = EDITOR_TURNS if target == "script_writer" else 0
+    return used + reserve < ctx.max_turns
+
+
+def _stuck(rounds: list[Attempt]) -> Attempt | None:
+    """The highest-p_yes reviewed turn when the last two reviewed turns made no progress, else None."""
+    streak: list[Attempt] = []
+    for attempt in reversed(rounds):
+        if attempt.n <= 0 or attempt.p_yes is None:
+            break
+        streak.insert(0, attempt)
+    if len(streak) < 3:
+        return None
+    p = [attempt.p_yes or 0.0 for attempt in streak]
+    if any(p[i] - max(p[:i]) > STUCK_GAIN for i in (len(p) - 2, len(p) - 1)):
+        return None
+    if max(p) < STUCK_FLOOR:
+        return None
+    return streak[p.index(max(p))]
 
 
 def _draft(state: AgentState, node: str) -> BaseModel | None:
@@ -184,12 +223,14 @@ def _log_with(
     log = dict(state.attempts_log)
     draft = _draft(state, node)
     rounds = list(log.get(node, []))
+    last = _turns(log) if node in _TURN_NODES else max((attempt.n for attempt in rounds), default=0)
     rounds.append(
         Attempt(
-            n=max((attempt.n for attempt in rounds), default=0) + 1,
+            n=last + 1,
             draft={} if draft is None else draft.model_dump(mode="json"),
             issues=issues,
-            score=score(results, p_yes),
+            score=score(results),
+            p_yes=p_yes,
         )
     )
     log[node] = rounds
@@ -201,11 +242,26 @@ def _accept(
 ) -> Command[Any]:
     log = _log_with(state, node, [], results, p_yes)
     if state.stage == "script":
-        return _edit_after_script(state, {"checks": _with_advice(results, log), "attempts_log": log})
+        return _edit_after_script(state, {"checks": _with_advice(results, log, state), "attempts_log": log})
     return Command(
         goto="spot_writer",
-        update={"stage": "done", "checks": _with_advice(results, log), "attempts_log": log},
+        update={"stage": "done", "checks": _with_advice(results, log, state), "attempts_log": log},
     )
+
+
+def _ship_stuck(
+    state: AgentState, node: str, log: dict[str, list[Attempt]], chosen: Attempt, runtime: Runtime[Ctx]
+) -> Command[Any]:
+    """Accept when stuck: ship the highest-p_yes turn, its reviewer points as advice, no review flag."""
+    update: dict[str, Any] = {"attempts_log": log}
+    shipped = _ship(state, node, chosen, update, runtime)
+    update["checks"] = _with_advice(
+        _shipped_checks(state, shipped), update["attempts_log"], shipped, {node: chosen}
+    )
+    if node == "script_writer":
+        return _edit_after_script(state, update)  # a stuck script stage moves on to the editor
+    update["stage"] = "done"
+    return Command(goto="spot_writer", update=update)
 
 
 def _spoken_line_changed(script: Script | None, rounds: list[Attempt]) -> bool:
@@ -221,8 +277,11 @@ def _spoken_line_changed(script: Script | None, rounds: list[Attempt]) -> bool:
 
 
 def best(log: list[Attempt]) -> Attempt:
-    """Highest score; the earlier attempt wins a tie (quality across rounds is not monotonic)."""
-    return max(log, key=lambda attempt: attempt.score)
+    """Most hard checks passed, then fewest soft findings (both in score), then p_yes.
+
+    The earlier attempt wins a tie (quality across rounds is not monotonic).
+    """
+    return max(log, key=lambda attempt: (attempt.score, -1.0 if attempt.p_yes is None else attempt.p_yes))
 
 
 def _edit_after_script(state: AgentState, update: dict[str, Any]) -> Command[Any]:
@@ -230,10 +289,14 @@ def _edit_after_script(state: AgentState, update: dict[str, Any]) -> Command[Any
     log = dict(update["attempts_log"])
     log["video_editor"] = []
     update["attempts_log"] = log
-    if state.edit_plan is None or _spoken_line_changed(state.script, log.get("script_writer", [])):
-        return Command(goto="video_editor", update=update)
     current = state.model_copy(update=update)
     assert current.script is not None
+    if (
+        state.edit_plan is None
+        or current.script != state.script  # an earlier draft ships: the plan was made for another
+        or _spoken_line_changed(state.script, log.get("script_writer", []))
+    ):
+        return Command(goto="video_editor", update=update)
     blocks = {block.block_id: block for block in current.script.blocks}
     assignments = {entry.block_id for entry in state.edit_plan.entries}
     if any(
@@ -258,13 +321,26 @@ def _edit_after_script(state: AgentState, update: dict[str, Any]) -> Command[Any
     return Command(goto="orchestrator", update=update)
 
 
-def _with_advice(results: list[CheckResult], log: dict[str, list[Attempt]]) -> list[CheckResult]:
+def _with_advice(
+    results: list[CheckResult],
+    log: dict[str, list[Attempt]],
+    shipped: AgentState,
+    chosen: dict[str, Attempt] | None = None,
+) -> list[CheckResult]:
+    """Reviewer points on the drafts that ship travel as advice: the chosen turn's when one was
+    picked (accept when stuck), else the latest attempt with the shipped draft, else the best."""
     checks = list(results)
-    for node in ("script_writer", "video_editor"):
+    drafts = {"script_writer": shipped.script, "video_editor": shipped.edit_plan}
+    for node in _TURN_NODES:
         attempts = log.get(node, [])
         if not attempts:
             continue
-        issues = [issue for issue in best(attempts).issues if issue.source == "reviewer"]
+        draft = drafts[node]
+        current = None if draft is None else draft.model_dump(mode="json")
+        source = (chosen or {}).get(node) or next(
+            (a for a in reversed(attempts) if a.n > 0 and a.draft == current), best(attempts)
+        )
+        issues = [issue for issue in source.issues if issue.source == "reviewer"]
         if issues:
             checks.append(
                 CheckResult(
@@ -287,12 +363,12 @@ def _redo(
     runtime: Runtime[Ctx],
 ) -> Command[Any]:
     log = _log_with(state, target, issues, results, p_yes)
-    update: dict[str, Any] = {"attempts_log": log, "checks": _with_advice(results, log)}
-    if sum(attempt.n > 0 for attempt in log[target]) < runtime.context.max_attempts:
+    update: dict[str, Any] = {"attempts_log": log, "checks": _with_advice(results, log, state)}
+    if _has_turn(log, target, runtime.context):
         update["stage"] = "script" if target in ("script_writer", "transcript_context") else "edit"
         return Command(goto=target, update=update)
 
-    # The cap: ship the best attempt, not the last, and keep its open issues for review.
+    # The budget is spent: ship the best attempt, not the last, and keep its open issues for review.
     if "max_attempts" not in state.flags:
         update["flags"] = ["max_attempts"]
     chosen = best(log[target])
@@ -315,7 +391,7 @@ def _redo(
             return Command(goto="video_editor", update=update)
         update["stage"] = "script"
         return Command(goto="script_writer", update=update)
-    update["checks"] = _with_advice(_shipped_checks(state, shipped), update["attempts_log"])
+    update["checks"] = _with_advice(_shipped_checks(state, shipped), update["attempts_log"], shipped)
     # END is only legal from the edit stage: a proposal leaving the graph must be complete, so a
     # capped script still gets its cut list from the editor, flagged for review.
     if target == "script_writer" and (

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from langgraph.runtime import Runtime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.agent.state import Bundle, Ctx, make_call
 from app.contracts.pipeline import (
@@ -22,11 +22,14 @@ from app.contracts.pipeline import (
 )
 from app.providers.bundle import Call
 from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError
+from app.runs.checks import matching_clips, plays
+from app.runs.packet import packet_for
 
 RETRY_PATCH = (
     "These issues are still open. Fix each one using the scene evidence. Return only the items you "
     "change; everything else stays exactly as it is."
 )
+HISTORY_TRIES = 3  # tries per focus block in the guided context
 RETRY_FULL = (
     "These issues are still open. Fix each one using the scene evidence. Some need items regrouped or "
     "added, so return the full draft; keep everything the issues do not touch exactly as it is."
@@ -56,20 +59,122 @@ def open_issues(log: list[Attempt]) -> list[Issue]:
     return list(out.values())
 
 
-def render_retry(draft: dict[str, Any], issues: list[Issue], *, full: bool) -> str:
+def render_retry(
+    draft: dict[str, Any],
+    issues: list[Issue],
+    *,
+    full: bool,
+    history: dict[str, list[dict[str, Any]]] | None = None,
+) -> str:
+    """The retry message. history holds each focus block's last tries; issues are the open ones no
+    focus block owns."""
     if "entries" in draft:
         draft = {
             **draft,
             "entries": [{**entry, "entry_index": i} for i, entry in enumerate(draft["entries"])],
         }
-    body = {
-        "current_draft": draft,
-        "open_issues": [
-            issue.model_dump(mode="json", include={"where", "span", "problem", "evidence", "fix"})
-            for issue in issues
-        ],
-    }
+    focus = history or {}
+    body: dict[str, Any] = {"current_draft": draft}
+    if focus:
+        body["block_history"] = focus
+    body["open_issues"] = [
+        issue.model_dump(mode="json", include={"where", "span", "problem", "evidence", "fix"})
+        for issue in issues
+    ]
     return f"{RETRY_FULL if full else RETRY_PATCH}\n\n{json.dumps(body)}"
+
+
+def _as[T: BaseModel](model: type[T], draft: dict[str, Any], key: str) -> T | None:
+    if key not in draft:
+        return None
+    try:
+        return model.model_validate(draft)
+    except ValidationError:
+        return None
+
+
+def _block_of(issue: Issue, script: Script, plan: EditPlan | None) -> str | None:
+    """The block an issue is about: named directly, by one of its scenes, or by a plan entry."""
+    for block in script.blocks:
+        if issue.where == block.block_id or issue.where in block.seg_ids:
+            return block.block_id
+    for entry in [] if plan is None else plan.entries:
+        if issue.where == entry.seg_id and entry.block_id is not None:
+            return entry.block_id
+    return None
+
+
+def block_history(
+    state: AgentState, log: list[Attempt], issues: list[Issue]
+) -> tuple[dict[str, list[dict[str, Any]]], list[Issue]]:
+    """Guided context: for each block an open issue names, its last tries with what was measured,
+    plus the open issues no block owns.
+
+    A try is {text, measured_s, picture_s, hold_s, issues}; the newest one also carries every open
+    issue on the block, so a user's ask survives after its own try falls out of the window.
+    """
+    latest = log[-1].draft if log else {}
+    script = _as(Script, latest, "blocks") or state.script
+    if script is None:
+        return {}, issues
+    plan = _as(EditPlan, latest, "entries") or state.edit_plan
+    owner = {id(i): _block_of(i, script, plan) for i in issues}
+    focus = [b.block_id for b in script.blocks if b.block_id in owner.values()]
+    rest = [i for i in issues if owner[id(i)] is None]
+    if not focus:
+        return {}, rest
+    scenes = packet_for(state) if state.voice == "ai" else None
+    history: dict[str, list[dict[str, Any]]] = {block_id: [] for block_id in focus}
+    for attempt in [a for a in log if a.draft][-HISTORY_TRIES:]:
+        tried = _as(Script, attempt.draft, "blocks") or script
+        tried_plan = _as(EditPlan, attempt.draft, "entries") or plan
+        clips = (matching_clips(state.script, tried, state.clip_seconds) if state.script else None) or {}
+        rows: dict[str, dict[str, object]] = {}
+        texts = {block.block_id: block for block in tried.blocks}
+        if (
+            scenes is not None
+            and tried_plan is not None
+            and all(entry.block_id is None or entry.block_id in texts for entry in tried_plan.entries)
+        ):
+            rows = {
+                str(row["block_id"]): row
+                for row in plays(
+                    tried,
+                    tried_plan,
+                    state.seg_contexts,
+                    scenes,
+                    clips or None,
+                    segments=state.pre.segments,
+                    drops=[] if state.transcript_ctx is None else state.transcript_ctx.drops,
+                )
+            }
+        for block_id in focus:
+            block = texts.get(block_id)
+            row = rows.get(block_id, {})
+            on_block = [i for i in attempt.issues if _block_of(i, script, plan) == block_id]
+            history[block_id].append(
+                {
+                    "text": "" if block is None else block.text,
+                    "measured_s": clips.get(block_id),
+                    "picture_s": row.get("picture_s"),
+                    "hold_s": row.get("hold_s"),
+                    "issues": on_block,
+                }
+            )
+    for block_id, tries in history.items():
+        newest = tries[-1]
+        seen = {i.issue_id or f"{i.where}:{i.problem}" for i in newest["issues"]}
+        newest["issues"] += [
+            i
+            for i in issues
+            if owner[id(i)] == block_id and (i.issue_id or f"{i.where}:{i.problem}") not in seen
+        ]
+        for item in tries:
+            item["issues"] = [
+                i.model_dump(mode="json", include={"where", "span", "problem", "evidence", "fix"})
+                for i in item["issues"]
+            ]
+    return history, rest
 
 
 def messages_for(spec: NodeSpec, state: AgentState) -> tuple[list[dict[str, str]], type[BaseModel], bool]:
@@ -85,7 +190,8 @@ def messages_for(spec: NodeSpec, state: AgentState) -> tuple[list[dict[str, str]
     full = spec.patch is spec.schema_ or any(
         issue.structural or issue.where in ("", "draft", "plan") for issue in issues
     )
-    retry = {"role": "user", "content": render_retry(log[-1].draft, issues, full=full)}
+    history, rest = block_history(state, log, issues)
+    retry = {"role": "user", "content": render_retry(log[-1].draft, rest, full=full, history=history)}
     return [*prefix, retry], (spec.schema_ if full else spec.patch), not full
 
 

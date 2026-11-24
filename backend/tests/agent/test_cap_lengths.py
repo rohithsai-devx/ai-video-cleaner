@@ -56,7 +56,7 @@ def _fail() -> list[CheckResult]:
 def _cap(state: Any, speak: Any) -> dict[str, Any]:
     pre = clip()
     bundle = Scripted(script=good_script(pre), plan=good_plan(pre))
-    context = Ctx(bundle=bundle, workspace_id="ws", max_attempts=1, speak=speak)
+    context = Ctx(bundle=bundle, workspace_id="ws", max_turns=4, speak=speak)
     runtime = cast(Runtime[Ctx], SimpleNamespace(context=context))
     command = _redo(state, "script_writer", [], _fail(), None, runtime)
     update = command.update
