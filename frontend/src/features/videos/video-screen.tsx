@@ -136,11 +136,8 @@ export function VideoScreen({
     ? voiceId
     : (voiceList.data?.default_voice_id ?? "");
   const activeSample = voices.find((item) => item.id === playingSampleId);
-  const sourceUrl = v
-    ? v.status === "ready"
-      ? v.playback_url
-      : (v.original_url ?? v.playback_url)
-    : null;
+  // This page is about the recording as it is, so it plays the original even after a clean.
+  const sourceUrl = v ? (v.original_url ?? v.playback_url) : null;
   const estimate = estimateLine(v?.estimated_run_seconds, v?.duration_s);
 
   const queryClient = useQueryClient();

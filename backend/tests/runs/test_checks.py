@@ -512,7 +512,7 @@ def test_kept_speech_and_screen_terms_are_one_vocabulary() -> None:
     assert added.message == "b1: The narration says 88, which is not said or shown here."
     missing = key_terms_kept(script, ["C++"], words, scenes=scenes)
     assert missing.passed is False
-    assert missing.message == "b1: The narration drops C++, which the speaker said here."
+    assert missing.message == "b1: The narration drops C++, which the speaker said or the screen shows here."
     twenty = nothing_invented(Script(blocks=[_block(text="Plan 20")]), words, contexts, scenes=scenes)
     assert twenty.passed is False
     assert twenty.message == "b1: The narration says 20, which is not said or shown here."

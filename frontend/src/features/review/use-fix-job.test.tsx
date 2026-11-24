@@ -60,4 +60,12 @@ describe("useFixJob", () => {
       "Reworded the line at 0:05",
     ]);
   });
+
+  it("F4: leaves out a kept span shorter than 0.1 s", () => {
+    const before = structuredClone(proposal);
+    before.edit_plan.entries[1] = { ...before.edit_plan.entries[1]!, src: [15, 15.05] };
+    const after = structuredClone(before);
+    after.edit_plan.entries[1] = { ...after.edit_plan.entries[1]!, action: "keep" };
+    expect(fixChanges(before, after, {}).map((line) => line.label)).not.toContain("Kept 0:15–0:15");
+  });
 });

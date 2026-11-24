@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { PlayerSegment } from "@/lib/cut-map";
 
 export type ReviewTabId = "needs-you" | "done-by-ai" | "script";
@@ -53,25 +53,42 @@ export function usePlaybackFollow({
   activeTab,
   targets,
   panelRef,
+  seekKey,
 }: {
   playhead: number;
   activeTab: string;
   targets: FollowTarget[];
   panelRef: RefObject<HTMLElement | null>;
+  /** A new value per explicit seek or click; only then is the row scrolled into view. */
+  seekKey?: unknown;
 }): string | null {
   const target = findPlaybackTarget(playhead, activeTab, targets);
   const targetId = target?.id;
   const targetTab = target?.tab;
+  const handledSeek = useRef(seekKey);
 
+  // Never on load, playback or a new version: those would yank the page. Only the panel scrolls.
   useEffect(() => {
+    if (seekKey === handledSeek.current) return;
     if (!targetId || targetTab !== activeTab) return;
-    const row = [
-      ...(panelRef.current?.querySelectorAll<HTMLElement>("[data-follow-id]") ?? []),
-    ].find((element) => element.dataset.followId === targetId);
-    if (!row) return;
+    const panel = panelRef.current;
+    const row = [...(panel?.querySelectorAll<HTMLElement>("[data-follow-id]") ?? [])].find(
+      (element) => element.dataset.followId === targetId,
+    );
+    if (!panel || !row) return;
+    handledSeek.current = seekKey;
+    const box = panel.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    const delta =
+      rowBox.top < box.top
+        ? rowBox.top - box.top
+        : rowBox.bottom > box.bottom
+          ? rowBox.bottom - box.bottom
+          : 0;
+    if (delta === 0) return;
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    row.scrollIntoView?.({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
-  }, [activeTab, panelRef, targetId, targetTab]);
+    panel.scrollTo?.({ top: panel.scrollTop + delta, behavior: reduceMotion ? "auto" : "smooth" });
+  }, [activeTab, panelRef, seekKey, targetId, targetTab]);
 
   return targetId ?? null;
 }

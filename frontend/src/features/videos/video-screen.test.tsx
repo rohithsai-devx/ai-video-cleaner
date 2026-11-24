@@ -401,6 +401,14 @@ describe("VideoScreen start run", () => {
     expect(screen.queryByText("Share slot")).not.toBeInTheDocument();
   });
 
+  it("F8: Clean again plays the original recording, not the cleaned render", () => {
+    mock.video.status = "ready";
+    mock.video.playback_url = "/cleaned.mp4";
+    mock.video.original_url = "/original.mp4";
+    const { container } = renderScreen(undefined, true);
+    expect(container.querySelector("video")).toHaveAttribute("src", "/original.mp4");
+  });
+
   it("shows the player error copy when playback fails", () => {
     mock.video.original_url = "/original.mp4";
     const { container } = renderScreen();

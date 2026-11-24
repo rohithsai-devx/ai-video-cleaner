@@ -606,7 +606,7 @@ async def test_a_missing_key_term_is_soft_and_does_not_block_approve(
                 issue_id="k1",
                 where="b2",
                 span=(18.0, 41.5),
-                problem="The narration drops PDF, which the speaker said here.",
+                problem="The narration drops PDF, which the speaker said or the screen shows here.",
                 source="check",
                 check="key_terms_kept",
             )

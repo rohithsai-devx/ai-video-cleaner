@@ -188,7 +188,6 @@ export function ReviewScreen({ id }: { id: string }) {
   const outputDuration = proposal ? outputLength(entries) : 0;
   const duration = video.data?.duration_s ?? outputDuration;
   const flagged = proposal ? failedProposalChecks(proposal) : [];
-  const flaggedIds = flaggedRefIds(flagged);
   const playerSrc = video.data?.original_url ?? null;
   const runKey = $api.queryOptions("get", "/runs/{run_id}", params).queryKey;
   const fixJob = useFixJob({
@@ -259,6 +258,11 @@ export function ReviewScreen({ id }: { id: string }) {
     (draftJson !== checkedJson || draftPlan.isFetching || draftPlan.isPlaceholderData);
   const draftCheckFailed = dirty && !checkingDraft && draftPlan.isError;
   const plan = (dirty ? draftPlan.data?.units : null) ?? preview?.units;
+  // What will actually render: the fitted units (narration sets the length under AI voice, so a
+  // line longer than its picture stretches it). The plan-only estimate is the fallback.
+  const renderedDuration = plan
+    ? plan.reduce((sum, unit) => sum + unit.seconds, 0)
+    : outputDuration;
   const changedBlocks = proposal
     ? proposal.script.blocks
         .filter(
@@ -285,11 +289,21 @@ export function ReviewScreen({ id }: { id: string }) {
   const issues = (dirty ? draftPlan.data?.issues : undefined) ?? proposal?.issues ?? [];
   const summary = needsYouSummary({ issues, spots, choices: draft.chosenFixes ?? {} });
   const blocking = summary.blocking;
+  // A script block is flagged only while a current blocking problem comes from its failed check.
+  const blockingChecks = new Set(
+    issues
+      .filter((issue) => issue.source === "check" && issue.blocking !== false)
+      .map((i) => i.check),
+  );
+  const flaggedIds = flaggedRefIds(flagged.filter((check) => blockingChecks.has(check.name)));
   const needsYou = summary.blocking + summary.questions;
-  const needsYouLabel =
-    needsYou > 0
+  const needsYouLabel = fixing
+    ? "Fixing…"
+    : needsYou > 0
       ? `${summary.blocking} to fix · ${summary.questions} to answer`
-      : "Ready to render";
+      : dirty
+        ? "Save to render"
+        : "Ready to render";
   const dismissed =
     dismissals && dismissals.version === proposal?.version ? dismissals.ids : NO_DISMISSALS;
   const tracks = buildReviewTracks({
@@ -333,6 +347,7 @@ export function ReviewScreen({ id }: { id: string }) {
     activeTab,
     targets: followTargets,
     panelRef,
+    seekKey: seekTo,
   });
   const playbackContext = getPlaybackContext(playhead, chapters, followTargets, segments);
   const scriptStartTimes = Object.fromEntries(
@@ -669,10 +684,12 @@ export function ReviewScreen({ id }: { id: string }) {
         />
         {proposal && (
           <span className="font-mono text-sm tabular-nums text-ink-2">
-            {formatClock(duration)} → {formatClock(outputDuration)}
+            {formatClock(duration)} → {formatClock(renderedDuration)}
           </span>
         )}
-        <Badge tone={needsYou > 0 ? "warning" : "success"}>{needsYouLabel}</Badge>
+        <Badge tone={fixing ? "neutral" : needsYou > 0 ? "warning" : dirty ? "neutral" : "success"}>
+          {needsYouLabel}
+        </Badge>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {(editable || fixing) && (
             <>
@@ -824,7 +841,7 @@ export function ReviewScreen({ id }: { id: string }) {
 
           <section
             ref={panelRef}
-            className="min-w-0 rounded-2xl border border-line bg-surface p-4 lg:col-start-1 lg:row-start-1"
+            className="min-w-0 rounded-2xl lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto border border-line bg-surface p-4 lg:col-start-1 lg:row-start-1"
           >
             <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-sunken px-3 py-2 text-sm">
               <span className="font-medium">Now</span>

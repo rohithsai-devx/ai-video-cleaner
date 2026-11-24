@@ -261,7 +261,8 @@ def key_terms_kept(
                     "key_terms_kept",
                     block.block_id,
                     block.source_span,
-                    f"The narration drops {', '.join(missing)}, which the speaker said here.",
+                    f"The narration drops {', '.join(missing)}, "
+                    "which the speaker said or the screen shows here.",
                     evidence=spoken[:200],
                     fix=f"Keep {', '.join(missing)} in this part.",
                 )

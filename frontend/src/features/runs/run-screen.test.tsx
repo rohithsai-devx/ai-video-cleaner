@@ -78,6 +78,14 @@ describe("RunScreen retry", () => {
     mocks.videoEstimate = null;
   });
 
+  it("F9: the breadcrumb title links to the video page", () => {
+    render(<RunScreen id="retry-test" />);
+    expect(screen.getByRole("link", { name: "A new project" })).toHaveAttribute(
+      "href",
+      "/videos/video-test",
+    );
+  });
+
   it("shows Try again only when the failure is retryable", () => {
     const { rerender } = render(<RunScreen id="retry-test" />);
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();

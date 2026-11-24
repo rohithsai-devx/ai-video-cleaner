@@ -99,6 +99,7 @@ vi.mock("@/ui/media-player", () => ({
     mode: string;
     seekTo?: { time: number };
     onTime?: (time: number) => void;
+    timeHint?: string;
   }) => (
     <div
       data-testid="done-player"
@@ -106,6 +107,7 @@ vi.mock("@/ui/media-player", () => ({
       data-duration={props.duration}
       data-mode={props.mode}
       data-seek={props.seekTo?.time ?? "unset"}
+      data-hint={props.timeHint ?? "original"}
     >
       <button onClick={() => props.onTime?.(60)}>Move player to one minute</button>
     </div>
@@ -214,6 +216,26 @@ describe("DoneScreen", () => {
       visibility: "link",
       expires_at: null,
     });
+  });
+
+  it("F6: the player caption follows the selected version", () => {
+    renderDoneScreen();
+    expect(screen.getByTestId("done-player")).toHaveAttribute("data-hint", "of the cleaned video");
+    fireEvent.click(screen.getAllByRole("button", { name: "Play this version" })[1]);
+    expect(screen.getByTestId("done-player")).toHaveAttribute("data-hint", "original");
+  });
+
+  it("F7: the cleaned summary names only non-zero stats, or the narration when all are zero", () => {
+    const full = renderDoneScreen();
+    expect(
+      screen.getByText("Cleaned version: pauses and retakes are gone, slow parts play faster."),
+    ).toBeInTheDocument();
+    full.unmount();
+    const changes = mock.proposal.data.changes;
+    mock.proposal.data.changes = [];
+    renderDoneScreen();
+    expect(screen.getByText("Narration rewritten; the picture follows it.")).toBeInTheDocument();
+    mock.proposal.data.changes = changes;
   });
 
   it("switches between files at the matching source position", () => {

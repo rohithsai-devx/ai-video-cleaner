@@ -168,6 +168,7 @@ export function DoneScreen({
               badge={version === "cleaned" ? cleanedBadge : "Original recording · your voice"}
               onTime={onTime}
               seekTo={pendingSeek}
+              timeHint={version === "cleaned" ? "of the cleaned video" : undefined}
             />
           ) : (
             <div className="flex aspect-video items-center justify-center rounded-3xl bg-player text-sm text-white/70">
@@ -177,7 +178,7 @@ export function DoneScreen({
 
           <p className="m-0 text-sm leading-normal text-muted">
             {version === "cleaned"
-              ? "Cleaned version: pauses and retakes are gone, slow parts play faster."
+              ? cleanedLine(pauseCount, retakeCount, speedCount)
               : "The full recording with your own voice, exactly as recorded."}
           </p>
 
@@ -324,4 +325,16 @@ function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null) return "";
   const roundedSeconds = Math.max(0, Math.round(seconds));
   return `${Math.floor(roundedSeconds / 60)}:${String(roundedSeconds % 60).padStart(2, "0")}`;
+}
+
+/** The cleaned caption names only what the stats show; with none, the narration did the work. */
+function cleanedLine(pauses: number, retakes: number, waits: number): string {
+  const gone = [pauses > 0 ? "pauses" : "", retakes > 0 ? "retakes" : ""].filter(Boolean);
+  const parts = [
+    gone.length > 0 ? `${gone.join(" and ")} are gone` : "",
+    waits > 0 ? "slow parts play faster" : "",
+  ].filter(Boolean);
+  return parts.length > 0
+    ? `Cleaned version: ${parts.join(", ")}.`
+    : "Narration rewritten; the picture follows it.";
 }

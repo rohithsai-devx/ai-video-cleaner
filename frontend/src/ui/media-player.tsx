@@ -33,6 +33,8 @@ export type PlayerProps = {
    * instead of skipping removed spans; Full recording ignores it.
    */
   plan?: WalkInputUnit[];
+  /** Overrides the words after the clock, for a file that is not the original recording. */
+  timeHint?: string;
 };
 
 export type PlayerVoice = WalkVoice;
@@ -91,6 +93,7 @@ export function MediaPlayer({
   seekTo,
   voice,
   plan,
+  timeHint,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -340,11 +343,13 @@ export function MediaPlayer({
     syncAudio(audio, sourceCue(voice, video.currentTime, video.playbackRate), playing);
   }, [voice, playing, walk]);
 
-  const hint = walk
-    ? "of the cleaned video"
-    : isCleanedPreview
-      ? "of the cleaned video · skips removed parts"
-      : "of your original recording";
+  const hint =
+    timeHint ??
+    (walk
+      ? "of the cleaned video"
+      : isCleanedPreview
+        ? "of the cleaned video · skips removed parts"
+        : "of your original recording");
 
   return (
     <section aria-label="Video preview" className="flex flex-col gap-3">

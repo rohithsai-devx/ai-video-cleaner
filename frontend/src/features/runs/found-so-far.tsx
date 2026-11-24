@@ -60,7 +60,7 @@ export function readySummary(
     ? summary.blocking + summary.questions
     : proposal.spots.filter((spot) => !spot.chosen_fix_id).length;
   const ready = `${applied} ${applied === 1 ? "change" : "changes"} ready.`;
-  if (needYou === 0) return `${ready} All are applied already.`;
+  if (needYou === 0) return `${ready} ${applied === 1 ? "It is" : "All are"} applied already.`;
   return `${ready} ${needYou} ${needYou === 1 ? "needs" : "need"} your call.`;
 }
 

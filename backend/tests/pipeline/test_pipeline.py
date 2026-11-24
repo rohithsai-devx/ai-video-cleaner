@@ -7,6 +7,7 @@ Engines are FixtureEngines. Raw objects are seeded with ``storage.put``; outputs
 import asyncio
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
@@ -322,6 +323,31 @@ async def test_old_attempt_task_is_a_noop(
     finally:
         await relay_conn.close()
     assert before == after
+
+
+async def test_handled_stage_logs_start_and_end(
+    api: httpx.AsyncClient, storage: GcsStorage, worker_pool: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each stage leaves one INFO line at start and one at end with run, queue, stage and elapsed."""
+    uid = await _signup(api)
+    run_id, _, ws = await _start_run(uid, "review", storage)
+    pre = Task(
+        task_id=db.task_id(run_id, "pre-cpu", 1),
+        queue="pre-cpu",
+        run_id=run_id,
+        workspace_id=ws,
+        attempt=1,
+    )
+    with caplog.at_level(logging.INFO, logger="app.pipeline.stages"):
+        await stages.handle(pre, FixtureEngines(storage), storage)
+    lines = [r.getMessage() for r in caplog.records if r.name == "app.pipeline.stages"]
+    assert f"stage start run={run_id} queue=pre-cpu stage=pre-cpu attempt=1" in lines
+    end = [
+        line
+        for line in lines
+        if line.startswith(f"stage end run={run_id} queue=pre-cpu stage=pre-cpu elapsed=")
+    ]
+    assert len(end) == 1 and end[0].endswith("s")
 
 
 async def test_duplicate_delivery_is_a_no_op(

@@ -68,7 +68,7 @@ export function ScriptPanel({
                   {flagged ? <FlaggedTag /> : null}
                 </span>
                 <span>
-                  {block.est_dur.toFixed(1)} s, target {block.target_min} to {block.target_max} s
+                  {block.est_dur.toFixed(1)} s
                 </span>
               </label>
               <textarea

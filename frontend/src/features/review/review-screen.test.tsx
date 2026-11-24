@@ -175,7 +175,7 @@ describe("review voice updates", () => {
     renderReview();
     expect(screen.getByRole("button", { name: "Render video" })).toBeDisabled();
     expect(
-      screen.getByText("1 problem blocks rendering. Fix them from the cards under Needs you."),
+      screen.getByText("1 problem blocks rendering. Fix it from the cards under Needs you."),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /^Script$/ }));
     fireEvent.change(screen.getByRole("textbox", { name: /Script block 1/ }), {
@@ -183,8 +183,15 @@ describe("review voice updates", () => {
     });
     expect(screen.getByText("Save your edits to render this version.")).toBeInTheDocument();
     expect(
-      screen.queryByText("1 problem blocks rendering. Fix them from the cards under Needs you."),
+      screen.queryByText("1 problem blocks rendering. Fix it from the cards under Needs you."),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the length that will render, which AI narration can stretch past the cut plan", () => {
+    // The plan keeps 10 s of picture, but the fitted units run 14 s because the narration is longer.
+    mock.view.preview!.units = [{ ...mock.view.preview!.units[0], seconds: 14 }];
+    renderReview();
+    expect(screen.getByText(/→ 0:14/)).toBeInTheDocument();
   });
 
   it("explains the Fix with AI gate on a dirty draft", () => {
@@ -402,6 +409,59 @@ describe("review fix job", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save edits" }));
     expect(await screen.findByText("Saved as version 3.")).toBeInTheDocument();
     expect(screen.queryByText(/Fixed by AI/)).not.toBeInTheDocument();
+  });
+
+  it("F1: never scrolls the window on load or when a new version lands", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    renderReview();
+    editScript("My own line");
+    fireEvent.click(screen.getByRole("button", { name: "Save edits" }));
+    expect(await screen.findByText("Saved as version 2.")).toBeInTheDocument();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    scrollTo.mockRestore();
+  });
+
+  it("F2: the header badge says Fixing… while fixing and Save to render while dirty", () => {
+    mock.view.spots = [];
+    const { unmount } = renderReview();
+    expect(screen.getByText("Ready to render")).toBeInTheDocument();
+    editScript("My own line");
+    expect(screen.getByText("Save to render")).toBeInTheDocument();
+    unmount();
+    mock.run.status = "fixing";
+    renderReview();
+    expect(screen.getByText("Fixing…")).toBeInTheDocument();
+    expect(screen.queryByText("Ready to render")).not.toBeInTheDocument();
+  });
+
+  it("F3: the Script tab shows measured seconds and flags a block only for a blocking issue", () => {
+    const blockId = mock.view.proposal.script.blocks[0]!.block_id;
+    mock.view.proposal.checks = [
+      {
+        name: "length_fit",
+        passed: false,
+        ref_id: blockId,
+        issues: [],
+        message: "",
+        target: "script_writer",
+      },
+    ];
+    const { unmount } = renderReview();
+    fireEvent.click(screen.getByRole("tab", { name: /^Script$/ }));
+    expect(screen.queryByText("Flagged")).not.toBeInTheDocument();
+    expect(screen.queryByText(/target/)).not.toBeInTheDocument();
+    unmount();
+    mock.view.proposal.issues = [checkIssue()];
+    renderReview();
+    fireEvent.click(screen.getByRole("tab", { name: /^Script$/ }));
+    expect(screen.getByText("Flagged")).toBeInTheDocument();
   });
 
   it("B1-5: typing keeps the last checked cards until the debounced check returns", async () => {

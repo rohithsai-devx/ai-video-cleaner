@@ -207,7 +207,8 @@ export function fixChanges(
       .filter(([key]) => !was.has(key))
       .map(([key, src]) => ({ id: `cut-${key}`, label: `Cut ${span(src)}`, time: src[0]! })),
     ...[...was]
-      .filter(([key]) => !now.has(key))
+      // A zero-length span ("Kept 0:15–0:15") is not a change anyone can see.
+      .filter(([key, src]) => !now.has(key) && src[1]! - src[0]! >= 0.1)
       .map(([key, src]) => ({ id: `kept-${key}`, label: `Kept ${span(src)}`, time: src[0]! })),
     ...after.script.blocks
       .filter((block) => oldText.get(block.block_id) !== block.text)

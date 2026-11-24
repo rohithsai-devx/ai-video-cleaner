@@ -93,6 +93,12 @@ describe("readySummary", () => {
         spots: [],
         needs_you_summary: { blocking: 0, questions: 0, suggestions: 2 },
       }),
-    ).toBe("1 change ready. All are applied already.");
+    ).toBe("1 change ready. It is applied already.");
+  });
+
+  it("F5: says All are applied for more than one change", () => {
+    expect(readySummary({ changes: [{ kind: "cut" }, { kind: "cut" }], spots: [] })).toBe(
+      "2 changes ready. All are applied already.",
+    );
   });
 });

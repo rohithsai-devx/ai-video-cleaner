@@ -124,7 +124,8 @@ export function renderBlockedReason({
   if (rendering) return "Rendering is starting. Editing waits until it finishes.";
   if (fixing) return "Fix with AI is running. Rendering waits until the fix lands.";
   if (dirty) return "Save your edits to render this version.";
-  if (blocking > 0) return `${blockingMessage(blocking)}. Fix them from the cards under Needs you.`;
+  if (blocking > 0)
+    return `${blockingMessage(blocking)}. Fix ${blocking === 1 ? "it" : "them"} from the cards under Needs you.`;
   return null;
 }
 

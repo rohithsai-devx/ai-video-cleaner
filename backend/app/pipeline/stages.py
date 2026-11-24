@@ -21,6 +21,7 @@ the run is auto and the proposal was accepted, otherwise awaiting_review), post-
 
 import dataclasses
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -77,6 +78,22 @@ class Task:
 
 async def handle(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]:
     """Run one stage and return the events to publish after the last commit."""
+    stage = task.stage or task.queue
+    log.info("stage start run=%s queue=%s stage=%s attempt=%s", task.run_id, task.queue, stage, task.attempt)
+    started = time.monotonic()
+    try:
+        return await _dispatch(task, engines, storage)
+    finally:
+        log.info(
+            "stage end run=%s queue=%s stage=%s elapsed=%.2fs",
+            task.run_id,
+            task.queue,
+            stage,
+            time.monotonic() - started,
+        )
+
+
+async def _dispatch(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]:
     try:
         if task.queue == "pre-cpu":
             return await _preprocess(task, engines)
@@ -339,6 +356,7 @@ async def _set_last_fix(
     }
     if version is not None:
         last_fix["version"] = version
+    log.info("fix outcome run=%s status=%s base_version=%s version=%s", run.id, status, base_version, version)
     await conn.execute("update runs set last_fix = %s where id = %s", (Jsonb(last_fix), run.id))
 
 

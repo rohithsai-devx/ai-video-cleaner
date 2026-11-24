@@ -131,7 +131,16 @@ export function RunScreen({ id }: { id: string }) {
           Library
         </Link>
         <span className="text-line-strong">/</span>
-        <span className="truncate text-sm font-medium">{video.data?.title ?? ""}</span>
+        {run?.video_id ? (
+          <Link
+            href={`/videos/${run.video_id}`}
+            className="truncate text-sm font-medium text-ink no-underline hover:underline"
+          >
+            {video.data?.title ?? ""}
+          </Link>
+        ) : (
+          <span className="truncate text-sm font-medium">{video.data?.title ?? ""}</span>
+        )}
         <span className="text-line-strong">/</span>
         <span className="text-sm text-muted">Cleaning</span>
       </header>

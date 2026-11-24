@@ -9,9 +9,17 @@ const targets: FollowTarget[] = [
   { id: "script-line-1", tab: "script", start: 30, end: 40 },
 ];
 
-function FollowHarness({ playhead, activeTab }: { playhead: number; activeTab: string }) {
+function FollowHarness({
+  playhead,
+  activeTab,
+  seekKey,
+}: {
+  playhead: number;
+  activeTab: string;
+  seekKey?: unknown;
+}) {
   const panelRef = useRef<HTMLDivElement>(null);
-  const activeId = usePlaybackFollow({ playhead, activeTab, targets, panelRef });
+  const activeId = usePlaybackFollow({ playhead, activeTab, targets, panelRef, seekKey });
   return (
     <div ref={panelRef}>
       <article data-follow-id="change-cut-1">AI change</article>
@@ -57,18 +65,31 @@ describe("usePlaybackFollow", () => {
     expect(screen.getByText("script-line-1")).toBeInTheDocument();
   });
 
-  it("scrolls the active row to nearest using auto under reduced motion", () => {
+  it("scrolls only the panel, only on an explicit seek, using auto under reduced motion", () => {
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: vi.fn().mockReturnValue({ matches: true }),
     });
-    const scrollIntoView = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    const windowScroll = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    const panelScroll = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", {
       configurable: true,
-      value: scrollIntoView,
+      value: panelScroll,
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const row = this.dataset.followId === "script-line-1";
+      return { top: row ? 500 : 0, bottom: row ? 540 : 300 } as DOMRect;
     });
 
-    render(<FollowHarness playhead={35} activeTab="script" />);
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", behavior: "auto" });
+    const { rerender } = render(<FollowHarness playhead={35} activeTab="script" />);
+    rerender(<FollowHarness playhead={36} activeTab="script" />);
+    expect(panelScroll).not.toHaveBeenCalled();
+
+    rerender(<FollowHarness playhead={35} activeTab="script" seekKey={{ time: 35 }} />);
+    expect(panelScroll).toHaveBeenCalledWith({ top: 240, behavior: "auto" });
+    expect(windowScroll).not.toHaveBeenCalled();
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
   });
 });
