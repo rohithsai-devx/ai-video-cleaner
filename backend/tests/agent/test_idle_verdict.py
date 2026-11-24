@@ -136,3 +136,11 @@ def test_p3_an_idle_active_segment_needs_no_narration() -> None:
     other = Segment(seg_id="s1", start=4.0, end=8.0, frame_ids=[], active=True)
     result = coverage_order(Script(blocks=[block]), [seg, other], seg_contexts=[_ctx("s0", idle=True)])
     assert result.passed
+
+
+def test_vlm_prompt_treats_waiting_as_idle() -> None:
+    """P1: waiting for something to appear is idle with min_dur 0, even when the label names the step."""
+    from app.agent.prompts import VLM_CONTEXT
+
+    assert "Waiting for a window" in VLM_CONTEXT
+    assert "idle true and min_dur 0" in VLM_CONTEXT

@@ -76,6 +76,8 @@ class CaseInput:
     clip_seconds: Mapping[str, float] | None = None
     words: Sequence[Word] = ()
     checks: Sequence[CheckResult] = ()
+    # Names of the checks in final state.checks that have passed=false (report only).
+    failed_checks: Sequence[str] = ()
     notes: str = ""
     transcript: str = ""
     attempts_log: Mapping[str, Sequence[Any]] = field(default_factory=dict)
@@ -90,9 +92,17 @@ class CaseInput:
 
 @dataclass(frozen=True)
 class GateResult:
+    """``passed`` is None when the gate is n/a: neither a pass nor a fail, and left out of pass rates."""
+
     name: str
-    passed: bool
+    passed: bool | None
     detail: dict[str, Any]
+
+    @property
+    def status(self) -> str:
+        if self.passed is None:
+            return "n/a"
+        return "pass" if self.passed else "fail"
 
 
 @dataclass(frozen=True)
@@ -129,17 +139,19 @@ def evaluate(case: CaseInput) -> CaseGates:
     """Run every code gate. The pass bit is the first failure, not a quality score."""
     measured = measure_output(case.output)
     texts = case.texts
-    gates = (
-        _delivery(measured, case.clip_s),
-        freeze_gate(case.units),
-        _dead_air(measured),
-        _loudness(measured),
-        repeated_phrase_gate(texts, case.voice),
-        must_go_gate(case.units, case.must_go, case.fps),
-        must_keep_gate(case.units, case.must_keep, case.fps),
-        must_say_gate(case.must_say, case.voice, texts, case.words, case.units),
+    gates = _cut_gates_n_a_when_must_keep_fails(
+        (
+            _delivery(measured, case.clip_s),
+            freeze_gate(case.units),
+            _dead_air(measured),
+            _loudness(measured),
+            repeated_phrase_gate(texts, case.voice),
+            must_go_gate(case.units, case.must_go, case.fps),
+            must_keep_gate(case.units, case.must_keep, case.fps),
+            must_say_gate(case.must_say, case.voice, texts, case.words, case.units),
+        )
     )
-    first = next((gate.name for gate in gates if not gate.passed), None)
+    first = next((gate.name for gate in gates if gate.passed is False), None)
     duration = measured.probe.duration_s
     return CaseGates(
         passed=first is None,
@@ -150,6 +162,22 @@ def evaluate(case: CaseInput) -> CaseGates:
         raw_s=case.clip_s,
         longest_freeze_s=longest_freeze_s(case.units),
         freezedetect_s=measured.freezedetect_s,
+    )
+
+
+# Gates that judge the cut itself. When must_keep fails, the cut has dropped what must stay, so these
+# verdicts on it say little, and reporting them as failures would hide the real one.
+_CUT_GATES: frozenset[str] = frozenset({"freeze", "repeated_phrase", "must_go"})
+
+
+def _cut_gates_n_a_when_must_keep_fails(gates: tuple[GateResult, ...]) -> tuple[GateResult, ...]:
+    if not any(gate.name == "must_keep" and gate.passed is False for gate in gates):
+        return gates
+    return tuple(
+        GateResult(gate.name, None, {**gate.detail, "reason": "must_keep failed"})
+        if gate.name in _CUT_GATES
+        else gate
+        for gate in gates
     )
 
 

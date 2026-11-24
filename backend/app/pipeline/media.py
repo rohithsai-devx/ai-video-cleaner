@@ -380,7 +380,11 @@ def _frame_filter() -> str:
 _SOURCE = "source"
 OUT_SAMPLE_RATE = 48000  # rendered audio: 48 kHz mono
 WAV_SAMPLE_RATE = 16000  # transcription input, unchanged
-_LOUDNESS = f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample={OUT_SAMPLE_RATE}"
+# Single-pass loudnorm overshoots its TP target and the AAC encode adds more; on real renders the
+# output peaked at -0.9..+0.3 dBTP. A sample-peak limiter at about -3 dBFS, run at loudnorm's 192 kHz
+# output (so inter-sample peaks are seen), keeps the encoded true peak under -1 dBTP.
+# level=false stops alimiter from auto-boosting its output.
+_LOUDNESS = f"loudnorm=I=-16:TP=-1.5:LRA=11,alimiter=limit=0.708:level=false,aresample={OUT_SAMPLE_RATE}"
 
 
 def _graph(units: Sequence[Unit], audio_index: Mapping[str, int], fps: float) -> str:

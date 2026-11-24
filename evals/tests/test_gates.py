@@ -7,6 +7,7 @@ import types
 from pathlib import Path
 
 import pytest
+from metrics import gates as gates_module
 from metrics import quality as quality_module
 from metrics import report as report_module
 from metrics.cost import ProviderCall, price_calls
@@ -96,13 +97,14 @@ def test_later_gates_still_run_when_delivery_fails() -> None:
     assert verdict.first_failed == "delivery"
     assert verdict.would_block is True
     passed = {gate.name: gate.passed for gate in verdict.gates}
-    assert passed["freeze"] is False
+    # must_keep fails here, so the cut-reading gates are n/a (None), not failures.
+    assert passed["freeze"] is None
     assert passed["dead_air"] is False
     assert passed["loudness"] is False
-    assert passed["must_go"] is False
+    assert passed["must_go"] is None
     assert passed["must_keep"] is False
     assert passed["must_say"] is False
-    assert passed["repeated_phrase"] is True
+    assert passed["repeated_phrase"] is None
 
 
 def test_repeated_phrase_catches_a_shared_line_and_skips_original_voice() -> None:
@@ -244,6 +246,31 @@ def test_baseline_deltas_are_printed_and_the_baseline_file_is_kept(
     with pytest.raises(ValueError, match="baseline.json"):
         write_report([], baseline, judge=lambda _item: (0.0, 0.0, 0.0))
     assert baseline.read_bytes() == before
+
+
+def test_failed_must_keep_makes_cut_gates_n_a_and_a_freeze_alone_still_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probe = gates_module._Probe(has_video=True, has_audio=True, duration_s=10.0, error=None)
+    clean = gates_module._Measured(
+        probe=probe,
+        longest_silence_s=0.0,
+        integrated_lufs=-16.0,
+        true_peak_dbtp=-2.0,
+        freezedetect_s=0.0,
+        error=None,
+    )
+    monkeypatch.setattr(gates_module, "measure_output", lambda _path: clean)
+    held = [Unit(pieces=[Piece(src=(0.0, 2.0), freeze_s=1.5)], audio="clip", block_id="b1")]
+    keep_missed = evaluate(CaseInput(case_id="c", clip_s=10.0, units=held, must_keep=[(5.0, 9.0)]))
+    statuses = {gate.name: gate.status for gate in keep_missed.gates}
+    assert statuses["freeze"] == "n/a"
+    assert statuses["must_keep"] == "fail"
+    assert keep_missed.passed is False
+    assert keep_missed.first_failed == "must_keep"
+    freeze_only = evaluate(CaseInput(case_id="c", clip_s=10.0, units=held))
+    assert {gate.name: gate.status for gate in freeze_only.gates}["freeze"] == "fail"
+    assert freeze_only.first_failed == "freeze"
 
 
 def _audible_case(case_id: str, media: Path, *, freeze_s: float = 0.0) -> CaseInput:

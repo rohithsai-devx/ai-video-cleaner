@@ -27,9 +27,19 @@ def write_report(
     judge: Judge | None = None,
 ) -> dict[str, Any]:
     """Write JSON and a markdown twin. Prints deltas when ``baseline.json`` sits beside ``dest``."""
+    return write_repeated_report([cases], dest, judge=judge)
+
+
+def write_repeated_report(
+    runs: Sequence[Sequence[CaseInput]],
+    dest: Path,
+    *,
+    judge: Judge | None = None,
+) -> dict[str, Any]:
+    """Write one report over N runs of the same set. Gate pass rates become mean/min/max across runs."""
     if dest.name.casefold() == "baseline.json":
         raise ValueError("refusing to overwrite baseline.json")
-    body = build_report(cases, judge=judge)
+    body = build_repeated_report(runs, judge=judge)
     baseline_path = dest.parent / "baseline.json"
     deltas = _deltas(body, _read_json(baseline_path)) if baseline_path.is_file() else None
     if deltas is not None:
@@ -42,8 +52,48 @@ def write_report(
 
 
 def build_report(cases: Sequence[CaseInput], *, judge: Judge | None = None) -> dict[str, Any]:
-    records = [_case_record(case, judge) for case in cases]
-    return {"cases": records, "aggregate": _aggregate(records)}
+    return build_repeated_report([cases], judge=judge)
+
+
+def build_repeated_report(
+    runs: Sequence[Sequence[CaseInput]], *, judge: Judge | None = None
+) -> dict[str, Any]:
+    if not runs:
+        raise ValueError("at least one run is required")
+    per_run = [
+        [{**_case_record(case, judge), "repeat": index} for case in run]
+        for index, run in enumerate(runs, start=1)
+    ]
+    records = [record for run in per_run for record in run]
+    aggregate = _aggregate(records)
+    aggregate.update(_repeat_rates(per_run))
+    return {"cases": records, "aggregate": aggregate}
+
+
+def _repeat_rates(per_run: Sequence[Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
+    """Each gate's pass rate per run, then mean/min/max across runs. ``pass_rate`` becomes the mean."""
+    rates = [_pass_rates(run, CODE_GATES) for run in per_run]
+    spread = {name: _spread([rate[name] for rate in rates]) for name in CODE_GATES}
+    # Counts and sums are per run, so a 3-run report compares with a 1-run baseline.
+    singles = [_aggregate(run) for run in per_run]
+    per_run_mean = {
+        name: _mean([float(single[name]) for single in singles])
+        for name in ("auto_rendered", "total_rounds", "usd")
+    }
+    return {
+        "repeats": len(per_run),
+        "pass_rate": {name: row["mean"] for name, row in spread.items()},
+        "pass_rate_repeats": spread,
+        **per_run_mean,
+        "all_gates_passed": _spread([float(sum(bool(r["passed"]) for r in run)) for run in per_run]),
+    }
+
+
+def _spread(values: Sequence[float | None]) -> dict[str, float | None]:
+    present = [value for value in values if value is not None]
+    if not present:
+        return {"mean": None, "min": None, "max": None}
+    return {"mean": _mean(present), "min": min(present), "max": max(present)}
 
 
 def _case_record(case: CaseInput, judge: Judge | None) -> dict[str, Any]:
@@ -61,6 +111,7 @@ def _case_record(case: CaseInput, judge: Judge | None) -> dict[str, Any]:
         "passed": verdict.passed,
         "first_failed": verdict.first_failed,
         "would_block": verdict.would_block,
+        "failed_checks": list(case.failed_checks),
         "output_s": output_s,
         "raw_s": raw_s,
         "output_over_raw": ratio,
@@ -133,11 +184,13 @@ def _aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def _pass_rates(records: Sequence[Mapping[str, Any]], names: Sequence[str]) -> dict[str, float | None]:
-    count = len(records)
-    return {
-        name: sum(1 for record in records if _gate_passed(record, name)) / count if count else None
-        for name in names
-    }
+    """Pass rate per gate over the records where it applies. An n/a gate is left out of the denominator."""
+    rates: dict[str, float | None] = {}
+    for name in names:
+        applied = [record for record in records if _gate_status(record, name) != "n/a"]
+        passed = sum(1 for record in applied if _gate_status(record, name) == "pass")
+        rates[name] = passed / len(applied) if applied else None
+    return rates
 
 
 def _quality_mean(records: Sequence[Mapping[str, Any]], name: str) -> float | None:
@@ -174,15 +227,19 @@ def _worst_row(record: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _gate_passed(record: Mapping[str, Any], name: str) -> bool:
+def _gate_status(record: Mapping[str, Any], name: str) -> str:
     if name == "delivery":
-        return bool(record["delivery"]["passed"])
+        return str(record["delivery"]["status"])
     group = "guards" if name in _GUARD_NAMES else "must_haves"
-    return bool(record[group][name]["passed"])
+    return str(record[group][name]["status"])
+
+
+def _gate_passed(record: Mapping[str, Any], name: str) -> bool:
+    return _gate_status(record, name) == "pass"
 
 
 def _public(gate: GateResult) -> dict[str, Any]:
-    return {"passed": gate.passed, "detail": gate.detail}
+    return {"passed": gate.passed, "status": gate.status, "detail": gate.detail}
 
 
 def _mean(values: Sequence[float]) -> float | None:
@@ -256,9 +313,15 @@ def _markdown(body: Mapping[str, Any]) -> str:
             ]
         )
     lines.extend(["| Gate | Pass rate (all) | Pass rate (auto-rendered) |", "| --- | --- | --- |"])
+    repeats = int(aggregate.get("repeats", 1))
+    spread = aggregate.get("pass_rate_repeats") or {}
     for name, rate in aggregate["pass_rate"].items():
         auto = _fmt(auto_rates[name]) if name in auto_rates else "-"
-        lines.append(f"| {name} | {_fmt(rate)} | {auto} |")
+        row = spread.get(name) or {}
+        cell = _fmt(rate)
+        if repeats > 1 and row.get("mean") is not None:
+            cell = f"{_fmt(row['mean'])} (min {_fmt(row['min'])}, max {_fmt(row['max'])}; {repeats} runs)"
+        lines.append(f"| {name} | {cell} | {auto} |")
     lines.extend(
         [
             "",
@@ -281,6 +344,7 @@ def _markdown(body: Mapping[str, Any]) -> str:
         lines.append(f"- passed: {str(record['passed']).lower()}")
         lines.append(f"- first failed gate: {record['first_failed'] or 'none'}")
         lines.append(f"- would_block: {str(record['would_block']).lower()}")
+        lines.append(f"- failed checks: {', '.join(record['failed_checks']) or 'none'}")
         output = _fmt(record["output_s"])
         raw = _fmt(record["raw_s"])
         lines.append(f"- output/raw: {output}/{raw} = {_fmt(record['output_over_raw'])}")
@@ -297,9 +361,7 @@ def _markdown(body: Mapping[str, Any]) -> str:
         else:
             scored = ", ".join(f"{name} {_fmt(case_quality[name])}" for name in _QUALITY_NAMES)
             lines.append(f"- quality: {scored}")
-        gate_bits = ", ".join(
-            f"{name} {'pass' if _gate_passed(record, name) else 'fail'}" for name in CODE_GATES
-        )
+        gate_bits = ", ".join(f"{name} {_gate_status(record, name)}" for name in CODE_GATES)
         lines.append(f"- gates: {gate_bits}")
     lines.append("")
     return "\n".join(lines)

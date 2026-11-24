@@ -6,6 +6,7 @@ Usage (from ``backend/``)::
     uv run python ../evals/run_eval.py --limit 2 --out ../evals/reports/smoke.json
     uv run python ../evals/run_eval.py --cases figma-042-480,notion-007-0
     uv run python ../evals/run_eval.py --fresh            # ignore the preprocess cache
+    uv run python ../evals/run_eval.py --repeat 3         # run the set 3 times; rates as mean/min/max
 
 Each case goes through ``harness.run.run_case`` (real providers), then the code gates and
 the GEval quality scores. ``--dry-run`` calls nothing.
@@ -13,6 +14,8 @@ the GEval quality scores. ``--dry-run`` calls nothing.
 
 import argparse
 import asyncio
+import dataclasses
+import shutil
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -30,7 +33,7 @@ import yaml
 from metrics.cost import provider_calls
 from metrics.gates import CaseInput
 from metrics.quality import Judge
-from metrics.report import write_report
+from metrics.report import write_repeated_report
 from pydantic import ValidationError
 
 from app.agent.agent import is_accepted
@@ -43,7 +46,6 @@ _EVALS = Path(__file__).resolve().parent
 _TYPICAL_USD = 0.16
 _UPPER_USD = 0.40
 
-# Flags that send a finished draft to review instead of auto-rendering it (agent.py).
 Runner = Callable[..., Awaitable[Mapping[str, Any]]]
 
 
@@ -110,6 +112,9 @@ def case_input(case: Mapping[str, Any], result: Mapping[str, Any], output: Path)
         clip_seconds=state.clip_seconds if state is not None else None,
         words=state.pre.words if state is not None else [],
         checks=state.checks if state is not None else [],
+        failed_checks=(
+            [check.name for check in state.checks if not check.passed] if state is not None else []
+        ),
         notes=str(case.get("notes") or ""),
         transcript=" ".join(word.w for word in state.pre.words) if state is not None else "",
         attempts_log=state.attempts_log if state is not None else {},
@@ -187,8 +192,11 @@ def main(
     parser.add_argument("--limit", type=int, help="run only the first N cases")
     parser.add_argument("--dry-run", action="store_true", help="list cases and estimated cost; call nothing")
     parser.add_argument("--fresh", action="store_true", help="clear each case's preprocess cache first")
+    parser.add_argument("--repeat", type=int, default=1, help="run the set N times; rates as mean/min/max")
     parser.add_argument("--out", type=Path, help="report path (default evals/reports/<git-sha>.json)")
     args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
 
     only = [item.strip() for item in args.cases.split(",") if item.strip()] if args.cases else None
     cases = load_cases(evals_root, only=only, limit=args.limit)
@@ -210,13 +218,31 @@ def main(
 
         runner = run_case
     renders = renders_root if renders_root is not None else evals_root / "renders"
-    inputs = asyncio.run(
-        run_cases(cases, runner, evals_root=evals_root, renders_root=renders, fresh=args.fresh)
-    )
+    runs: list[list[CaseInput]] = []
+    for repeat in range(1, args.repeat + 1):
+        inputs = asyncio.run(
+            run_cases(cases, runner, evals_root=evals_root, renders_root=renders, fresh=args.fresh)
+        )
+        # The next repeat overwrites renders/<case>/out.mp4, and gates measure the file later.
+        runs.append(_keep_outputs(inputs, renders / "_repeats" / f"r{repeat}") if args.repeat > 1 else inputs)
     dest = args.out if args.out is not None else evals_root / "reports" / f"{git_sha()}.json"
-    body = write_report(inputs, dest, judge=judge)
+    body = write_repeated_report(runs, dest, judge=judge)
     print(f"wrote {dest} ({len(body.get('cases', []))} cases)")
     return 0
+
+
+def _keep_outputs(inputs: Sequence[CaseInput], dest: Path) -> list[CaseInput]:
+    """Copy each rendered output aside so a later repeat cannot replace what this one is scored on."""
+    kept: list[CaseInput] = []
+    for item in inputs:
+        if item.output is None or not item.output.is_file():
+            kept.append(item)
+            continue
+        target = dest / f"{item.case_id}.mp4"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(item.output, target)
+        kept.append(dataclasses.replace(item, output=target))
+    return kept
 
 
 def _state(raw: Any) -> AgentState | None:

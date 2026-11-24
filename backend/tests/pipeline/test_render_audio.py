@@ -22,7 +22,7 @@ def test_r1_graph_is_48k_and_loudnorm_then_aresample() -> None:
     graph = media._graph(units, {"source": 1, "b1": 2}, 30.0)
     assert "16000" not in graph
     assert "48000" in graph
-    assert "[aj]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]" in graph
+    assert ("[aj]loudnorm=I=-16:TP=-1.5:LRA=11,alimiter=limit=0.708:level=false,aresample=48000[a]") in graph
     assert "[v][aj]" in graph
 
 
@@ -54,6 +54,33 @@ async def test_r2_quiet_tone_renders_near_minus_16_lufs(tmp_path: Path) -> None:
         "ffprobe", "-v", "error", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", str(out)
     )
     assert "48000" in info
+
+
+# Pink noise with a 3 Hz syllable-like envelope: enough crest that single-pass loudnorm alone
+# encodes at about -1.1 dBTP (the real renders reached -0.9..+0.3), so the limiter is what passes.
+_SPEECHLIKE = (
+    "anoisesrc=color=pink:amplitude=0.3:duration=10:sample_rate=48000:seed=42,"
+    "volume='0.2+0.8*abs(sin(2*PI*3*t))':eval=frame"
+)
+
+
+@pytest.mark.skipif(_NO_FFMPEG, reason="ffmpeg is not on PATH")
+async def test_r1_true_peak_stays_at_or_below_minus_1_dbtp(tmp_path: Path) -> None:
+    wav = tmp_path / "speechlike.wav"
+    await _run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", _SPEECHLIKE, "-ac", "1", str(wav))
+    mezz = tmp_path / "mezz.mp4"
+    await _run(
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=10:d=10",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mezz),
+    )  # fmt: skip
+    out = tmp_path / "out.mp4"
+    await media._encode(mezz, {"source": wav}, [Unit([Piece((0.0, 10.0))], "source")], out, 10.0)
+    report = await _run("ffmpeg", "-nostats", "-i", str(out), "-af", "ebur128=peak=true", "-f", "null", "-")
+    integrated = float(re.findall(r"I:\s+(-?\d+\.\d+) LUFS", report)[-1])
+    true_peak = float(re.findall(r"True peak:\s+Peak:\s+(-?\d+\.\d+) dBFS", report)[-1])
+    assert integrated == pytest.approx(-16, abs=1.5)
+    # The gate is -1 dBTP; keep 0.5 dB of margin for encoder variance.
+    assert true_peak <= -1.5
 
 
 @pytest.mark.skipif(_NO_FFMPEG, reason="ffmpeg is not on PATH")

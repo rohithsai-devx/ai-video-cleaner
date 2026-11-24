@@ -173,6 +173,9 @@ Describe the segment so an editor can shorten the recording without losing what 
   that can be removed; false when every moment shows an action or result the viewer needs.
 - idle: true when nothing the viewer needs happens in the segment (waiting, loading, an idle
   cursor); false when it shows an action or a result. An idle segment gets no narration.
+  Waiting for a window, page, file, render or reply to appear is idle even when your label names
+  the step being waited on ("waits for the editor window"), and so is watching playback or an
+  animation run out. A segment that only waits gets idle true and min_dur 0.
 - min_dur: the shortest the picture can play, in seconds, and still show the step; max_dur: the
   longest it should play. 0 <= min_dur <= max_dur <= the segment length (end - start).
 - max_speed: how fast this segment can play and stay readable: 1.0 for reading or typing, up to
