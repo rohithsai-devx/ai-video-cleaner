@@ -391,6 +391,8 @@ export interface components {
              * @enum {string}
              */
             kind: "pause" | "filler" | "retake" | "cut" | "speed";
+            /** Origin */
+            origin?: ("agent" | "fix" | "edit" | "restore" | "approve") | null;
             /** Reason */
             reason: string;
             /** Span */
@@ -614,6 +616,28 @@ export interface components {
             /** Url */
             url: string;
         };
+        /**
+         * LastFix
+         * @description The outcome of the run's latest Fix with AI (runs.last_fix).
+         */
+        LastFix: {
+            /** At */
+            at?: string | null;
+            /** Base Version */
+            base_version: number;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "landed" | "failed" | "dropped";
+            /** Version */
+            version?: number | null;
+        };
         /** Me */
         Me: {
             user: components["schemas"]["MeUser"];
@@ -649,6 +673,27 @@ export interface components {
              * @enum {string}
              */
             role: "owner" | "admin" | "member";
+        };
+        /**
+         * NeedsYouSummary
+         * @description Review cards by what they ask of the viewer (needs_you.needs_you_summary).
+         */
+        NeedsYouSummary: {
+            /**
+             * Blocking
+             * @default 0
+             */
+            blocking: number;
+            /**
+             * Questions
+             * @default 0
+             */
+            questions: number;
+            /**
+             * Suggestions
+             * @default 0
+             */
+            suggestions: number;
         };
         /** Page[Video] */
         Page_Video_: {
@@ -774,6 +819,8 @@ export interface components {
              * @default []
              */
             issues: components["schemas"]["Issue"][];
+            /** Origin */
+            origin?: ("agent" | "fix" | "edit" | "restore" | "approve") | null;
             /** Run Id */
             run_id: string;
             script: components["schemas"]["Script"];
@@ -829,6 +876,7 @@ export interface components {
              * @default []
              */
             keyframes: components["schemas"]["KeyframeThumb"][];
+            needs_you_summary?: components["schemas"]["NeedsYouSummary"];
             preview?: components["schemas"]["Preview"] | null;
             proposal: components["schemas"]["Proposal"];
             /**
@@ -882,11 +930,14 @@ export interface components {
             id: string;
             /** Intent */
             intent?: string | null;
+            last_fix?: components["schemas"]["LastFix"] | null;
             /**
              * Mode
              * @enum {string}
              */
             mode: "review" | "auto";
+            /** Output Run Id */
+            output_run_id?: string | null;
             /** Stage */
             stage?: string | null;
             /** Started At */
@@ -972,6 +1023,7 @@ export interface components {
              * @default 0
              */
             needs_you: number;
+            needs_you_summary?: components["schemas"]["NeedsYouSummary"];
             /** Run Id */
             run_id: string;
             /**
@@ -1208,6 +1260,8 @@ export interface components {
             chosen_by?: ("user" | "default") | null;
             /** Chosen Fix Id */
             chosen_fix_id?: string | null;
+            /** Default Fix Id */
+            default_fix_id?: string | null;
             /** Fixes */
             fixes: components["schemas"]["Fix"][];
             /** Question */
@@ -1296,6 +1350,8 @@ export interface components {
             original_download_url?: string | null;
             /** Original Url */
             original_url?: string | null;
+            /** Output Run Id */
+            output_run_id?: string | null;
             /** Playback Url */
             playback_url?: string | null;
             /** Poster Url */

@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demo from "../../../e2e/fixtures/proposal-demo.json";
 import type { components } from "@/api/generated/schema";
+import type { RunEvent } from "@/api/events";
 
 type View = components["schemas"]["ProposalView"];
 type Poll = (query: { state: { data: View } }) => number | false;
@@ -11,6 +12,15 @@ const mock = vi.hoisted(() => ({
   poll: undefined as Poll | undefined,
   post: vi.fn(),
   put: vi.fn(),
+  run: {} as Record<string, unknown>,
+  emit: undefined as ((event: RunEvent) => void) | undefined,
+}));
+
+vi.mock("@/api/events", () => ({
+  openRunEvents: (_runId: string, handlers: { onEvent: (event: RunEvent) => void }) => {
+    mock.emit = handlers.onEvent;
+    return () => undefined;
+  },
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -29,8 +39,7 @@ vi.mock("@/api/client", () => ({
         mock.poll = options?.refetchInterval;
         return { data: mock.view, refetch: vi.fn() };
       }
-      if (path === "/runs/{run_id}")
-        return { data: { status: "awaiting_review", voice: "ai", video_id: "video-1" } };
+      if (path === "/runs/{run_id}") return { data: mock.run };
       if (path === "/videos/{video_id}")
         return { data: { title: "Review", duration_s: 372, original_url: "/recording.mp4" } };
       return { data: { voices: [] } };
@@ -85,6 +94,8 @@ describe("review voice updates", () => {
     };
     mock.post.mockReset().mockResolvedValue({ response: { ok: true } });
     mock.put.mockReset();
+    mock.run = { status: "awaiting_review", voice: "ai", video_id: "video-1" };
+    mock.emit = undefined;
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
   });
@@ -299,5 +310,159 @@ describe("review voice updates", () => {
       },
     };
     expect(mock.poll?.({ state: { data: ready } })).toBe(false);
+  });
+});
+
+function draftIssue(problem: string) {
+  return { ...checkIssue(), issue_id: `clean_only:${problem}`, problem, span: [0, 12] };
+}
+
+function atVersion(version: number) {
+  mock.view = { ...mock.view, proposal: { ...mock.view.proposal, version } };
+}
+
+function editScript(text: string) {
+  fireEvent.click(screen.getByRole("tab", { name: /^Script$/ }));
+  fireEvent.change(screen.getByRole("textbox", { name: /Script block 1/ }), {
+    target: { value: text },
+  });
+}
+
+describe("review fix job", () => {
+  beforeEach(() => {
+    mock.view = structuredClone(demo) as unknown as View;
+    mock.view.waveform_url = null;
+    mock.view.proposal.issues = [];
+    mock.post.mockReset().mockResolvedValue({ response: { ok: true, status: 200 } });
+    mock.put.mockReset().mockImplementation(async () => {
+      atVersion(mock.view.proposal.version + 1);
+      return { response: { status: 200 }, data: mock.view };
+    });
+    mock.run = { status: "awaiting_review", voice: "original", video_id: "video-1" };
+    mock.emit = undefined;
+  });
+
+  it("B1-1: lands a fix that finishes after a remount, editable, and saves on top of it", async () => {
+    mock.run.status = "fixing";
+    renderReview();
+    expect(screen.getByRole("button", { name: "Save edits" })).toBeDisabled();
+    atVersion(2);
+    mock.run = {
+      ...mock.run,
+      status: "awaiting_review",
+      last_fix: { status: "landed", base_version: 1, version: 2, message: "" },
+    };
+    act(() =>
+      mock.emit?.({
+        type: "run.proposal_ready",
+        data: { version: 2, flags: [], auto_approved: false },
+      }),
+    );
+    expect(await screen.findByText("Version 2")).toBeInTheDocument();
+    expect(await screen.findByText("Fixed by AI as version 2.")).toBeInTheDocument();
+    editScript("A line after the fix");
+    fireEvent.click(screen.getByRole("button", { name: "Save edits" }));
+    expect(await screen.findByText("Saved as version 3.")).toBeInTheDocument();
+    expect(mock.put.mock.calls[0]?.[1]).toMatchObject({ body: { base_version: 2 } });
+  });
+
+  it("B1-2: shows the server's message when the fix fails", async () => {
+    renderReview();
+    act(() =>
+      mock.emit?.({
+        type: "run.fix_failed",
+        data: { stage: "fix", message: "The AI could not shorten this line.", retryable: true },
+      }),
+    );
+    expect(
+      await screen.findByText(/could not finish: The AI could not shorten this line\./),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/try Fix with AI again/)).toBeInTheDocument();
+  });
+
+  it("B1-7: a reload with a landed fix shows Undo for that version, which restores its base", async () => {
+    atVersion(2);
+    mock.run.last_fix = { status: "landed", base_version: 1, version: 2, message: "" };
+    renderReview();
+    expect(screen.getByText("Fixed by AI as version 2.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(mock.post).toHaveBeenCalledWith(
+        "/runs/{run_id}/proposal/restore",
+        expect.objectContaining({ body: { base_version: 2, version: 1 } }),
+      ),
+    );
+  });
+
+  it("B1-4: a save after a fix removes the Undo bar", async () => {
+    atVersion(2);
+    mock.run.last_fix = { status: "landed", base_version: 1, version: 2, message: "" };
+    renderReview();
+    editScript("My own line");
+    fireEvent.click(screen.getByRole("button", { name: "Save edits" }));
+    expect(await screen.findByText("Saved as version 3.")).toBeInTheDocument();
+    expect(screen.queryByText(/Fixed by AI/)).not.toBeInTheDocument();
+  });
+
+  it("B1-5: typing keeps the last checked cards until the debounced check returns", async () => {
+    mock.view.preview = {
+      voice: "original",
+      units: [],
+      clips: {},
+      failed_blocks: [],
+      original_audio_url: "/audio.wav",
+    };
+    let second: (value: unknown) => void = () => undefined;
+    mock.post
+      .mockResolvedValueOnce({
+        response: { ok: true },
+        data: { units: [], issues: [draftIssue("First problem.")] },
+      })
+      .mockReturnValueOnce(new Promise((resolve) => (second = resolve)));
+    renderReview();
+    fireEvent.click(screen.getByRole("button", { name: "Shorten the narration" }));
+    expect(await screen.findByText("First problem.")).toBeInTheDocument();
+    editScript("Typing more");
+    fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
+    expect(screen.getByText("Checking your edit…")).toBeInTheDocument();
+    await waitFor(() => expect(mock.post).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("First problem.")).toBeInTheDocument();
+    await act(async () =>
+      second({
+        response: { ok: true },
+        data: { units: [], issues: [draftIssue("Second problem.")] },
+      }),
+    );
+    expect(await screen.findByText("Second problem.")).toBeInTheDocument();
+    expect(screen.queryByText("First problem.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Checking your edit…")).not.toBeInTheDocument();
+  });
+
+  it("B1-6: playback never snaps away from a tab the viewer just picked", () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { container } = renderReview();
+    fireEvent.click(screen.getByRole("radio", { name: "Full recording" }));
+    const video = container.querySelector("video")!;
+    const playAt = (time: number) => {
+      Object.defineProperty(video, "currentTime", {
+        configurable: true,
+        writable: true,
+        value: time,
+      });
+      fireEvent.timeUpdate(video);
+    };
+    const script = () => screen.getByRole("tab", { name: /^Script$/ });
+    fireEvent.click(script());
+    playAt(43);
+    expect(script()).toHaveAttribute("aria-selected", "true");
+    now += 4000;
+    playAt(44);
+    expect(script()).toHaveAttribute("aria-selected", "true");
+    playAt(66);
+    expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });

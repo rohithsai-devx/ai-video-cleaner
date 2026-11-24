@@ -1,0 +1,63 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+import demo from "../../../e2e/fixtures/proposal-demo.json";
+import type { ProposalDoc } from "./review-model";
+
+const post = vi.hoisted(() => vi.fn());
+vi.mock("@/api/client", () => ({
+  fetchClient: { POST: post },
+  $api: { queryOptions: (_method: string, path: string) => ({ queryKey: [path] }) },
+}));
+vi.mock("@/api/events", () => ({ openRunEvents: () => () => undefined }));
+
+import { fixChanges, useFixJob } from "./use-fix-job";
+
+const proposal = structuredClone(demo.proposal) as unknown as ProposalDoc;
+
+describe("useFixJob", () => {
+  it("B1-3: a double click sends one POST", async () => {
+    let accept: (value: unknown) => void = () => undefined;
+    post.mockReturnValue(new Promise((resolve) => (accept = resolve)));
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () =>
+        useFixJob({
+          runId: "run-1",
+          runStatus: "awaiting_review",
+          lastFix: null,
+          proposal,
+          dirty: false,
+        }),
+      { wrapper },
+    );
+    let first: Promise<string> = Promise.resolve("");
+    let second: Promise<string> = Promise.resolve("");
+    act(() => {
+      first = result.current.start(["issue-1"], null);
+      second = result.current.start(["issue-1"], null);
+    });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await act(async () => accept({ response: { status: 202 } }));
+    expect(await first).toBe("started");
+    expect(await second).toBe("busy");
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the cuts and reworded lines a fix made", () => {
+    const after = structuredClone(proposal);
+    after.edit_plan.entries[1] = { ...after.edit_plan.entries[1]!, action: "keep" };
+    after.edit_plan.entries[0] = { ...after.edit_plan.entries[0]!, action: "cut" };
+    after.script.blocks[0] = { ...after.script.blocks[0]!, text: "Reworded." };
+    const lines = fixChanges(proposal, after, { [after.script.blocks[0]!.block_id]: 5 });
+    expect(lines.map((line) => line.label)).toEqual([
+      "Cut 0:00–0:10",
+      "Kept 0:10–0:30",
+      "Reworded the line at 0:05",
+    ]);
+  });
+});

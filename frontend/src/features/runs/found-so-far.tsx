@@ -2,8 +2,9 @@ import type { components } from "@/api/generated/schema";
 
 type Progress = components["schemas"]["RunProgressEvent"];
 type ProposalSummary = {
-  changes: { kind: components["schemas"]["Change"]["kind"] }[];
+  changes: { kind: components["schemas"]["Change"]["kind"]; undone?: boolean }[];
   spots: { chosen_fix_id?: string | null }[];
+  needs_you_summary?: components["schemas"]["NeedsYouSummary"];
   chapters: { title: string; start: number; end: number }[];
 };
 
@@ -45,15 +46,22 @@ function chapterTime(seconds: number): string {
   return `${minutes}:${String(wholeSeconds % 60).padStart(2, "0")}`;
 }
 
-export function readySummary(proposal: Pick<ProposalSummary, "changes" | "spots">): string {
-  const changes = proposal.changes.length;
-  const openSpots = proposal.spots.filter(
-    (spot) => spot.chosen_fix_id === null || spot.chosen_fix_id === undefined,
-  ).length;
-  if (proposal.spots.length === 0) {
-    return `${changes} changes ready. All are applied already.`;
-  }
-  return `${changes + proposal.spots.length} changes ready. ${changes} are applied already. ${openSpots} need your call.`;
+/**
+ * The ready line: changes still applied (undone ones left out) and what needs the viewer, read
+ * from the API's `needs_you_summary` so it matches the review screen. Old views without the
+ * summary fall back to counting open spots.
+ */
+export function readySummary(
+  proposal: Pick<ProposalSummary, "changes" | "spots" | "needs_you_summary">,
+): string {
+  const applied = proposal.changes.filter((change) => !change.undone).length;
+  const summary = proposal.needs_you_summary;
+  const needYou = summary
+    ? summary.blocking + summary.questions
+    : proposal.spots.filter((spot) => !spot.chosen_fix_id).length;
+  const ready = `${applied} ${applied === 1 ? "change" : "changes"} ready.`;
+  if (needYou === 0) return `${ready} All are applied already.`;
+  return `${ready} ${needYou} ${needYou === 1 ? "needs" : "need"} your call.`;
 }
 
 export function FoundSoFar({

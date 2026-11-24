@@ -143,9 +143,7 @@ describe("RunScreen retry", () => {
 
     render(<RunScreen id="retry-test" />);
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "2 changes ready. 1 are applied already. 1 need your call.",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("1 change ready. 1 needs your call.");
   });
 
   it("updates the estimate every fifteen seconds outside the live step announcement", () => {

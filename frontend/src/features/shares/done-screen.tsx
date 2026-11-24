@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { $api, asSchema } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -11,24 +11,49 @@ import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { MediaPlayer } from "@/ui/media-player";
 import { SegmentedControl } from "@/ui/segmented-control";
+import { Skeleton } from "@/ui/skeleton";
 import { ShareCard } from "./share-card";
 
 type Video = components["schemas"]["Video"];
 type ShareKind = components["schemas"]["ShareLink"]["kind"];
+type PreviewUnit = components["schemas"]["PreviewUnit"];
+
+/**
+ * Where a source moment lands in the rendered units (output order). A moment that was cut maps
+ * to the next kept picture.
+ */
+function unitOutputTime(source: number, units: PreviewUnit[]): number {
+  let unitStart = 0;
+  for (const unit of units) {
+    let at = unitStart;
+    for (const piece of unit.pieces) {
+      const [from, to] = piece.src;
+      const speed = piece.speed || 1;
+      if (source < to) return at + Math.max(0, source - from) / speed;
+      at += (to - from) / speed + piece.freeze_s;
+    }
+    unitStart += unit.seconds;
+  }
+  return unitStart;
+}
 
 export function DoneScreen({
   video,
   onRefreshVideo,
+  renderPastAttempts,
 }: {
   video: Video;
   onRefreshVideo: () => void;
+  /** The video's attempts, composed by the page (features do not import each other). */
+  renderPastAttempts?: (outputRunId: string | null) => ReactNode;
 }) {
   const [version, setVersion] = useState<ShareKind>("cleaned");
   const [sourceTime, setSourceTime] = useState(0);
   const [pendingSeek, setPendingSeek] = useState<{ time: number } | undefined>();
   const queryClient = useQueryClient();
 
-  const runId = video.current_run?.run_id;
+  // The run that made this video; old rows without output_run_id fall back to the current run.
+  const runId = video.output_run_id ?? video.current_run?.run_id;
   const runParams = { params: { path: { run_id: runId ?? "" } } } as const;
   const run = $api.useQuery("get", "/runs/{run_id}", runParams, { enabled: Boolean(runId) });
   const proposal = $api.useQuery("get", "/runs/{run_id}/proposal", runParams, {
@@ -41,25 +66,34 @@ export function DoneScreen({
   const createRaw = $api.useMutation("post", "/videos/{video_id}/shares");
   const shareQueryKey = $api.queryOptions("get", "/videos/{video_id}/shares", shareParams).queryKey;
 
-  const changes = proposal.data ? asSchema("ProposalView", proposal.data).changes : [];
+  const view = proposal.data ? asSchema("ProposalView", proposal.data) : null;
+  const changes = view?.changes ?? [];
   const segments = segmentsFromChanges(changes);
+  // The approved version's render units are what the cleaned file plays; changes are a fallback.
+  const units = view?.preview?.units ?? [];
   const originalDuration = video.duration_s ?? 0;
-  const cleanedDuration = outputLength(originalDuration, segments);
+  const cleanedDuration =
+    units.length > 0
+      ? units.reduce((total, unit) => total + unit.seconds, 0)
+      : outputLength(originalDuration, segments);
   const cleanedDurationText = formatDuration(cleanedDuration);
   const originalDurationText = formatDuration(video.duration_s);
   const selectedUrl = version === "cleaned" ? video.playback_url : video.original_url;
   const selectedDuration = version === "cleaned" ? cleanedDuration : originalDuration;
-  const selectedChapters = (proposal.data?.chapters ?? []).map((chapter) => ({
+  const selectedChapters = (view?.chapters ?? []).map((chapter) => ({
     title: chapter.title,
-    start: version === "cleaned" ? toOutputTime(chapter.start, segments) : chapter.start,
+    start:
+      version === "raw"
+        ? chapter.start
+        : units.length > 0
+          ? unitOutputTime(chapter.start, units)
+          : toOutputTime(chapter.start, segments),
   }));
   const activeChanges = changes.filter((change) => !change.undone);
   const pauseCount = activeChanges.filter((change) => change.kind === "pause").length;
   const retakeCount = activeChanges.filter((change) => change.kind === "retake").length;
   const speedCount = activeChanges.filter((change) => change.kind === "speed").length;
-  const userChoiceCount = (proposal.data?.spots ?? []).filter(
-    (spot) => spot.chosen_by === "user",
-  ).length;
+  const userChoiceCount = (view?.spots ?? []).filter((spot) => spot.chosen_by === "user").length;
   const narrator =
     run.data?.voice === "ai"
       ? `Narrated by the AI voice (${voices.data?.voices.find((voice) => voice.id === run.data?.voice_id)?.label ?? "AI voice"}).`
@@ -159,12 +193,35 @@ export function DoneScreen({
             <h2 id="what-changed-title" className="m-0 text-base font-semibold">
               What changed
             </h2>
-            <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <Stat value={shorter} label="shorter" />
-              <Stat value={String(pauseCount)} label="pauses removed" />
-              <Stat value={String(retakeCount)} label="retakes removed" />
-              <Stat value={String(speedCount)} label="waits sped up" />
-            </div>
+            {proposal.isError || run.isError ? (
+              <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+                <p role="alert" className="m-0 text-danger">
+                  Could not load what changed.
+                </p>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    void run.refetch();
+                    void proposal.refetch();
+                  }}
+                >
+                  Try again
+                </Button>
+              </div>
+            ) : !view ? (
+              <div aria-busy="true" className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                {["shorter", "pauses", "retakes", "waits"].map((key) => (
+                  <Skeleton key={key} className="h-12" />
+                ))}
+              </div>
+            ) : (
+              <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <Stat value={shorter} label="shorter" />
+                <Stat value={String(pauseCount)} label="pauses removed" />
+                <Stat value={String(retakeCount)} label="retakes removed" />
+                <Stat value={String(speedCount)} label="waits sped up" />
+              </div>
+            )}
           </section>
 
           {run.data ? (
@@ -175,6 +232,8 @@ export function DoneScreen({
                 : ""}
             </p>
           ) : null}
+
+          {renderPastAttempts?.(runId ?? null)}
         </section>
 
         <aside className="flex min-w-0 flex-[1_1_360px] flex-col gap-4 rounded-3xl border border-line bg-surface p-7">

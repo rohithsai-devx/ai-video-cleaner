@@ -15,7 +15,7 @@ type StatusPresentation = {
 function statusPresentation(
   run: RunListItem,
   videoId: string,
-  currentRunId: string | null,
+  outputRunId: string | null,
 ): StatusPresentation {
   switch (run.status) {
     case "awaiting_review":
@@ -36,7 +36,7 @@ function statusPresentation(
         action: { label: "See progress", href: `/runs/${run.run_id}` },
       };
     case "done":
-      return run.run_id === currentRunId
+      return run.run_id === outputRunId
         ? { label: "Done", tone: "success", action: { label: "Watch", href: `/videos/${videoId}` } }
         : {
             label: "Done",
@@ -79,12 +79,13 @@ export function formatRunCreatedAt(createdAt: string, now = new Date()): string 
   return `${dayLabel}, ${time}`;
 }
 
+/** `outputRunId` is the run that made the live video: the one finished attempt you can watch. */
 export function PastAttempts({
   videoId,
-  currentRunId,
+  outputRunId,
 }: {
   videoId: string;
-  currentRunId: string | null;
+  outputRunId: string | null;
 }) {
   const runs = $api.useQuery("get", "/videos/{video_id}/runs", {
     params: { path: { video_id: videoId } },
@@ -102,7 +103,7 @@ export function PastAttempts({
       </h2>
       <ul className="m-0 list-none p-0">
         {attempts.map((run) => {
-          const presentation = statusPresentation(run, videoId, currentRunId);
+          const presentation = statusPresentation(run, videoId, outputRunId);
           const voice = run.voice === "original" ? "My voice" : "AI voice";
           return (
             <li

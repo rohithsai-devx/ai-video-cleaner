@@ -10,20 +10,46 @@ export type IssuesPanelProps = {
   /** The run's voice: in original voice a fix changes the cut, never the words. */
   voice: "ai" | "original";
   canFix: boolean;
+  /** A fix request is in flight: every fix control waits. */
+  pending: boolean;
   onSeek: (time: number) => void;
-  onFix: (issueIds: string[], instruction: string) => void;
+  /** A card's own "Fix with AI": only that card's issue, no instruction. */
+  onFix: (issueIds: string[]) => void;
+  /** "Send to AI": the instruction alone. Resolves true when the request was accepted. */
+  onSend: (instruction: string) => Promise<boolean>;
+  /** Hides a suggestion for this version; never sent to the server. */
+  onDismiss: (issueId: string) => void;
+  dismissed: Set<string>;
 };
 
-export function IssuesPanel({ issues, chapters, voice, canFix, onSeek, onFix }: IssuesPanelProps) {
+export function IssuesPanel({
+  issues,
+  chapters,
+  voice,
+  canFix,
+  pending,
+  onSeek,
+  onFix,
+  onSend,
+  onDismiss,
+  dismissed,
+}: IssuesPanelProps) {
   const [instruction, setInstruction] = useState("");
-  const fix = (ids: string[]) => onFix(ids, instruction.trim());
+  const enabled = canFix && !pending;
+  const shown = issues.filter((issue) => !dismissed.has(issue.issue_id));
+
+  async function send() {
+    // The text stays when the request fails to start, so nothing typed is lost.
+    if (await onSend(instruction.trim())) setInstruction("");
+  }
 
   return (
     <section aria-label="Problems to fix" className="mb-4 flex flex-col gap-3">
-      {issues.length === 0 ? <p className="m-0 text-sm text-muted">No problems found.</p> : null}
-      {issues.length > 0 ? (
+      {shown.length === 0 ? (
+        <p className="m-0 text-sm text-muted">Nothing to fix.</p>
+      ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {issues.map((issue) => {
+          {shown.map((issue) => {
             const card = issueCard(issue, chapters);
             return (
               <li
@@ -41,16 +67,25 @@ export function IssuesPanel({ issues, chapters, voice, canFix, onSeek, onFix }: 
                   </span>
                   <span className="text-ink">{card.text}</span>
                 </button>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <Button
                     variant="secondary"
                     aria-label={`Fix with AI: ${card.range}`}
-                    disabled={!canFix}
-                    onClick={() => fix([issue.issue_id])}
+                    disabled={!enabled}
+                    onClick={() => onFix([issue.issue_id])}
                   >
                     Fix with AI
                   </Button>
-                  <span className="text-xs text-muted">
+                  {card.blocking ? null : (
+                    <Button
+                      variant="ghost"
+                      aria-label={`Dismiss suggestion: ${card.range}`}
+                      onClick={() => onDismiss(issue.issue_id)}
+                    >
+                      Dismiss
+                    </Button>
+                  )}
+                  <span className="ml-auto text-xs text-muted">
                     {card.blocking ? "Blocks rendering" : "Suggestion"}
                   </span>
                 </div>
@@ -58,7 +93,7 @@ export function IssuesPanel({ issues, chapters, voice, canFix, onSeek, onFix }: 
             );
           })}
         </ul>
-      ) : null}
+      )}
       <div className="flex flex-col gap-2">
         <label htmlFor="fix-instruction" className="text-sm font-medium">
           Tell the AI what to change (optional)
@@ -66,7 +101,7 @@ export function IssuesPanel({ issues, chapters, voice, canFix, onSeek, onFix }: 
         <textarea
           id="fix-instruction"
           value={instruction}
-          disabled={!canFix}
+          disabled={!enabled}
           onChange={(event) => setInstruction(event.currentTarget.value)}
           rows={2}
           className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
@@ -79,8 +114,8 @@ export function IssuesPanel({ issues, chapters, voice, canFix, onSeek, onFix }: 
         <div>
           <Button
             variant="secondary"
-            disabled={!canFix || instruction.trim() === ""}
-            onClick={() => fix(issues.map((issue) => issue.issue_id))}
+            disabled={!enabled || instruction.trim() === ""}
+            onClick={() => void send()}
           >
             Send to AI
           </Button>

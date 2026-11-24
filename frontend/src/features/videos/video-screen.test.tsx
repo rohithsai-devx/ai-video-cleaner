@@ -31,15 +31,19 @@ const mock = vi.hoisted(() => ({
     },
   },
   runs: { isPending: false, isError: false, data: [] as unknown[] },
+  runQueryIds: [] as (string | undefined)[],
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/api/client", () => ({
   $api: {
-    useQuery: (_method: string, path: string) => {
+    useQuery: (_method: string, path: string, init?: { params: { path: { run_id?: string } } }) => {
       if (path === "/voices") return mock.voices;
       if (path === "/videos/{video_id}/runs") return mock.runs;
-      if (path === "/runs/{run_id}") return mock.run;
+      if (path === "/runs/{run_id}") {
+        mock.runQueryIds.push(init?.params.path.run_id);
+        return mock.run;
+      }
       return { isPending: false, isError: false, data: mock.video };
     },
     useMutation: () => ({ mutate: mock.mutate, isPending: false, isError: false }),
@@ -77,6 +81,7 @@ describe("VideoScreen start run", () => {
       playback_url: null,
       original_url: null,
       current_run: null,
+      output_run_id: null,
     });
     mock.voices.isPending = true;
     mock.voices.isError = false;
@@ -126,6 +131,47 @@ describe("VideoScreen start run", () => {
 
     expect(screen.getByRole("heading", { name: "Clean this video" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clean this video" })).toBeEnabled();
+  });
+
+  it("seeds Clean again from the output run's voice and options and warns it starts over (B2-5)", () => {
+    Object.assign(mock.video, {
+      status: "ready",
+      output_run_id: "run-out",
+      current_run: { run_id: "run-new", status: "failed", stage: null },
+    });
+    mock.voices = {
+      isPending: false,
+      isError: false,
+      data: {
+        default_voice_id: "coral",
+        voices: [
+          { id: "coral", label: "Coral", hint: "", sample_path: "/c.mp3" },
+          { id: "sage", label: "Sage", hint: "", sample_path: "/s.mp3" },
+        ],
+      },
+    };
+    mock.run.data = {
+      intent: null,
+      mode: "auto",
+      voice: "ai",
+      voice_id: "sage",
+      fix_options: { pauses: true, filler: false, retakes: true, slow_parts: false },
+    } as typeof mock.run.data;
+    mock.runQueryIds = [];
+
+    renderScreen(undefined, true);
+
+    expect(new Set(mock.runQueryIds)).toEqual(new Set(["run-out"]));
+    expect(
+      screen.getByText("This starts over. Your earlier edits are not kept."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clean this video" }));
+    expect(mock.mutate.mock.calls[0][0].body).toEqual({
+      mode: "auto",
+      voice: "ai",
+      voice_id: "sage",
+      fix_options: { pauses: true, filler: false, retakes: true, slow_parts: false },
+    });
   });
 
   it("lets a failed video start a new run", () => {

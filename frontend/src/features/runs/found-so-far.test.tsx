@@ -70,20 +70,29 @@ describe("FoundSoFar", () => {
 });
 
 describe("readySummary", () => {
-  it("counts all proposal changes and only open spots as needing the viewer", () => {
+  it("leaves out undone changes and reads what needs the viewer from needs_you_summary", () => {
     const proposal = {
-      changes: Array.from({ length: 15 }).map(() => ({ kind: "cut" as const })),
-      spots: [{ chosen_fix_id: null }, { chosen_fix_id: "fix-1" }, { chosen_fix_id: undefined }],
+      changes: [
+        ...Array.from({ length: 15 }).map(() => ({ kind: "cut" as const, undone: false })),
+        { kind: "pause" as const, undone: true },
+      ],
+      spots: [{ chosen_fix_id: null }, { chosen_fix_id: "fix-1" }],
+      needs_you_summary: { blocking: 1, questions: 1, suggestions: 4 },
     };
 
-    expect(readySummary(proposal)).toBe(
-      "18 changes ready. 15 are applied already. 2 need your call.",
-    );
+    expect(readySummary(proposal)).toBe("15 changes ready. 2 need your call.");
   });
 
-  it("uses the all-applied message when there are no spots", () => {
-    expect(readySummary({ changes: [{ kind: "cut" }], spots: [] })).toBe(
-      "1 changes ready. All are applied already.",
+  it("falls back to open spots without a summary, and says when nothing needs the viewer", () => {
+    expect(readySummary({ changes: [{ kind: "cut" }], spots: [{ chosen_fix_id: null }] })).toBe(
+      "1 change ready. 1 needs your call.",
     );
+    expect(
+      readySummary({
+        changes: [{ kind: "cut" }],
+        spots: [],
+        needs_you_summary: { blocking: 0, questions: 0, suggestions: 2 },
+      }),
+    ).toBe("1 change ready. All are applied already.");
   });
 });

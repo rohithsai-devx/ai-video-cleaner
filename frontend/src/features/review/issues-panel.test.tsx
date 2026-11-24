@@ -1,7 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { components } from "@/api/generated/schema";
 import { describe, expect, it, vi } from "vitest";
-import { blockingCount, fixOutcome, issueCard, plainText } from "./issue-model";
-import { IssuesPanel } from "./issues-panel";
+import {
+  blockingCount,
+  fixOutcome,
+  issueCard,
+  needsYouSummary,
+  plainText,
+  renderDefaultLines,
+} from "./issue-model";
+import { IssuesPanel, type IssuesPanelProps } from "./issues-panel";
 
 const chapters = [{ title: "Open settings", start: 8, end: 30 }];
 const issue = {
@@ -41,69 +49,113 @@ describe("issue cards", () => {
     expect(issueCard(soft, chapters).blocking).toBe(false);
   });
 
-  it("renders no ids or check names, seeks on click and asks to fix", () => {
+  it("renders no ids or check names, seeks on click and fixes only that card (B2-1)", () => {
     const onSeek = vi.fn();
     const onFix = vi.fn();
-    render(
-      <IssuesPanel
-        issues={[issue]}
-        chapters={chapters}
-        voice="ai"
-        canFix
-        onSeek={onSeek}
-        onFix={onFix}
-      />,
-    );
+    renderPanel({ onSeek, onFix });
     const panel = screen.getByRole("region", { name: "Problems to fix" });
     expect(panel.textContent).not.toMatch(/iss-7f3a|narration_fits_window|block:b3|3\.14/);
     expect(panel.textContent).toContain("0:10-0:24");
+    expect(panel.textContent).toContain("Blocks rendering");
     fireEvent.click(screen.getByRole("button", { name: /^0:10-0:24/ }));
     expect(onSeek).toHaveBeenCalledWith(10.04);
     fireEvent.change(screen.getByLabelText("Tell the AI what to change (optional)"), {
       target: { value: "Make it shorter" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Fix with AI: 0:10-0:24" }));
-    expect(onFix).toHaveBeenCalledWith(["iss-7f3a"], "Make it shorter");
-    onFix.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Send to AI" }));
-    expect(onFix).toHaveBeenCalledWith(["iss-7f3a"], "Make it shorter");
+    expect(onFix).toHaveBeenCalledWith(["iss-7f3a"]);
   });
 
-  it("disables fixes while a fix runs; original voice changes only the cut", () => {
-    render(
-      <IssuesPanel
-        issues={[issue]}
-        chapters={chapters}
-        voice="original"
-        canFix={false}
-        onSeek={() => undefined}
-        onFix={() => undefined}
-      />,
-    );
+  it("disables fixes while a fix runs or a request is pending; original voice changes only the cut", () => {
+    const { rerender } = renderPanel({ voice: "original", canFix: false });
     expect(screen.getByRole("button", { name: "Fix with AI: 0:10-0:24" })).toBeDisabled();
     expect(screen.getByText(/changes the cut, not the words/)).toBeInTheDocument();
+    rerender(<IssuesPanel {...panelProps({ pending: true })} />);
+    expect(screen.getByRole("button", { name: "Fix with AI: 0:10-0:24" })).toBeDisabled();
   });
 });
 
+const soft = {
+  ...issue,
+  issue_id: "iss-soft",
+  span: [30, 32] as [number, number],
+  blocking: false,
+};
+
+function panelProps(overrides: Partial<IssuesPanelProps> = {}): IssuesPanelProps {
+  return {
+    issues: [issue],
+    chapters,
+    voice: "ai",
+    canFix: true,
+    pending: false,
+    onSeek: () => undefined,
+    onFix: () => undefined,
+    onSend: async () => true,
+    onDismiss: () => undefined,
+    dismissed: new Set(),
+    ...overrides,
+  };
+}
+
+function renderPanel(overrides: Partial<IssuesPanelProps> = {}) {
+  return render(<IssuesPanel {...panelProps(overrides)} />);
+}
+
 describe("issue panel copy", () => {
-  it("says when nothing is wrong and sends a note with its own action", () => {
-    const onFix = vi.fn();
-    render(
-      <IssuesPanel
-        issues={[]}
-        chapters={chapters}
-        voice="ai"
-        canFix
-        onSeek={() => undefined}
-        onFix={onFix}
-      />,
-    );
-    expect(screen.getByText("No problems found.")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Tell the AI what to change (optional)"), {
-      target: { value: "Shorten the intro" },
-    });
+  it("sends the instruction alone and clears it once accepted, keeps it when not (B2-1)", async () => {
+    const onSend = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    renderPanel({ issues: [], onSend });
+    expect(screen.getByText("Nothing to fix.")).toBeInTheDocument();
+    const box = screen.getByLabelText("Tell the AI what to change (optional)");
+    fireEvent.change(box, { target: { value: " Shorten the intro " } });
     fireEvent.click(screen.getByRole("button", { name: "Send to AI" }));
-    expect(onFix).toHaveBeenCalledWith([], "Shorten the intro");
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Shorten the intro"));
+    expect(box).toHaveValue(" Shorten the intro ");
+    fireEvent.click(screen.getByRole("button", { name: "Send to AI" }));
+    await waitFor(() => expect(box).toHaveValue(""));
+  });
+
+  it("labels suggestions, dismisses them and hides a dismissed one without changing counts (B2-2)", () => {
+    const onDismiss = vi.fn();
+    const { rerender } = renderPanel({ issues: [issue, soft], onDismiss });
+    expect(screen.getByText("Suggestion")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss suggestion: 0:10-0:24" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss suggestion: 0:30-0:32" }));
+    expect(onDismiss).toHaveBeenCalledWith("iss-soft");
+
+    rerender(<IssuesPanel {...panelProps({ issues: [soft], dismissed: new Set(["iss-soft"]) })} />);
+    expect(screen.queryByText("Suggestion")).toBeNull();
+    expect(screen.getByText("Nothing to fix.")).toBeInTheDocument();
+    expect(needsYouSummary({ issues: [issue, soft], spots: [] }).suggestions).toBe(1);
+  });
+});
+
+describe("needs-you summary", () => {
+  it("matches the API's A1-6 case in card units (B2-3)", () => {
+    const spots = [
+      { spot_id: "s1", chosen_fix_id: null },
+      { spot_id: "s2", chosen_fix_id: "fix-a" },
+    ];
+    expect(
+      needsYouSummary({ issues: [issue, soft, { ...issue, source: "reviewer" as const }], spots }),
+    ).toEqual({ blocking: 1, questions: 1, suggestions: 2 });
+    expect(needsYouSummary({ issues: [], spots, choices: { s1: "fix-b" } }).questions).toBe(0);
+  });
+
+  it("names the server's default for each open spot in the render dialog (B2-6)", () => {
+    const fixes = [{ fix_id: "f1", label: "Keep the second take", patch: {} }];
+    const spot = { spot_id: "s1", span: [42, 44] as [number, number], question: "Which?", fixes };
+    expect(
+      renderDefaultLines([
+        { ...spot, default_fix_id: "f1" },
+        { ...spot, spot_id: "s2", span: [70, 71], default_fix_id: null },
+        { ...spot, spot_id: "s3", chosen_fix_id: "f1" },
+      ] as components["schemas"]["Spot"][]),
+    ).toEqual([
+      "At 0:42 the AI will choose: Keep the second take",
+      "At 1:10 the AI will leave it as is",
+    ]);
   });
 });
 

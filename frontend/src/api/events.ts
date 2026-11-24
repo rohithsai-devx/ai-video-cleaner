@@ -7,7 +7,9 @@ export type RunEvent =
   | { type: "run.proposal_ready"; data: Schemas["RunProposalReadyEvent"] }
   | { type: "run.progress"; data: Schemas["RunProgressEvent"] }
   | { type: "run.done"; data: Schemas["RunDoneEvent"] }
-  | { type: "run.failed"; data: Schemas["RunFailedEvent"] };
+  | { type: "run.failed"; data: Schemas["RunFailedEvent"] }
+  // A Fix with AI failed; the run is back in review on its last good version, so the stream stays open.
+  | { type: "run.fix_failed"; data: Schemas["RunFailedEvent"] };
 
 const NAMES: RunEvent["type"][] = [
   "run.status",
@@ -15,6 +17,7 @@ const NAMES: RunEvent["type"][] = [
   "run.progress",
   "run.done",
   "run.failed",
+  "run.fix_failed",
 ];
 
 /** Checks the envelope of one SSE payload; null when it is not a JSON object. */

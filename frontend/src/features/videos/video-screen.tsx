@@ -15,8 +15,8 @@ import { SegmentedControl } from "@/ui/segmented-control";
 import { Skeleton } from "@/ui/skeleton";
 import { Switch } from "@/ui/switch";
 import {
-  DEFAULT_FIX_OPTIONS,
   runRequestBody,
+  seededSettings,
   type FixOptions,
   type Mode,
   type Voice,
@@ -97,10 +97,11 @@ export function VideoScreen({
   forceClean?: boolean;
 }) {
   const router = useRouter();
-  const [mode, setMode] = useState<Mode>("review");
-  const [voice, setVoice] = useState<Voice>("original");
-  const [voiceId, setVoiceId] = useState("");
-  const [fixOptions, setFixOptions] = useState<FixOptions>(() => ({ ...DEFAULT_FIX_OPTIONS }));
+  // Null until the maker picks: before that each setting shows the seed (see `seed` below).
+  const [pickedMode, setMode] = useState<Mode | null>(null);
+  const [pickedVoice, setVoice] = useState<Voice | null>(null);
+  const [pickedVoiceId, setVoiceId] = useState<string | null>(null);
+  const [pickedFixOptions, setFixOptions] = useState<FixOptions | null>(null);
   // Null until the maker types: before that the textarea shows the last run's intent, if any.
   const [typedIntent, setTypedIntent] = useState<string | null>(null);
   const intentId = useId();
@@ -109,19 +110,26 @@ export function VideoScreen({
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const video = $api.useQuery("get", "/videos/{video_id}", { params: { path: { video_id: id } } });
-  const voiceList = $api.useQuery("get", "/voices", undefined, { enabled: voice === "ai" });
   const start = $api.useMutation("post", "/videos/{video_id}/runs");
 
   const v = video.data;
-  const currentRunId = v?.current_run?.run_id ?? null;
-  // A new run starts from the last one's words when the maker gave any, so a retry keeps its purpose.
-  const currentRun = $api.useQuery(
+  // The run that made the live video; old rows without output_run_id fall back to the current run.
+  const outputRunId = v?.output_run_id ?? v?.current_run?.run_id ?? null;
+  // A new run starts from that run's words when the maker gave any, so a retry keeps its purpose.
+  const outputRun = $api.useQuery(
     "get",
     "/runs/{run_id}",
-    { params: { path: { run_id: currentRunId ?? "" } } },
-    { enabled: currentRunId !== null },
+    { params: { path: { run_id: outputRunId ?? "" } } },
+    { enabled: outputRunId !== null },
   );
-  const intent = typedIntent ?? currentRun.data?.intent ?? "";
+  const intent = typedIntent ?? outputRun.data?.intent ?? "";
+  // "Clean again" on a ready video starts from the settings that made it; a first clean starts fresh.
+  const seed = seededSettings(forceClean ? outputRun.data : undefined);
+  const mode = pickedMode ?? seed.mode;
+  const voice = pickedVoice ?? seed.voice;
+  const voiceId = pickedVoiceId ?? seed.voiceId;
+  const fixOptions = pickedFixOptions ?? seed.fixOptions;
+  const voiceList = $api.useQuery("get", "/voices", undefined, { enabled: voice === "ai" });
   const shareStatus = v ? originalShareStatus(v.status) : null;
   const voices = voiceList.data?.voices ?? [];
   const selectedVoiceId = voices.some((item) => item.id === voiceId)
@@ -249,7 +257,7 @@ export function VideoScreen({
                 this one.
               </p>
               {/* Every status lists attempts: it is the way back to a live, waiting or failed run. */}
-              <PastAttempts videoId={id} currentRunId={v.current_run?.run_id ?? null} />
+              <PastAttempts videoId={id} outputRunId={outputRunId} />
               {v.original_url != null && shareStatus != null
                 ? renderShare?.({
                     videoId: id,
@@ -286,10 +294,7 @@ export function VideoScreen({
                   checked={fixOptions[option.key]}
                   onChange={(event) => {
                     const checked = event.currentTarget.checked;
-                    setFixOptions((current) => ({
-                      ...current,
-                      [option.key]: checked,
-                    }));
+                    setFixOptions({ ...fixOptions, [option.key]: checked });
                   }}
                 />
               ))}
@@ -376,6 +381,11 @@ export function VideoScreen({
               onChange={(event) => setMode(event.currentTarget.checked ? "review" : "auto")}
             />
 
+            {forceClean ? (
+              <p className="m-0 text-sm text-muted">
+                This starts over. Your earlier edits are not kept.
+              </p>
+            ) : null}
             {start.isError ? (
               <p role="alert" className="m-0 text-sm text-danger">
                 Could not start processing. Try again.

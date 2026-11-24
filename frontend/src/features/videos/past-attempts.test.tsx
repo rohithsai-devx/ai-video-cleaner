@@ -37,7 +37,7 @@ describe("PastAttempts", () => {
   });
 
   it("renders the action and tone copy for each run status", () => {
-    render(<PastAttempts videoId="v1" currentRunId="run-6" />);
+    render(<PastAttempts videoId="v1" outputRunId="run-6" />);
 
     const rows = screen.getAllByRole("listitem");
     expect(rows).toHaveLength(attempts.length);
@@ -80,7 +80,7 @@ describe("PastAttempts", () => {
 
   it("hides the section when there are no runs", () => {
     mock.result.data = [];
-    render(<PastAttempts videoId="v1" currentRunId={null} />);
+    render(<PastAttempts videoId="v1" outputRunId={null} />);
 
     expect(screen.queryByRole("heading", { name: "Past attempts" })).not.toBeInTheDocument();
   });

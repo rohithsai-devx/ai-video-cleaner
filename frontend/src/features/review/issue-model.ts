@@ -38,6 +38,48 @@ export function blockingCount(issues: Issue[]): number {
   return issues.filter(blocks).length;
 }
 
+type SpotLike = Pick<components["schemas"]["Spot"], "spot_id" | "chosen_fix_id">;
+export type NeedsYouSummary = components["schemas"]["NeedsYouSummary"];
+
+/**
+ * What the review asks of the viewer, in card units (the API's `needs_you_summary`): blocking
+ * check cards, spots with no answer yet (saved or in the draft's `choices`), and every other card
+ * as a suggestion. Dismissing a suggestion only hides it, so it never changes these counts.
+ */
+export function needsYouSummary({
+  issues,
+  spots,
+  choices = {},
+}: {
+  issues: Issue[];
+  spots: SpotLike[];
+  choices?: Record<string, string | undefined>;
+}): NeedsYouSummary {
+  const blocking = blockingCount(issues);
+  return {
+    blocking,
+    questions: spots.filter((spot) => !spot.chosen_fix_id && !choices[spot.spot_id]).length,
+    suggestions: issues.length - blocking,
+  };
+}
+
+/**
+ * The render dialog's line per unanswered spot: what the server will pick (`default_fix_id`)
+ * when the viewer renders without answering.
+ */
+export function renderDefaultLines(
+  spots: components["schemas"]["Spot"][],
+  choices: Record<string, string | undefined> = {},
+): string[] {
+  return spots
+    .filter((spot) => !spot.chosen_fix_id && !choices[spot.spot_id])
+    .map((spot) => {
+      const at = `At ${formatClock(spot.span[0])}`;
+      const fix = spot.fixes.find((item) => item.fix_id === spot.default_fix_id);
+      return fix ? `${at} the AI will choose: ${fix.label}` : `${at} the AI will leave it as is`;
+    });
+}
+
 /** "1 problem blocks rendering" / "2 problems block rendering". */
 export function blockingMessage(count: number): string {
   return count === 1 ? "1 problem blocks rendering" : `${count} problems block rendering`;

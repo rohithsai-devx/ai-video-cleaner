@@ -161,6 +161,43 @@ describe("DoneScreen", () => {
     ).toBeInTheDocument();
   });
 
+  it("reads the output run, not the current one, and its render units (B2-4)", async () => {
+    const { $api } = await import("@/api/client");
+    const useQuery = vi.mocked($api.useQuery);
+    useQuery.mockClear();
+    const original = mock.proposal.data;
+    mock.proposal.data = {
+      ...original,
+      chapters: [{ start: 0, end: 120, title: "Introduction" }],
+      preview: {
+        voice: "ai",
+        units: [
+          { audio: "clip", seconds: 50, pieces: [{ src: [0, 50], speed: 1, freeze_s: 0 }] },
+          { audio: "clip", seconds: 40, pieces: [{ src: [100, 140], speed: 1, freeze_s: 0 }] },
+        ],
+      },
+    } as typeof original;
+    try {
+      renderDoneScreen({
+        ...video,
+        output_run_id: "run-out",
+        current_run: { run_id: "run-new", status: "awaiting_review" },
+      } as components["schemas"]["Video"]);
+    } finally {
+      mock.proposal.data = original;
+    }
+
+    const runIds = useQuery.mock.calls
+      .filter(([, path]) => path === "/runs/{run_id}" || path === "/runs/{run_id}/proposal")
+      .map(
+        ([, , init]) =>
+          (init as unknown as { params: { path: { run_id: string } } }).params.path.run_id,
+      );
+    expect(new Set(runIds)).toEqual(new Set(["run-out"]));
+    expect(screen.getByTestId("done-player")).toHaveAttribute("data-duration", "90");
+    expect(screen.getByText("4:42")).toBeInTheDocument();
+  });
+
   it("creates cleaned and original links with the link-only share contract", () => {
     renderDoneScreen();
 

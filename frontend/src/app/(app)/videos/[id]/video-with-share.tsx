@@ -2,6 +2,7 @@
 
 import { RawShareCard } from "@/features/shares/raw-share-card";
 import { DoneScreen } from "@/features/shares/done-screen";
+import { PastAttempts } from "@/features/videos/past-attempts";
 import { VideoScreen } from "@/features/videos/video-screen";
 import { $api } from "@/api/client";
 
@@ -11,7 +12,15 @@ export function VideoWithShare({ id, clean }: { id: string; clean: boolean }) {
   });
 
   if (video.data?.status === "ready" && !clean) {
-    return <DoneScreen video={video.data} onRefreshVideo={() => void video.refetch()} />;
+    return (
+      <DoneScreen
+        video={video.data}
+        onRefreshVideo={() => void video.refetch()}
+        renderPastAttempts={(outputRunId) => (
+          <PastAttempts videoId={id} outputRunId={outputRunId} />
+        )}
+      />
+    );
   }
 
   return (

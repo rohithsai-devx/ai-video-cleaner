@@ -20,6 +20,9 @@ export function applyRunEvent(run: Run, event: RunEvent): Run {
       return run;
     case "run.failed":
       return { ...run, status: "failed", error: event.data };
+    case "run.fix_failed":
+      // Only the fix failed: the run's own status arrives as run.status.
+      return run;
     case "run.done":
       return { ...run, status: "done" };
   }

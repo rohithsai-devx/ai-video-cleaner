@@ -1,7 +1,7 @@
 "use client";
 
 import { CaretLeft, WarningCircle } from "@phosphor-icons/react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -19,11 +19,11 @@ import { Timeline } from "@/ui/timeline";
 import { SegmentedControl } from "@/ui/segmented-control";
 import { DoneByAiPanel } from "./done-by-ai-panel";
 import {
-  blockingCount,
   blockingMessage,
-  fixOutcome,
+  needsYouSummary,
   refusedSaveMessage,
   renderBlockedReason,
+  renderDefaultLines,
 } from "./issue-model";
 import { IssuesPanel } from "./issues-panel";
 import {
@@ -52,6 +52,20 @@ import {
 } from "./review-track-model";
 import { NeedsYouPanel } from "./needs-you-panel";
 import { getPlaybackContext, usePlaybackFollow, type FollowTarget } from "./use-playback-follow";
+import { fixChanges, useFixJob } from "./use-fix-job";
+
+const NO_DISMISSALS = new Set<string>();
+const NEWER_VERSION_SAVED = "A newer version was saved (by you, the AI, or another tab).";
+
+/** A text field has focus: playback must not move the panel out from under the typing. */
+function typing(): boolean {
+  const el = typeof document === "undefined" ? null : document.activeElement;
+  return (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable)
+  );
+}
 
 /** "AI voice (Coral)", or plain "AI voice" until the voice list loads. */
 function voiceLabel(name: string | undefined): string {
@@ -101,8 +115,9 @@ export function ReviewScreen({ id }: { id: string }) {
       return waiting ? 2000 : false;
     },
   });
+  // SSE tells a fix's outcome; this slow poll covers a lost event (publishing is best effort).
   const run = $api.useQuery("get", "/runs/{run_id}", params, {
-    refetchInterval: (query) => (query.state.data?.status === "fixing" ? 1500 : false),
+    refetchInterval: (query) => (query.state.data?.status === "fixing" ? 10_000 : false),
   });
   const video = $api.useQuery(
     "get",
@@ -126,10 +141,12 @@ export function ReviewScreen({ id }: { id: string }) {
   const [undoState, dispatchUndo] = useReducer(undoReducer, initialUndoState);
   const [notice, setNotice] = useState<string | null>(null);
   const [failures, setFailures] = useState<string | null>(null);
-  // A running Fix with AI (its base version), and the version to go back to after one lands.
-  const [fixBase, setFixBase] = useState<{ base: number; previous: ProposalDoc } | null>(null);
-  const [undoFix, setUndoFix] = useState<ProposalDoc | null>(null);
+  // Suggestions the viewer dismissed, for one proposal version only.
+  const [dismissals, setDismissals] = useState<{ version: number; ids: Set<string> } | null>(null);
   const [activeTab, setActiveTab] = useState("needs-you");
+  // When the viewer last picked a tab, and the open spot the playhead was last in (see handlePlayerTime).
+  const manualTabAt = useRef(0);
+  const lastOpenSpot = useRef<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [seekTo, setSeekTo] = useState<{ time: number }>();
   const [playerMode, setPlayerMode] = useState<"cleaned-preview" | "file">("cleaned-preview");
@@ -174,8 +191,16 @@ export function ReviewScreen({ id }: { id: string }) {
   const flaggedIds = flaggedRefIds(flagged);
   const playerSrc = video.data?.original_url ?? null;
   const runKey = $api.queryOptions("get", "/runs/{run_id}", params).queryKey;
-  // Edits and approval only while the run awaits review; otherwise the screen is read-only.
-  const editable = isReviewable(run.data?.status);
+  const fixJob = useFixJob({
+    runId: id,
+    runStatus: run.data?.status,
+    lastFix: run.data?.last_fix,
+    proposal,
+    dirty,
+  });
+  const fixing = fixJob.fixing;
+  // Edits and approval only while the run awaits review and no fix is running or landing.
+  const editable = isReviewable(run.data?.status) && !fixing;
   const NEWER_VERSION =
     "Someone else saved a newer version. Your edits were dropped and the latest version is loaded.";
   const narration =
@@ -199,12 +224,19 @@ export function ReviewScreen({ id }: { id: string }) {
   // Each poll re-signs every URL. Keep the same voice object while the clips themselves are unchanged,
   // so the player does not re-seek and re-cue every 2 s.
   const playerVoice = useStableVoice(freshVoice);
-  // Unsaved edits are previewed with a dry-run plan (no save, no new voice).
-  const draftBody = proposal && dirty ? toUpdate(proposal, draft) : null;
+  // Unsaved edits are previewed with a dry-run plan (no save, no new voice), checked once typing
+  // pauses for 400 ms; the last checked cards stay up meanwhile.
+  const draftJson = proposal && dirty ? JSON.stringify(toUpdate(proposal, draft)) : null;
+  const [checkedJson, setCheckedJson] = useState(draftJson);
+  useEffect(() => {
+    const timer = setTimeout(() => setCheckedJson(draftJson), 400);
+    return () => clearTimeout(timer);
+  }, [draftJson]);
   const draftPlan = useQuery({
-    queryKey: ["review-draft-plan", id, draftBody],
+    queryKey: ["review-draft-plan", id, proposal?.version, checkedJson],
     queryFn: async () => {
-      if (!draftBody) return null;
+      if (!checkedJson) return null;
+      const draftBody = JSON.parse(checkedJson) as ReturnType<typeof toUpdate>;
       const r = await fetchClient.POST("/runs/{run_id}/preview", {
         ...params,
         body: {
@@ -213,12 +245,19 @@ export function ReviewScreen({ id }: { id: string }) {
           seg_contexts: draftBody.seg_contexts ?? [],
         },
       });
-      return r.data ? asSchema("PreviewDraft", r.data) : null;
+      if (!r.data) throw new Error("The edit could not be checked");
+      return asSchema("PreviewDraft", r.data);
     },
-    enabled: Boolean(draftBody && preview),
+    enabled: Boolean(dirty && checkedJson && preview),
+    placeholderData: keepPreviousData,
     staleTime: Infinity,
     retry: false,
   });
+  const checkingDraft =
+    dirty &&
+    Boolean(preview) &&
+    (draftJson !== checkedJson || draftPlan.isFetching || draftPlan.isPlaceholderData);
+  const draftCheckFailed = dirty && !checkingDraft && draftPlan.isError;
   const plan = (dirty ? draftPlan.data?.units : null) ?? preview?.units;
   const changedBlocks = proposal
     ? proposal.script.blocks
@@ -244,8 +283,15 @@ export function ReviewScreen({ id }: { id: string }) {
   // While the draft is dirty its cards come from the same dry run as its plan, so they show the
   // draft's problems, not the saved version's. Until that run lands, the saved cards stay up.
   const issues = (dirty ? draftPlan.data?.issues : undefined) ?? proposal?.issues ?? [];
-  const blocking = blockingCount(issues);
-  const fixing = run.data?.status === "fixing" || fixBase !== null;
+  const summary = needsYouSummary({ issues, spots, choices: draft.chosenFixes ?? {} });
+  const blocking = summary.blocking;
+  const needsYou = summary.blocking + summary.questions;
+  const needsYouLabel =
+    needsYou > 0
+      ? `${summary.blocking} to fix · ${summary.questions} to answer`
+      : "Ready to render";
+  const dismissed =
+    dismissals && dismissals.version === proposal?.version ? dismissals.ids : NO_DISMISSALS;
   const tracks = buildReviewTracks({
     duration,
     voice: runVoice,
@@ -261,9 +307,6 @@ export function ReviewScreen({ id }: { id: string }) {
     scriptLines,
     waveform: waveform.data ?? null,
   });
-  const openSpotCount = spots.filter(
-    (spot) => !spot.chosen_fix_id && !draft.chosenFixes?.[spot.spot_id],
-  ).length;
   const followTargets: FollowTarget[] = [
     ...spots.map((spot) => ({
       id: `spot-${spot.spot_id}`,
@@ -295,6 +338,8 @@ export function ReviewScreen({ id }: { id: string }) {
   const scriptStartTimes = Object.fromEntries(
     scriptLines.map((line) => [line.block_id, line.start]),
   );
+  const fixDiff =
+    fixJob.previous && proposal ? fixChanges(fixJob.previous, proposal, scriptStartTimes) : [];
   const selectedItem = tracks
     .flatMap((track) => track.items)
     .find((item) => item.id === selectedTimelineId);
@@ -314,19 +359,33 @@ export function ReviewScreen({ id }: { id: string }) {
           time >= spot.span[0] &&
           time < spot.span[1],
       );
-      if (openSpot) setActiveTab("needs-you");
+      // Jump to Needs you only on entering a new open spot, and never right after the viewer
+      // picked a tab or while they type.
+      const entered = openSpot !== undefined && openSpot.spot_id !== lastOpenSpot.current;
+      lastOpenSpot.current = openSpot?.spot_id ?? null;
+      if (entered && Date.now() - manualTabAt.current >= 3000 && !typing()) {
+        setActiveTab("needs-you");
+      }
     },
     [draft.chosenFixes, spots],
   );
+  const changeTab = useCallback((tab: string) => {
+    manualTabAt.current = Date.now();
+    setActiveTab(tab);
+  }, []);
+  const seek = (time: number) => {
+    setPlayhead(time);
+    setSeekTo({ time });
+  };
   const selectAndSeek = (id: string, time: number, tab?: string) => {
-    if (tab) setActiveTab(tab);
+    if (tab) changeTab(tab);
     setSelectedTimelineId(id);
     setPlayhead(time);
     setSeekTo({ time });
   };
   const selectTimelineItem = (id: string) => {
     const target = followTargets.find((item) => item.id === id);
-    if (target) setActiveTab(target.tab);
+    if (target) changeTab(target.tab);
     setSelectedTimelineId(id);
   };
   const chooseFix = (spot: components["schemas"]["Spot"], fix: components["schemas"]["Fix"]) => {
@@ -405,73 +464,52 @@ export function ReviewScreen({ id }: { id: string }) {
       : "Some problems block this. See the cards under Needs you.";
   }
 
-  async function onFix(issueIds: string[], instruction: string) {
-    if (!proposal) return;
-    setNotice(null);
-    setFailures(null);
-    setUndoFix(null);
-    const r = await fetchClient
-      .POST("/runs/{run_id}/fix", {
-        ...params,
-        body: {
-          base_version: proposal.version,
-          issue_ids: issueIds,
-          instruction: instruction || null,
-        },
-      })
-      .catch(() => null);
-    if (r?.response.status === 202) {
-      setFixBase({ base: proposal.version, previous: proposal });
-      queryClient.setQueryData(runKey, (current: typeof run.data) =>
-        current ? { ...current, status: "fixing" as const } : current,
-      );
-    } else {
-      setFailures("Fix with AI could not start. Your version is unchanged.");
-      await queryClient.invalidateQueries({ queryKey: runKey });
-    }
+  /** A newer version won: drop the draft and its undo, say so, and load the latest. */
+  async function loadLatest(message: string) {
+    setDraft(emptyDraft);
+    dispatchUndo({ type: "reset" });
+    setNotice(message);
+    await queryClient.invalidateQueries({ queryKey: proposalKey });
   }
 
-  // When the run leaves `fixing`, land on the new version (with Undo) or say it failed.
-  const runStatus = run.data?.status;
-  useEffect(() => {
-    if (!fixBase || runStatus === undefined || runStatus === "fixing") return;
-    let cancelled = false;
-    void view.refetch().then((result) => {
-      if (cancelled) return;
-      const version = result.data?.proposal.version;
-      const outcome = fixOutcome({ base: fixBase.base, status: runStatus, version });
-      setFixBase(null);
-      if (outcome === "landed") {
-        setDraft(emptyDraft);
-        dispatchUndo({ type: "reset" });
-        // One message for the landed fix: the Undo bar says what happened (no separate notice).
-        setUndoFix(fixBase.previous);
-      } else {
-        setFailures("Fix with AI could not fix this. Your version is unchanged.");
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-    // view.refetch is stable enough; re-run only on a status change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fixBase, runStatus]);
+  /** Starts Fix with AI; true when the server accepted the job. */
+  async function onFix(issueIds: string[], instruction: string | null): Promise<boolean> {
+    setNotice(null);
+    setFailures(null);
+    const result = await fixJob.start(issueIds, instruction);
+    if (result === "version_conflict") await loadLatest(NEWER_VERSION_SAVED);
+    else if (result === "not_awaiting_review") {
+      setNotice("This run is no longer waiting for review.");
+    } else if (result === "failed") {
+      setFailures("Fix with AI could not start. Your version is unchanged. Try again.");
+    }
+    return result === "started";
+  }
 
   async function onUndoFix() {
-    if (!proposal || !undoFix) return;
+    const landed = fixJob.landed;
+    if (!proposal || !landed) return;
     setNotice(null);
     setFailures(null);
     // Restore the earlier version server-side: a fix changes fields a hand edit may not (ids, estimates).
     const r = await fetchClient
       .POST("/runs/{run_id}/proposal/restore", {
         ...params,
-        body: { base_version: proposal.version, version: undoFix.version },
+        body: { base_version: proposal.version, version: landed.base_version },
       })
       .catch(() => null);
+    const code =
+      r?.response.status === 409 ? conflictCode((r.error as { detail?: unknown })?.detail) : null;
     if (r?.data) {
       queryClient.setQueryData(proposalKey, r.data);
-      setUndoFix(null);
+      setDraft(emptyDraft);
+      dispatchUndo({ type: "reset" });
       setNotice(`Went back. Saved as version ${r.data.proposal.version}.`);
+    } else if (code === "version_conflict") {
+      await loadLatest(NEWER_VERSION_SAVED);
+    } else if (code === "not_awaiting_review") {
+      setNotice("This run is no longer waiting for review.");
+      await queryClient.invalidateQueries({ queryKey: runKey });
     } else {
       setFailures("Could not undo the fix. Try again.");
     }
@@ -497,29 +535,47 @@ export function ReviewScreen({ id }: { id: string }) {
   const tabs: TabsProps = {
     label: "Review sections",
     tabs: [
-      { id: "needs-you", label: "Needs you", count: openSpotCount + issues.length },
+      { id: "needs-you", label: "Needs you", count: needsYou },
       { id: "done-by-ai", label: "Done by AI", count: changes.length },
       { id: "script", label: "Script" },
     ],
     value: activeTab,
-    onChange: setActiveTab,
+    onChange: changeTab,
     children: {
       "needs-you": (
         <>
           {editable && dirty && (
             <p className="m-0 mb-2 text-sm text-muted">Save your edits first to use Fix with AI.</p>
           )}
+          {checkingDraft && (
+            <p role="status" className="m-0 mb-2 text-sm text-muted">
+              Checking your edit…
+            </p>
+          )}
+          {draftCheckFailed && (
+            <p role="alert" className="m-0 mb-2 text-sm text-danger">
+              Could not check this edit. The cards show the saved version; saving still checks it.
+            </p>
+          )}
           {issues.length > 0 || editable || fixing ? (
             <IssuesPanel
               issues={issues}
               chapters={chapters}
               voice={runVoice}
-              canFix={editable && !dirty && !save.isPending && !approve.isPending && !fixing}
-              onSeek={(time) => {
-                setPlayhead(time);
-                setSeekTo({ time });
+              canFix={editable && !dirty && !save.isPending && !approve.isPending}
+              pending={fixJob.pending}
+              onSeek={seek}
+              onFix={(issueIds) => void onFix(issueIds, null)}
+              onSend={(instruction) => onFix([], instruction)}
+              dismissed={dismissed}
+              onDismiss={(issueId) => {
+                if (!proposal) return;
+                const version = proposal.version;
+                setDismissals((current) => ({
+                  version,
+                  ids: new Set([...(current?.version === version ? current.ids : []), issueId]),
+                }));
               }}
-              onFix={(issueIds, instruction) => void onFix(issueIds, instruction)}
             />
           ) : null}
           {spots.length > 0 || issues.length === 0 ? (
@@ -577,6 +633,10 @@ export function ReviewScreen({ id }: { id: string }) {
     blocking,
   });
   const [confirmApprove, setConfirmApprove] = useState(false);
+  // Rendering with questions open lets the AI answer them; the dialog says how.
+  const defaultLines = renderDefaultLines(spots, draft.chosenFixes ?? {});
+  const openQuestions =
+    defaultLines.length === 1 ? "1 question is open" : `${defaultLines.length} questions are open`;
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -612,21 +672,15 @@ export function ReviewScreen({ id }: { id: string }) {
             {formatClock(duration)} → {formatClock(outputDuration)}
           </span>
         )}
-        <Badge tone={openSpotCount + issues.length > 0 ? "warning" : "success"}>
-          {openSpotCount + issues.length === 0
-            ? "All decided"
-            : openSpotCount + issues.length === 1
-              ? "1 needs you"
-              : `${openSpotCount + issues.length} need you`}
-        </Badge>
+        <Badge tone={needsYou > 0 ? "warning" : "success"}>{needsYouLabel}</Badge>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {editable && (
+          {(editable || fixing) && (
             <>
-              <Button variant="secondary" disabled={!dirty || busy} onClick={onSave}>
+              <Button variant="secondary" disabled={!dirty || busy || fixing} onClick={onSave}>
                 Save edits
               </Button>
               <Button
-                disabled={!proposal || dirty || busy || blocking > 0}
+                disabled={!proposal || dirty || busy || fixing || blocking > 0}
                 onClick={() => setConfirmApprove(true)}
               >
                 Render video
@@ -636,10 +690,17 @@ export function ReviewScreen({ id }: { id: string }) {
           <ConfirmDialog
             open={confirmApprove}
             title="Render this version?"
-            description="You can still share the original any time."
-            confirmLabel="Render video"
-            cancelLabel="Keep editing"
-            onCancel={() => setConfirmApprove(false)}
+            description={
+              defaultLines.length > 0
+                ? `${openQuestions}. ${defaultLines.join(". ")}.`
+                : "You can still share the original any time."
+            }
+            confirmLabel={defaultLines.length > 0 ? "Render anyway" : "Render video"}
+            cancelLabel={defaultLines.length > 0 ? "Answer them" : "Keep editing"}
+            onCancel={() => {
+              setConfirmApprove(false);
+              if (defaultLines.length > 0) changeTab("needs-you");
+            }}
             onConfirm={() => {
               setConfirmApprove(false);
               void onApprove();
@@ -653,13 +714,42 @@ export function ReviewScreen({ id }: { id: string }) {
         className="mx-auto flex max-w-[1600px] flex-col gap-2 px-3 pt-3 sm:px-6"
       >
         {notice && <p className="m-0 rounded-xl bg-sunken px-4 py-3 text-sm">{notice}</p>}
-        {undoFix && (
+        {editable && fixJob.landed && (
           <div className="flex flex-wrap items-center gap-3 rounded-xl bg-sunken px-4 py-2 text-sm">
-            <span>Fixed by AI as version {proposal?.version}.</span>
-            <Button variant="secondary" disabled={busy || fixing} onClick={() => void onUndoFix()}>
+            <span>Fixed by AI as version {fixJob.landed.version}.</span>
+            {fixDiff.length > 0 && (
+              <ul
+                aria-label="What the fix changed"
+                className="m-0 flex list-none flex-wrap gap-2 p-0"
+              >
+                {fixDiff.map((change) => (
+                  <li key={change.id}>
+                    <button
+                      type="button"
+                      className="min-h-11 rounded-lg px-2 text-ink-2 underline hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                      onClick={() => seek(change.time)}
+                    >
+                      {change.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Button variant="secondary" disabled={busy} onClick={() => void onUndoFix()}>
               Undo
             </Button>
           </div>
+        )}
+        {fixJob.failure && (
+          <p
+            role="alert"
+            className="m-0 rounded-xl border border-danger px-4 py-3 text-sm text-danger"
+          >
+            {fixJob.failure.message
+              ? `Fix with AI could not finish: ${fixJob.failure.message}`
+              : "Fix with AI could not finish."}{" "}
+            Your version is unchanged. Edit it yourself, or try Fix with AI again.
+          </p>
         )}
         {failures && (
           <p
@@ -696,7 +786,7 @@ export function ReviewScreen({ id }: { id: string }) {
         <Skeleton className="mx-3 mt-3 h-64 w-auto sm:mx-6" />
       ) : (
         <main className="mx-auto grid max-w-[1600px] grid-cols-1 gap-3 px-3 py-3 sm:px-6 lg:grid-cols-[minmax(340px,420px)_minmax(560px,1fr)]">
-          {issues.length > 0 || flagged.length > 0 || proposal.flags.length > 0 ? (
+          {blocking > 0 || flagged.length > 0 ? (
             <section
               role="status"
               className="flex gap-3 rounded-2xl border border-warning/30 bg-warning-soft p-4 text-sm lg:col-span-2"
@@ -704,8 +794,8 @@ export function ReviewScreen({ id }: { id: string }) {
               <WarningCircle size={20} aria-hidden="true" />
               <p className="m-0 font-medium">
                 Check the script and cuts before you render.
-                {issues.length > 0
-                  ? ` ${issues.length === 1 ? "1 problem is" : `${issues.length} problems are`} listed under Needs you.`
+                {blocking > 0
+                  ? ` ${blocking === 1 ? "1 problem is" : `${blocking} problems are`} listed under Needs you.`
                   : ""}
               </p>
             </section>

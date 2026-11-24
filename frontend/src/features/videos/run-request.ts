@@ -40,3 +40,17 @@ export function runRequestBody({
     ...(trimmed ? { intent: trimmed } : {}),
   };
 }
+
+export type RunSettings = { mode: Mode; voice: Voice; voiceId: string; fixOptions: FixOptions };
+
+/** "Clean again" starts from the settings of the run that made the video, or the defaults. */
+export function seededSettings(
+  run?: Pick<components["schemas"]["Run"], "mode" | "voice" | "voice_id" | "fix_options">,
+): RunSettings {
+  return {
+    mode: run?.mode ?? "review",
+    voice: run?.voice ?? "original",
+    voiceId: run?.voice_id ?? "",
+    fixOptions: { ...DEFAULT_FIX_OPTIONS, ...run?.fix_options },
+  };
+}

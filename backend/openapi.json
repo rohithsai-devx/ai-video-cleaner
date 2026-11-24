@@ -54,6 +54,24 @@
             "title": "Kind",
             "type": "string"
           },
+          "origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "fix",
+                  "edit",
+                  "restore",
+                  "approve"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -571,6 +589,58 @@
         "title": "KeyframeThumb",
         "type": "object"
       },
+      "LastFix": {
+        "description": "The outcome of the run's latest Fix with AI (runs.last_fix).",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "landed",
+              "failed",
+              "dropped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "status",
+          "base_version"
+        ],
+        "title": "LastFix",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "user": {
@@ -650,6 +720,28 @@
           "role"
         ],
         "title": "MeWorkspace",
+        "type": "object"
+      },
+      "NeedsYouSummary": {
+        "description": "Review cards by what they ask of the viewer (needs_you.needs_you_summary).",
+        "properties": {
+          "blocking": {
+            "default": 0,
+            "title": "Blocking",
+            "type": "integer"
+          },
+          "questions": {
+            "default": 0,
+            "title": "Questions",
+            "type": "integer"
+          },
+          "suggestions": {
+            "default": 0,
+            "title": "Suggestions",
+            "type": "integer"
+          }
+        },
+        "title": "NeedsYouSummary",
         "type": "object"
       },
       "Page_Video_": {
@@ -919,6 +1011,24 @@
             "title": "Issues",
             "type": "array"
           },
+          "origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "fix",
+                  "edit",
+                  "restore",
+                  "approve"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
           "run_id": {
             "title": "Run Id",
             "type": "string"
@@ -1034,6 +1144,9 @@
             },
             "title": "Keyframes",
             "type": "array"
+          },
+          "needs_you_summary": {
+            "$ref": "#/components/schemas/NeedsYouSummary"
           },
           "preview": {
             "anyOf": [
@@ -1164,6 +1277,16 @@
             ],
             "title": "Intent"
           },
+          "last_fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastFix"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mode": {
             "enum": [
               "review",
@@ -1171,6 +1294,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "output_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Run Id"
           },
           "stage": {
             "anyOf": [
@@ -1410,6 +1544,9 @@
             "default": 0,
             "title": "Needs You",
             "type": "integer"
+          },
+          "needs_you_summary": {
+            "$ref": "#/components/schemas/NeedsYouSummary"
           },
           "run_id": {
             "title": "Run Id",
@@ -2048,6 +2185,17 @@
             ],
             "title": "Chosen Fix Id"
           },
+          "default_fix_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Fix Id"
+          },
           "fixes": {
             "items": {
               "$ref": "#/components/schemas/Fix"
@@ -2319,6 +2467,17 @@
               }
             ],
             "title": "Original Url"
+          },
+          "output_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Run Id"
           },
           "playback_url": {
             "anyOf": [
