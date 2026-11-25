@@ -51,9 +51,19 @@ button, heading, panel, tool, selection, item, figure, or a number shown). For e
 - phrase: the words in the sentence that name it, copied exactly
 Skip generic words ("the page", "it") and anything not about the screen. Do not decide when it is visible."""
 
+FRAME_W = 1280  # toolbar text (Photoshop "Add", "Subtract") is unreadable at 768
+
 VIS_PROMPT = """You look at frames of a screen recording, each labelled with its second.
-Answer whether the named thing is visible in that frame. visible is true only when the picture
-shows it, not when nearby text merely refers to it."""
+For every frame, answer whether the named thing is visible in that frame, and in seen say what in
+the frame shows it. Judge each frame on its own. The name may be in another language or script than
+the screen (a Hindi word for an English label); match it by meaning.
+- Text (a label, button, menu item, heading, number): visible when that text is legible in the
+  frame, even if small (a toolbar or options bar counts). seen quotes it. A different number or
+  label is not the named one.
+- A visual thing (a selection or highlighted area, a shape, a part of an image, a drawn edge):
+  visible when you can see it. seen says where it is and what it looks like.
+- Not visible when only nearby text refers to it, or when you cannot point at it; then seen is
+  empty."""
 
 
 class _Frame(BaseModel):
@@ -78,6 +88,7 @@ class _Mentions(BaseModel):
 class _VisFrame(BaseModel):
     t: int
     visible: bool = False
+    seen: str = ""
 
 
 class _Visibility(BaseModel):
@@ -150,7 +161,7 @@ def _frame_files(video: Path, cache: Path) -> list[Path]:
     dest.mkdir(parents=True, exist_ok=True)
     files = sorted(dest.glob("*.jpg"))
     if not files:
-        _ffmpeg("-i", str(video), "-vf", "fps=1,scale=768:-2", "-q:v", "4", str(dest / "%05d.jpg"))
+        _ffmpeg("-i", str(video), "-vf", f"fps=1,scale={FRAME_W}:-2", "-q:v", "4", str(dest / "%05d.jpg"))
         files = sorted(dest.glob("*.jpg"))
     return files
 
@@ -215,9 +226,10 @@ def _window(said: float, last: int) -> list[int]:
 
 def _visibility(
     sents: list[Sentence], found: list[dict[str, Any]], files: list[Path], cache: Path
-) -> dict[str, list[int]]:
-    path = cache / "visibility.json"
-    cached: dict[str, list[int]] = json.loads(path.read_text()) if path.exists() else {}
+) -> dict[str, dict[str, str]]:
+    """Per mention, the seconds judged visible and the evidence quoted for each (second -> seen)."""
+    path = cache / "visibility.v2.json"
+    cached: dict[str, dict[str, str]] = json.loads(path.read_text()) if path.exists() else {}
     last = len(files) - 1
     if last < 0:
         return cached
@@ -245,10 +257,14 @@ def _visibility(
             settings,
             [{"role": "system", "content": VIS_PROMPT}, {"role": "user", "content": content}],
             _Visibility,
-            reasoning=False,
         )
         wanted = set(seconds)
-        cached[key] = sorted(row.t for row in result.frames if row.visible and row.t in wanted)
+        # A yes with nothing to point at is a guess, and guesses were the false positives.
+        cached[key] = {
+            str(row.t): row.seen.strip()
+            for row in sorted(result.frames, key=lambda row: row.t)
+            if row.visible and row.seen.strip() and row.t in wanted
+        }
         path.write_text(json.dumps(cached, indent=1))
     if not path.exists():
         path.write_text(json.dumps(cached, indent=1))
@@ -256,7 +272,7 @@ def _visibility(
 
 
 def _mentions_with_visibility(
-    sents: list[Sentence], found: list[dict[str, Any]], visible: dict[str, list[int]]
+    sents: list[Sentence], found: list[dict[str, Any]], visible: dict[str, dict[str, str]]
 ) -> list[Mention]:
     out: list[Mention] = []
     for item in found:
@@ -264,7 +280,8 @@ def _mentions_with_visibility(
         phrase = str(item["phrase"])
         if not 0 <= index < len(sents):
             continue
-        out.append(Mention(index, phrase, list(visible.get(f"{index}|{phrase}", []))))
+        seen = visible.get(f"{index}|{phrase}", {})
+        out.append(Mention(index, phrase, sorted(int(second) for second in seen)))
     return out
 
 
@@ -278,7 +295,9 @@ def _nearest(said: float, seconds: list[int]) -> int | None:
     return min(seconds, key=lambda second: (abs(second - said), second))
 
 
-def _sheet(cache: Path, sents: list[Sentence], placed: list[Placed]) -> None:
+def _sheet(
+    cache: Path, sents: list[Sentence], placed: list[Placed], visible: dict[str, dict[str, str]]
+) -> None:
     ordered = sorted(placed, key=lambda item: (item.said_at, item.mention.sentence, item.mention.phrase))
     if len(ordered) > _SHEET:
         pick = {round(i * (len(ordered) - 1) / (_SHEET - 1)) for i in range(_SHEET)}
@@ -287,6 +306,7 @@ def _sheet(cache: Path, sents: list[Sentence], placed: list[Placed]) -> None:
     for item in ordered:
         sentence = sents[item.mention.sentence].text
         nearest = _nearest(item.said_at, item.mention.visible_s)
+        seen = visible.get(f"{item.mention.sentence}|{item.mention.phrase}", {})
         lines.extend(
             [
                 f"## {item.mention.phrase}",
@@ -296,7 +316,7 @@ def _sheet(cache: Path, sents: list[Sentence], placed: list[Placed]) -> None:
                 f"- offset: {'none' if item.offset is None else f'{item.offset:.2f}'}",
                 f"- visible_s: {item.mention.visible_s}",
                 f"- frame at said_at: `{_frame_path(math.floor(item.said_at))}`",
-                f"- nearest visible frame: `{_frame_path(nearest)}`"
+                f"- nearest visible frame: `{_frame_path(nearest)}`, seen: {seen.get(str(nearest), '')}"
                 if nearest is not None
                 else "- nearest visible frame: none",
                 "",
@@ -315,7 +335,7 @@ def run(video: Path, out: Path, name: str) -> dict[str, Any]:
     visible = _visibility(sents, found, files, cache)
     mentions = _mentions_with_visibility(sents, found, visible)
     result = score(sents, frames, mentions)
-    _sheet(cache, sents, result.placed)
+    _sheet(cache, sents, result.placed, visible)
     detail = [
         {
             "said_at": round(item.said_at, 2),
@@ -336,6 +356,10 @@ def _fmt(value: float | None, pct: bool = False) -> str:
     if value is None:
         return "–"
     return f"{value:.0%}" if pct else f"{value:+.1f}s"
+
+
+def _fmt_s(value: float | None) -> str:
+    return "–" if value is None else f"{value:.1f}s"
 
 
 def main() -> None:
@@ -360,11 +384,11 @@ def main() -> None:
         print(
             f"{name}: precision {_fmt(data['precision'], True)} "
             f"strict {_fmt(data['strict_precision'], True)} recall {_fmt(data['recall'], True)} "
-            f"median offset {_fmt(data['median_offset'])} ahead {data['ahead']} behind {data['behind']} "
+            f"mean miss {_fmt_s(data['mean_miss'])} ahead {data['ahead']} behind {data['behind']} "
             f"unseen {data['unseen']} / {data['mentions']}"
         )
     lines = [
-        "| video | precision | strict precision | change recall | median offset "
+        "| video | precision | strict precision | change recall | mean miss "
         "| ahead >1s | behind >1s | unseen | mentions |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
@@ -372,7 +396,7 @@ def main() -> None:
         lines.append(
             f"| {data['name']} | {_fmt(data['precision'], True)} | {_fmt(data['strict_precision'], True)} "
             f"| {_fmt(data['recall'], True)} ({data['changes_named']}/{data['changes']}) "
-            f"| {_fmt(data['median_offset'])} | {data['ahead']} | {data['behind']} "
+            f"| {_fmt_s(data['mean_miss'])} | {data['ahead']} | {data['behind']} "
             f"| {data['unseen']} | {data['mentions']} |"
         )
     args.out.mkdir(parents=True, exist_ok=True)

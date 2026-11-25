@@ -88,3 +88,27 @@ def test_change_recall_inside_and_outside_the_narrate_window() -> None:
     )
     assert inside.recall == 1.0
     assert outside.recall == 0.0
+
+
+def test_mean_miss_averages_only_the_misses() -> None:
+    frames = [FrameLabel(t, "App") for t in range(20)]
+    sents = [
+        Sentence("Alpha.", _words("Alpha.", 1.0)),
+        Sentence("Beta.", _words("Beta.", 2.0)),
+        Sentence("Gamma.", _words("Gamma.", 10.0)),
+    ]
+    mentions = [
+        Mention(0, "Alpha", [1]),  # in sync
+        Mention(1, "Beta", [5]),  # voice 3 s ahead
+        Mention(2, "Gamma", [4]),  # picture gone 5 s ago
+    ]
+    result = score(sents, frames, mentions)
+    assert result.median_offset == 0.0  # hides two misses of 3 s and 5 s
+    assert result.mean_miss == 4.0
+    assert score(sents, frames, [mentions[0]]).mean_miss is None
+
+
+def test_said_at_matches_non_latin_words() -> None:
+    text = "रीड मी स्क्रॉल करें, फिर विफल आक्शन्स रन देखें।"
+    sent = Sentence(text, _words(text, 8.0))
+    assert said_at(sent, "विफल आक्शन्स रन") == 10.5

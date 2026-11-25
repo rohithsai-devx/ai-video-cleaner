@@ -3,6 +3,7 @@ import {
   MAX_RECORDING_MS,
   formatClock,
   initialRecorderState,
+  mediaClock,
   recorderReducer,
   selfSpans,
   type RecorderEvent,
@@ -184,10 +185,43 @@ describe("selfSpans", () => {
   });
 
   it("sends nothing when the tab never hid", () => {
-    expect(monitor([{ type: "start", at: 0 }, { type: "stop", at: 20 }])).toBeNull();
-    expect(selfSpans([{ type: "start", at: 0 }, { type: "hide", at: 5 }, { type: "stop", at: 8 }], "window")).toEqual([
-      [0, 5],
-    ]);
+    expect(
+      monitor([
+        { type: "start", at: 0 },
+        { type: "stop", at: 20 },
+      ]),
+    ).toBeNull();
+    expect(
+      selfSpans(
+        [
+          { type: "start", at: 0 },
+          { type: "hide", at: 5 },
+          { type: "stop", at: 8 },
+        ],
+        "window",
+      ),
+    ).toEqual([[0, 5]]);
+  });
+});
+
+describe("mediaClock", () => {
+  it("reads the exact time when the tab comes back, with no tick while hidden", () => {
+    const clock = mediaClock();
+    clock.start(1000);
+    // Hidden from 5 s: timers throttle, so nothing ticks until the tab shows again at 17.4 s.
+    expect(clock.at(1000 + 5000)).toBe(5);
+    expect(clock.at(1000 + 17400)).toBe(17.4);
+  });
+
+  it("leaves paused time out", () => {
+    const clock = mediaClock();
+    clock.start(0);
+    clock.pause(4000);
+    expect(clock.at(9000)).toBe(4);
+    clock.resume(9000);
+    expect(clock.at(10500)).toBe(5.5);
+    clock.resume(11000); // a second resume is ignored
+    expect(clock.at(11000)).toBe(6);
   });
 });
 

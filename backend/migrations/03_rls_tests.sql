@@ -245,14 +245,16 @@ do $$ begin perform 1 from app.credentials_for('a@x.com'); raise exception 'FAIL
 exception when insufficient_privilege then raise notice 'PASS T23 worker cannot read credentials'; end $$;
 rollback;
 
--- T25 self_spans: the owner can set it, another workspace's api user cannot
+-- T25 self_spans: the owner can set it, another workspace's api user cannot.
+-- The check runs after reset role: as user a, workspace 2's row is invisible, so a count there proves nothing.
 begin; set local role app_api; select set_config('app.user_id','00000000-0000-0000-0000-00000000000a',true);
+update videos set self_spans = '[[0, 1.5]]'::jsonb where id = '20000000-0000-0000-0000-000000000001';
+update videos set self_spans = '[[0, 2]]'::jsonb where id = '20000000-0000-0000-0000-000000000002';
+reset role;
 do $$ begin
-  update videos set self_spans = '[[0, 1.5]]'::jsonb where id = '20000000-0000-0000-0000-000000000001';
   assert (select self_spans from videos where id = '20000000-0000-0000-0000-000000000001') = '[[0, 1.5]]'::jsonb,
     'FAIL T25 owner update did not store self_spans';
-  update videos set self_spans = '[[0, 2]]'::jsonb where id = '20000000-0000-0000-0000-000000000002';
-  assert (select count(*) from videos where self_spans = '[[0, 2]]'::jsonb) = 0,
+  assert (select self_spans from videos where id = '20000000-0000-0000-0000-000000000002') is null,
     'FAIL T25 another workspace self_spans was written';
   raise notice 'PASS T25 owner can set self_spans; another workspace cannot';
 end $$;

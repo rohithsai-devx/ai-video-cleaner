@@ -20,6 +20,7 @@ import {
   MAX_RECORDING_MS,
   formatClock,
   initialRecorderState,
+  mediaClock,
   recorderReducer,
   selfSpans,
   type SelfSpanEvent,
@@ -54,6 +55,7 @@ export function RecordScreen() {
   const previewRef = useRef<HTMLVideoElement | null>(null);
   const durationRef = useRef(0);
   const spanEvents = useRef<SelfSpanEvent[]>([]);
+  const spanClock = useRef(mediaClock());
   const surfaceRef = useRef<string | null>(null);
   const sessionRef = useRef<UploadSession | null>(null);
   const posterRef = useRef<Promise<Blob | null>>(Promise.resolve(null));
@@ -192,20 +194,14 @@ export function RecordScreen() {
           : null;
   }, [state.status]);
 
-  // Media time for the span marks. Paused time is not in elapsedMs, so it does not shift them.
-  useEffect(() => {
-    if (state.status === "recording" || state.status === "paused") {
-      durationRef.current = state.elapsedMs / 1000;
-    }
-  }, [state.status, state.elapsedMs]);
-
-  // The tab showing itself is the Stepwise screen. Hidden time stays out of the spans.
+  // The tab showing itself is the Stepwise screen. Marks read the media clock at the event itself:
+  // the UI clock lags up to a recorder chunk (1 s) while the tab is hidden.
   useEffect(() => {
     if (state.status !== "recording" && state.status !== "paused") return;
     const onVisibility = () => {
       spanEvents.current.push({
         type: document.visibilityState === "hidden" ? "hide" : "show",
-        at: durationRef.current,
+        at: spanClock.current.at(performance.now()),
       });
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -226,6 +222,7 @@ export function RecordScreen() {
         onData: () => clockRef.current(),
       });
       captureRef.current = capture;
+      spanClock.current.start(performance.now());
       spanEvents.current = [{ type: "start", at: 0 }];
       surfaceRef.current = capture.displaySurface ?? null;
       dispatch({ type: "STREAM_READY", hasDisplayAudio: !systemAudio || capture.hasDisplayAudio });
@@ -241,9 +238,11 @@ export function RecordScreen() {
     if (!capture) return;
     if (state.status === "recording") {
       capture.pause();
+      spanClock.current.pause(performance.now());
       dispatch({ type: "PAUSE" });
     } else {
       capture.resume();
+      spanClock.current.resume(performance.now());
       dispatch({ type: "RESUME" });
     }
   }

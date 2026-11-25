@@ -67,9 +67,7 @@ export function ScriptPanel({
                   Script block {index + 1}
                   {flagged ? <FlaggedTag /> : null}
                 </span>
-                <span>
-                  {block.est_dur.toFixed(1)} s
-                </span>
+                <span>{block.est_dur.toFixed(1)} s</span>
               </label>
               <textarea
                 id={`block-${block.block_id}`}

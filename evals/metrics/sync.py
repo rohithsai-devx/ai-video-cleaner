@@ -15,6 +15,8 @@ Scores:
 - **strict_precision**: the same hits over every mention, so a thing never seen counts as a miss.
 - **recall**: of the visible changes, the share a mention is said within
   ``[t - TOL_S, t + NARRATE_S]``.
+- **mean_miss**: the average size of the misses (``|offset| > TOL_S``). The median offset is
+  usually 0, because most mentions land inside a visible run, so it hides how far off the misses are.
 - **offset**: said time minus the nearest visible run (0 inside it; negative = the voice is ahead of
   the picture, positive = the picture has already gone). ``ahead`` and ``behind`` count mentions off
   by more than ``TOL_S``. A mention with no yes inside its window is ``unseen``.
@@ -22,6 +24,7 @@ Scores:
 
 import re
 import statistics
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -32,7 +35,6 @@ NARRATE_S = 4.0  # a change counts as narrated when a mention is said by this lo
 WINDOW_S = 8  # visibility looks this far either side of the moment a thing is said
 _CHANGE_GAP_S = 2  # consecutive changes closer than this are one change, at the first second
 _END = re.compile(r"[.!?]$")
-_TOKEN = re.compile(r"[a-z0-9]+")
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,7 @@ class SyncScore:
     strict_precision: float | None
     recall: float | None
     median_offset: float | None
+    mean_miss: float | None
     mentions: int
     unseen: int
     ahead: int
@@ -102,10 +105,20 @@ def sentences(words: Sequence[Word]) -> list[Sentence]:
     return out
 
 
+def _tokens(text: str) -> list[str]:
+    """Lower-cased words with punctuation and symbols dropped. Any script: the voice may be Hindi."""
+    out: list[str] = []
+    for piece in text.lower().split():
+        word = "".join(c for c in piece if not unicodedata.category(c).startswith(("P", "S")))
+        if word:
+            out.append(word)
+    return out
+
+
 def said_at(sentence: Sentence, phrase: str) -> float:
     """Start time of the phrase's first words inside the sentence; the sentence start if not found."""
-    want = _TOKEN.findall(phrase.lower())
-    tokens = [(_TOKEN.findall(w.w.lower()), w) for w in sentence.words]
+    want = _tokens(phrase)
+    tokens = [(_tokens(w.w), w) for w in sentence.words]
     flat = [(tok, w) for toks, w in tokens for tok in toks]
     if not want or not flat:
         return sentence.start
@@ -163,6 +176,7 @@ def score(sents: Sequence[Sentence], frames: Sequence[FrameLabel], mentions: Seq
     seen = [item for item in placed if item.offset is not None]
     offsets = [item.offset for item in seen if item.offset is not None]
     hits = sum(1 for item in offsets if abs(item) <= TOL_S)
+    misses = [abs(item) for item in offsets if abs(item) > TOL_S]
     changes = changes_of(frames)
     named = sum(
         1
@@ -174,6 +188,7 @@ def score(sents: Sequence[Sentence], frames: Sequence[FrameLabel], mentions: Seq
         strict_precision=hits / len(placed) if placed else None,
         recall=named / len(changes) if changes else None,
         median_offset=statistics.median(offsets) if offsets else None,
+        mean_miss=statistics.fmean(misses) if misses else None,
         mentions=len(placed),
         unseen=len(placed) - len(seen),
         ahead=sum(1 for item in offsets if item < -TOL_S),

@@ -109,6 +109,40 @@ export function selfSpans(
   return hidden ? spans : null;
 }
 
+export type MediaClock = {
+  start(now: number): void;
+  pause(now: number): void;
+  resume(now: number): void;
+  /** Recording seconds at ``now``: wall time while recording, frozen while paused. */
+  at(now: number): number;
+};
+
+/**
+ * The clock for the span marks. It reads the time at the moment of the event, so a hidden tab, where
+ * timers throttle and the UI clock only moves once per recorder chunk, still gets an exact mark.
+ */
+export function mediaClock(): MediaClock {
+  let base = 0;
+  let since: number | null = null;
+  return {
+    start(now) {
+      base = 0;
+      since = now;
+    },
+    pause(now) {
+      if (since === null) return;
+      base += now - since;
+      since = null;
+    },
+    resume(now) {
+      if (since === null) since = now;
+    },
+    at(now) {
+      return (base + (since === null ? 0 : now - since)) / 1000;
+    },
+  };
+}
+
 export function formatClock(ms: number): string {
   const total = Math.floor(Math.max(0, ms) / 1000);
   const mm = String(Math.floor(total / 60)).padStart(2, "0");
