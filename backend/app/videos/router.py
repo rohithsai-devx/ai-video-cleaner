@@ -13,6 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Body, HTTPException, Query, status
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from app.auth import CurrentUser
 from app.runs.schemas import RunSummary
@@ -157,7 +158,8 @@ async def confirm_upload(
                 "update videos set status = 'uploaded', raw_uri = %s,"
                 " duration_s = coalesce(%s, duration_s), width = coalesce(%s, width),"
                 " height = coalesce(%s, height), fps = coalesce(%s, fps),"
-                " poster_uri = coalesce(%s, poster_uri)"
+                " poster_uri = coalesce(%s, poster_uri),"
+                " self_spans = coalesce(%s, self_spans)"
                 " where id = %s and status = 'uploading'",
                 (
                     uri,
@@ -166,6 +168,7 @@ async def confirm_upload(
                     meta.height,
                     meta.fps,
                     poster if has_poster else None,
+                    Jsonb(meta.self_spans) if meta.self_spans is not None else None,
                     video_id,
                 ),
             )

@@ -8,6 +8,7 @@ injected speaker; without one it raises a terminal ``ProviderError``, never a si
 import array
 import asyncio
 import json
+import logging
 import re
 import sys
 import tempfile
@@ -27,6 +28,12 @@ from app.runs.timeline import Unit, plan_render
 from app.runs.voice_clips import ClipRef, clip_uri, failure_marker, read_clip, resolve_voice, sidecar
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.storage import GcsStorage
+
+log = logging.getLogger(__name__)
+
+# A tab switch takes a frame or two to paint, so each edge that touches kept footage grows by this.
+SELF_PAD_S = 0.2
+SELF_MIN_REMAIN_S = 3.0
 
 # Same budget as the graph's RetryPolicy: three attempts, then the error fails the stage.
 _SPEAK_ATTEMPTS = 3
@@ -108,8 +115,93 @@ async def probe(path: Path) -> Probe:
     )
 
 
+def prepare_self_spans(spans: Sequence[Sequence[float]], duration: float) -> list[tuple[float, float]] | None:
+    """Pad, clamp and merge recorder spans. None means the guard refused the cut."""
+    padded: list[tuple[float, float]] = []
+    for raw_span in spans:
+        start, end = float(raw_span[0]), float(raw_span[1])
+        if start > 0:
+            start -= SELF_PAD_S
+        if end < duration:
+            end += SELF_PAD_S
+        start = min(max(start, 0.0), duration)
+        end = min(max(end, 0.0), duration)
+        if end > start:
+            padded.append((start, end))
+    merged = _merge_spans(padded)
+    covered = sum(end - start for start, end in merged)
+    if not merged:
+        return []
+    if covered > duration * 0.5 or duration - covered < SELF_MIN_REMAIN_S:
+        log.info("ignoring self spans; they would remove %.1fs of %.1fs", covered, duration)
+        return None
+    return merged
+
+
+def _merge_spans(spans: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    ordered = sorted(spans)
+    if not ordered:
+        return []
+    merged = [ordered[0]]
+    for start, end in ordered[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _kept(spans: Sequence[tuple[float, float]], duration: float) -> list[tuple[float, float]]:
+    cursor = 0.0
+    kept: list[tuple[float, float]] = []
+    for start, end in spans:
+        if start > cursor:
+            kept.append((cursor, start))
+        cursor = max(cursor, end)
+    if cursor < duration:
+        kept.append((cursor, duration))
+    return [(start, end) for start, end in kept if end - start > 0.01]
+
+
+async def _excise(src: Path, dest: Path, spans: Sequence[tuple[float, float]], info: Probe) -> None:
+    """Cut picture and sound together. The result is still a raw file for ``transcode``."""
+    keeps = _kept(spans, info.duration)
+    parts: list[str] = []
+    for index, (start, end) in enumerate(keeps):
+        parts.append(f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{index}]")
+        if info.has_audio:
+            parts.append(f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{index}]")
+    count = len(keeps)
+    if info.has_audio:
+        joined = "".join(f"[v{index}][a{index}]" for index in range(count))
+        parts.append(f"{joined}concat=n={count}:v=1:a=1[v][a]")
+        maps = ["-map", "[v]", "-map", "[a]", "-c:a", "aac"]
+    else:
+        joined = "".join(f"[v{index}]" for index in range(count))
+        parts.append(f"{joined}concat=n={count}:v=1:a=0[v]")
+        maps = ["-map", "[v]", "-an"]
+    await _ffmpeg(
+        "-i",
+        str(src),
+        "-filter_complex",
+        ";".join(parts),
+        *maps,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(dest),
+    )
+
+
 async def preprocess(
-    storage: GcsStorage, run: RunRef, raw_uri: str, *, transcribe: Transcriber | None = None
+    storage: GcsStorage,
+    run: RunRef,
+    raw_uri: str,
+    *,
+    transcribe: Transcriber | None = None,
+    self_spans: Sequence[Sequence[float]] | None = None,
 ) -> PreprocessResult:
     if transcribe is None:
         raise ProviderError("transcriber is not configured for media preprocessing", retryable=False)
@@ -119,6 +211,15 @@ async def preprocess(
         await storage.download_to(raw_uri, raw)
         info = await probe(raw)
         guard_duration(info.duration)
+        if self_spans:
+            ready = prepare_self_spans(self_spans, info.duration)
+            if ready:
+                cut = work / "cut.mp4"
+                await _excise(raw, cut, ready, info)
+                removed = sum(end - start for start, end in ready)
+                log.info("removed %.1fs of the Stepwise screen before preprocessing", removed)
+                raw = cut
+                info = await probe(raw)
         mezz = work / "mezz.mp4"
         wav = work / "audio.wav"
         await transcode(raw, mezz, wav, info)

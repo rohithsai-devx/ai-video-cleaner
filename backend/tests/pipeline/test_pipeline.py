@@ -483,7 +483,8 @@ class _BoomPreprocess(FixtureEngines):
         self._run_id = run_id
         self.saw: str | None = None
 
-    async def preprocess(self, run: Any, raw_uri: str) -> Any:
+    async def preprocess(self, run: Any, raw_uri: str, *, self_spans: Any = None) -> Any:
+        del self_spans
         self.saw = (await _status(self._user_id, self._run_id))["status"]
         raise RuntimeError("boom")
 
@@ -496,9 +497,9 @@ class _PreprocessAfterCommit(FixtureEngines):
         self._user_id = user_id
         self._run_id = run_id
 
-    async def preprocess(self, run: Any, raw_uri: str) -> Any:
+    async def preprocess(self, run: Any, raw_uri: str, *, self_spans: Any = None) -> Any:
         assert (await _status(self._user_id, self._run_id))["status"] == "preprocessing"
-        return await super().preprocess(run, raw_uri)
+        return await super().preprocess(run, raw_uri, self_spans=self_spans)
 
 
 async def test_preprocess_failure_after_status_commit_marks_the_run_failed(
@@ -560,8 +561,8 @@ async def test_preprocess_sees_committed_status_and_a_replay_is_a_no_op(
 class _NoSpeech(FixtureEngines):
     """A recording with no speech: preprocess finds zero words."""
 
-    async def preprocess(self, run: Any, raw_uri: str) -> Any:
-        pre = await super().preprocess(run, raw_uri)
+    async def preprocess(self, run: Any, raw_uri: str, *, self_spans: Any = None) -> Any:
+        pre = await super().preprocess(run, raw_uri, self_spans=self_spans)
         return pre.model_copy(update={"words": []})
 
 
@@ -615,7 +616,7 @@ async def test_relay_sets_sent_at_only_after_handle(
     seen: dict[UUID, Any] = {}
 
     class _Watch(FixtureEngines):
-        async def preprocess(self, run: Any, raw_uri: str) -> Any:
+        async def preprocess(self, run: Any, raw_uri: str, *, self_spans: Any = None) -> Any:
             relay_url = get_settings().database_url_relay
             assert relay_url
             conn = await db.connect_as(relay_url, db.RELAY_ROLE)
@@ -628,7 +629,7 @@ async def test_relay_sets_sent_at_only_after_handle(
                 await conn.close()
             assert row is not None
             seen[run.id] = row["sent_at"]
-            return await super().preprocess(run, raw_uri)
+            return await super().preprocess(run, raw_uri, self_spans=self_spans)
 
     stop = asyncio.Event()
     worker = asyncio.create_task(relay.run_in_process(stop, _Watch(storage), storage))

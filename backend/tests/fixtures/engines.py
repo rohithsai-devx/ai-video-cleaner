@@ -93,7 +93,9 @@ class FixtureEngines:
         self.fix_error: Exception | None = None
         self._storage = storage
 
-    async def preprocess(self, run: RunRef, raw_uri: str) -> PreprocessResult:
+    async def preprocess(
+        self, run: RunRef, raw_uri: str, *, self_spans: Sequence[Sequence[float]] | None = None
+    ) -> PreprocessResult:
         return PreprocessResult(
             mezz_uri=raw_uri,
             audio_uri=raw_uri,

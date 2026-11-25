@@ -245,6 +245,19 @@ do $$ begin perform 1 from app.credentials_for('a@x.com'); raise exception 'FAIL
 exception when insufficient_privilege then raise notice 'PASS T23 worker cannot read credentials'; end $$;
 rollback;
 
+-- T25 self_spans: the owner can set it, another workspace's api user cannot
+begin; set local role app_api; select set_config('app.user_id','00000000-0000-0000-0000-00000000000a',true);
+do $$ begin
+  update videos set self_spans = '[[0, 1.5]]'::jsonb where id = '20000000-0000-0000-0000-000000000001';
+  assert (select self_spans from videos where id = '20000000-0000-0000-0000-000000000001') = '[[0, 1.5]]'::jsonb,
+    'FAIL T25 owner update did not store self_spans';
+  update videos set self_spans = '[[0, 2]]'::jsonb where id = '20000000-0000-0000-0000-000000000002';
+  assert (select count(*) from videos where self_spans = '[[0, 2]]'::jsonb) = 0,
+    'FAIL T25 another workspace self_spans was written';
+  raise notice 'PASS T25 owner can set self_spans; another workspace cannot';
+end $$;
+rollback;
+
 -- T24 output_run_id of another video rejected (same composite FK shape as current_run_id)
 begin;
 do $$ begin

@@ -120,6 +120,8 @@ export type UploadRecordingInput = {
   durationS: number;
   width?: number;
   height?: number;
+  /** [start, end] seconds where the Stepwise tab was on screen. Omitted when there are none. */
+  selfSpans?: [number, number][] | null;
   onProgress?: UploadProgress;
   signal?: AbortSignal;
   /** Injected for tests; defaults to the app's API client and global fetch. */
@@ -173,6 +175,7 @@ export async function uploadRecording(input: UploadRecordingInput): Promise<{ vi
       duration_s: input.durationS > 0 ? input.durationS : null,
       ...(input.width ? { width: input.width } : {}),
       ...(input.height ? { height: input.height } : {}),
+      ...(input.selfSpans?.length ? { self_spans: input.selfSpans } : {}),
     },
   });
   if (done.error) throw new Error("Upload finished but could not be confirmed");

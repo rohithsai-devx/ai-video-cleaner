@@ -224,12 +224,13 @@ async def _fix_options(conn: Conn, run_id: UUID) -> FixOptions:
     return FixOptions.model_validate(row["fix_options"] or {})
 
 
-async def _raw_uri(conn: Conn, run: RunRef) -> str:
-    cur = await conn.execute("select raw_uri from videos where id = %s", (run.video_id,))
+async def _raw_uri(conn: Conn, run: RunRef) -> tuple[str, list[list[float]] | None]:
+    cur = await conn.execute("select raw_uri, self_spans from videos where id = %s", (run.video_id,))
     row = await cur.fetchone()
     if row is None or row["raw_uri"] is None:
         raise RuntimeError(f"video {run.video_id} has no raw upload")
-    return str(row["raw_uri"])
+    spans = row["self_spans"]
+    return str(row["raw_uri"]), spans if spans else None
 
 
 async def _preprocess(task: Task, engines: Engines) -> list[Event]:
@@ -237,14 +238,14 @@ async def _preprocess(task: Task, engines: Engines) -> list[Event]:
         run = await _gate(conn, task, "queued", "preprocessing")
         if run is None:
             return []
-        raw_uri = await _raw_uri(conn, run)
+        raw_uri, self_spans = await _raw_uri(conn, run)
         events: list[Event] = []
         if run.status == "queued":
             events = await lifecycle.advance(conn, run, "preprocessing", stage="preprocess")
             run = dataclasses.replace(run, status="preprocessing", stage="preprocess")
     # Beat 2. The status commit has landed, so ffmpeg holds no run-row lock and no connection.
     try:
-        pre = await engines.preprocess(run, raw_uri)
+        pre = await engines.preprocess(run, raw_uri, self_spans=self_spans)
     except (OSError, RecordingTooLong, RuntimeError) as exc:
         raise MediaStageError(too_long=isinstance(exc, RecordingTooLong)) from exc
     async with worker_tx(task.workspace_id) as conn:

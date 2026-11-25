@@ -91,6 +91,8 @@ export type Capture = {
   preview: MediaStream;
   width?: number;
   height?: number;
+  /** monitor, window, or browser. Absent when the browser does not report it. */
+  displaySurface?: string;
   mimeType: string;
   pause(): void;
   resume(): void;
@@ -169,12 +171,13 @@ export async function startCapture({
     videoTrack.addEventListener("ended", handleEnded);
     recorder.start(1000);
 
-    const { width, height } = videoTrack.getSettings();
+    const { width, height, displaySurface } = videoTrack.getSettings();
     return {
       hasDisplayAudio,
       preview: display,
       width,
       height,
+      displaySurface,
       mimeType,
       pause: () => recorder.state === "recording" && recorder.pause(),
       resume: () => recorder.state === "paused" && recorder.resume(),

@@ -28,7 +28,9 @@ class MediaEngines:
         self._bundle = bundle
         self._reviewer = reviewer  # REVIEWER_MODEL on the same wire; None reuses the writer's bundle
 
-    async def preprocess(self, run: RunRef, raw_uri: str) -> PreprocessResult:
+    async def preprocess(
+        self, run: RunRef, raw_uri: str, *, self_spans: Sequence[Sequence[float]] | None = None
+    ) -> PreprocessResult:
         bundle = self._bundle
 
         def transcribe(path: Path) -> list[Word]:
@@ -36,7 +38,11 @@ class MediaEngines:
             return bundle.transcribe(make_call(str(run.workspace_id), str(run.id), "transcribe"), str(path))
 
         return await media.preprocess(
-            self._storage, run, raw_uri, transcribe=None if bundle is None else transcribe
+            self._storage,
+            run,
+            raw_uri,
+            transcribe=None if bundle is None else transcribe,
+            self_spans=self_spans,
         )
 
     def _speak(self, run: RunRef, voice_id: str | None) -> Callable[[str], float]:

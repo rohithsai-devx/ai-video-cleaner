@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.contracts.enums import VideoStatus
 from app.runs.schemas import RunSummary
@@ -30,6 +30,26 @@ class VideoUploaded(BaseModel):
     width: int | None = Field(default=None, gt=0)
     height: int | None = Field(default=None, gt=0)
     fps: float | None = Field(default=None, gt=0)
+    # [start, end] in recording seconds where the Stepwise tab itself was on screen.
+    self_spans: list[tuple[float, float]] | None = None
+
+    @model_validator(mode="after")
+    def _spans_fit_the_recording(self) -> "VideoUploaded":
+        spans = self.self_spans
+        if not spans:
+            return self
+        if len(spans) > 50:
+            raise ValueError("at most 50 self_spans")
+        last_end = -1.0
+        for start, end in spans:
+            if start < 0 or start >= end:
+                raise ValueError("each self_span needs 0 <= start < end")
+            if start < last_end:
+                raise ValueError("self_spans must be sorted and non-overlapping")
+            if self.duration_s is not None and end > self.duration_s + 0.5:
+                raise ValueError("a self_span ends after the recording")
+            last_end = end
+        return self
 
 
 class Video(BaseModel):

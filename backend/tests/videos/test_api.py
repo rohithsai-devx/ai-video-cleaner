@@ -528,6 +528,34 @@ async def test_voice_list_requires_auth_and_returns_configured_default(api: http
     }
 
 
+async def test_uploaded_rejects_bad_self_spans(api: httpx.AsyncClient, storage: FakeStorage) -> None:
+    h = await _user(api)
+    vid = (await api.post("/videos", json={"title": "Spans"}, headers=h)).json()["video_id"]
+    storage.objects.add(storage.raw_uri(vid))
+    for body in (
+        {"duration_s": 20, "self_spans": [[5, 3]]},
+        {"duration_s": 20, "self_spans": [[0, 5], [4, 8]]},
+        {"duration_s": 20, "self_spans": [[0, 21]]},
+        {"duration_s": 30, "self_spans": [[i * 0.4, i * 0.4 + 0.2] for i in range(51)]},
+    ):
+        r = await api.post(f"/videos/{vid}/uploaded", json=body, headers=h)
+        assert r.status_code == 422, body
+
+
+async def test_uploaded_stores_self_spans(api: httpx.AsyncClient, storage: FakeStorage) -> None:
+    h = await _user(api)
+    vid = (await api.post("/videos", json={"title": "Spans"}, headers=h)).json()["video_id"]
+    storage.objects.add(storage.raw_uri(vid))
+    spans = [[0, 5], [17, 20]]
+    r = await api.post(f"/videos/{vid}/uploaded", json={"duration_s": 20, "self_spans": spans}, headers=h)
+    assert r.status_code == 200, r.text
+    async with worker_tx(r.json()["workspace_id"]) as conn:
+        cur = await conn.execute("select self_spans from videos where id = %s", (vid,))
+        row = await cur.fetchone()
+    assert row is not None
+    assert row[0] == spans
+
+
 async def test_uploaded_rejects_overlong_recording(api: httpx.AsyncClient, storage: FakeStorage) -> None:
     h = await _user(api)
     vid = (await api.post("/videos", json={"title": "Long"}, headers=h)).json()["video_id"]

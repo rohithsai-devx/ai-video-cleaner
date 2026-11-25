@@ -73,6 +73,42 @@ export function recorderReducer(state: RecorderState, event: RecorderEvent): Rec
   }
 }
 
+export type SelfSpanEvent =
+  | { type: "start"; at: number }
+  | { type: "hide"; at: number }
+  | { type: "show"; at: number }
+  | { type: "stop"; at: number };
+
+/**
+ * Media-time spans where this tab was visible. Times are the recording clock (paused time is
+ * already excluded by the caller). Returns null when the capture is a single tab, or the tab
+ * never hid, because Stepwise was either never in the picture or we cannot tell.
+ */
+export function selfSpans(
+  events: SelfSpanEvent[],
+  surface: string | null | undefined,
+): [number, number][] | null {
+  if (surface !== "monitor" && surface !== "window") return null;
+  let open: number | null = null;
+  let hidden = false;
+  const spans: [number, number][] = [];
+  const close = (at: number) => {
+    if (open !== null && at > open) spans.push([open, at]);
+    open = null;
+  };
+  for (const event of events) {
+    if (event.type === "start" || event.type === "show") {
+      if (open === null) open = event.at;
+    } else if (event.type === "hide") {
+      hidden = true;
+      close(event.at);
+    } else {
+      close(event.at);
+    }
+  }
+  return hidden ? spans : null;
+}
+
 export function formatClock(ms: number): string {
   const total = Math.floor(Math.max(0, ms) / 1000);
   const mm = String(Math.floor(total / 60)).padStart(2, "0");

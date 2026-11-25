@@ -178,6 +178,40 @@ describe("uploadRecording", () => {
     expect(onProgress).toHaveBeenLastCalledWith(1234, 1234);
   });
 
+  it("sends self spans when the recorder marked the Stepwise tab", async () => {
+    const gcs = fakeGcs();
+    const api: { path: string; body: unknown }[] = [];
+    const client = createFetchClient<paths>({
+      baseUrl: "http://api.test",
+      fetch: (async (req: Request) => {
+        const path = new URL(req.url).pathname;
+        const text = await req.text();
+        api.push({ path, body: text ? JSON.parse(text) : null });
+        if (path === "/videos")
+          return Response.json({ video_id: "v1", upload_url: UPLOAD_URL }, { status: 201 });
+        return Response.json({ id: "v1" }, { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await uploadRecording({
+      blob: blobOf(20),
+      title: "Demo",
+      durationS: 20,
+      selfSpans: [
+        [0, 5],
+        [17, 20],
+      ],
+      client,
+      fetch: gcs.impl,
+    });
+    expect(api[1]?.body).toEqual({
+      duration_s: 20,
+      self_spans: [
+        [0, 5],
+        [17, 20],
+      ],
+    });
+  });
+
   it("throws when POST /videos fails, without touching GCS", async () => {
     const gcs = fakeGcs();
     const client = createFetchClient<paths>({

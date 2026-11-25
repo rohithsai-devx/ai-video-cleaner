@@ -16,7 +16,14 @@ import {
   type Capture,
   type MicHandle,
 } from "./media";
-import { MAX_RECORDING_MS, formatClock, initialRecorderState, recorderReducer } from "./machine";
+import {
+  MAX_RECORDING_MS,
+  formatClock,
+  initialRecorderState,
+  recorderReducer,
+  selfSpans,
+  type SelfSpanEvent,
+} from "./machine";
 
 type UploadState =
   | { phase: "idle" }
@@ -46,6 +53,8 @@ export function RecordScreen() {
   const stopStartedRef = useRef(false);
   const previewRef = useRef<HTMLVideoElement | null>(null);
   const durationRef = useRef(0);
+  const spanEvents = useRef<SelfSpanEvent[]>([]);
+  const surfaceRef = useRef<string | null>(null);
   const sessionRef = useRef<UploadSession | null>(null);
   const posterRef = useRef<Promise<Blob | null>>(Promise.resolve(null));
   // Advances the clock; the interval drives it while visible, recorder chunks while the tab is hidden (timers throttle).
@@ -138,6 +147,7 @@ export function RecordScreen() {
         durationS: durationRef.current,
         width: capture?.width,
         height: capture?.height,
+        selfSpans: selfSpans(spanEvents.current, surfaceRef.current),
         signal: controller.signal,
         session: sessionRef.current ?? undefined,
         onSession: (s) => {
@@ -160,6 +170,7 @@ export function RecordScreen() {
     if (!capture) return;
     stopStartedRef.current = true;
     durationRef.current = state.elapsedMs / 1000;
+    spanEvents.current.push({ type: "stop", at: durationRef.current });
     capture
       .stop()
       .then((blob) => {
@@ -181,10 +192,32 @@ export function RecordScreen() {
           : null;
   }, [state.status]);
 
+  // Media time for the span marks. Paused time is not in elapsedMs, so it does not shift them.
+  useEffect(() => {
+    if (state.status === "recording" || state.status === "paused") {
+      durationRef.current = state.elapsedMs / 1000;
+    }
+  }, [state.status, state.elapsedMs]);
+
+  // The tab showing itself is the Stepwise screen. Hidden time stays out of the spans.
+  useEffect(() => {
+    if (state.status !== "recording" && state.status !== "paused") return;
+    const onVisibility = () => {
+      spanEvents.current.push({
+        type: document.visibilityState === "hidden" ? "hide" : "show",
+        at: durationRef.current,
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [state.status]);
+
   async function start() {
     dispatch({ type: "START" });
     stopStartedRef.current = false;
     posterRef.current = Promise.resolve(null);
+    spanEvents.current = [];
+    surfaceRef.current = null;
     try {
       const capture = await startCapture({
         mic: micRef.current?.stream ?? null,
@@ -193,6 +226,8 @@ export function RecordScreen() {
         onData: () => clockRef.current(),
       });
       captureRef.current = capture;
+      spanEvents.current = [{ type: "start", at: 0 }];
+      surfaceRef.current = capture.displaySurface ?? null;
       dispatch({ type: "STREAM_READY", hasDisplayAudio: !systemAudio || capture.hasDisplayAudio });
     } catch (err) {
       if (err instanceof CaptureCancelledError) dispatch({ type: "CANCEL" });
@@ -218,6 +253,8 @@ export function RecordScreen() {
     captureRef.current = null;
     blobRef.current = null;
     sessionRef.current = null; // a discarded take must never resume into its old video
+    spanEvents.current = [];
+    surfaceRef.current = null;
     posterRef.current = Promise.resolve(null);
     setUpload({ phase: "idle" });
     dispatch({ type: "RESET" });

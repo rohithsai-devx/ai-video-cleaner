@@ -188,8 +188,12 @@ Describe the segment so an editor can shorten the recording without losing what 
   (a result appearing, a click that matters). Empty when nothing is critical.
 - screen_text: meaningful visible labels, button names, headings and values, exactly as shown. The
   narration may only name things listed here or spoken, so include every term a viewer would need.
-  Leave out browser chrome (tabs, address bar, bookmarks), operating system UI and the screen
-  recorder's own controls: they are not part of what is being shown.
+  Leave out browser chrome (tabs, address bar, bookmarks) and operating system UI: they are not
+  part of what is being shown.
+- When the frames show the Stepwise recorder page itself (the recording timer, the Stop button,
+  the Stepwise record screen): if that is the whole segment, set idle true and say so in label.
+  If it is only part of the segment, say in label and reasoning which part, and do not describe
+  that part as the page that follows.
 - Leave out anything about the recording session itself (starting or stopping sharing, recorder
   controls or overlays, camera or mic indicators, browser or operating-system chrome); those are
   not actions. This holds for label and actions too, not only screen_text.

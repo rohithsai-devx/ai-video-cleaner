@@ -1401,6 +1401,11 @@ export interface components {
             fps?: number | null;
             /** Height */
             height?: number | null;
+            /** Self Spans */
+            self_spans?: [
+                number,
+                number
+            ][] | null;
             /** Width */
             width?: number | null;
         };

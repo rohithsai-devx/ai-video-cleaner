@@ -39,7 +39,9 @@ class AgentOutput(BaseModel):
 
 
 class Engines(Protocol):
-    async def preprocess(self, run: RunRef, raw_uri: str) -> PreprocessResult: ...
+    async def preprocess(
+        self, run: RunRef, raw_uri: str, *, self_spans: Sequence[Sequence[float]] | None = None
+    ) -> PreprocessResult: ...
 
     async def propose(
         self,

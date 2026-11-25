@@ -58,6 +58,28 @@ _RUN = RunRef(
 )
 
 
+def _expect_spans(got: list[tuple[float, float]] | None, *expected: tuple[float, float]) -> None:
+    assert got is not None and len(got) == len(expected)
+    for (start, end), (want_start, want_end) in zip(got, expected, strict=True):
+        assert start == pytest.approx(want_start)
+        assert end == pytest.approx(want_end)
+
+
+def test_prepare_self_spans_pads_clamps_and_merges() -> None:
+    _expect_spans(media.prepare_self_spans([[0, 2]], 6), (0.0, 2.2))
+    _expect_spans(media.prepare_self_spans([[2, 4]], 10), (1.8, 4.2))
+    # The end past the recording is clamped, and padding pulls the start back.
+    _expect_spans(media.prepare_self_spans([[9.9, 10.4]], 10), (9.7, 10.0))
+    # Padding makes these two overlap, so they become one span.
+    _expect_spans(media.prepare_self_spans([[1, 2], [2.1, 3]], 10), (0.8, 3.2))
+
+
+def test_prepare_self_spans_ignores_a_cut_that_removes_too_much() -> None:
+    assert media.prepare_self_spans([[0, 11]], 20) is None  # more than half
+    assert media.prepare_self_spans([[0, 2.2]], 5) is None  # under 3s would remain
+    _expect_spans(media.prepare_self_spans([[0, 4.8]], 10), (0.0, 5.0))  # exactly half stays
+
+
 def test_duration_guard_rejects_over_900_seconds() -> None:
     assert MAX_RECORDING_SECONDS == 900
     assert guard_duration(900) is None
@@ -496,6 +518,37 @@ async def test_a_recording_without_audio_skips_transcription(tmp_path: Path) -> 
     pre = await MediaEngines(storage, _stt(never)).preprocess(_RUN, storage.raw_uri(_RUN.video_id))
     assert pre.words == []
     assert pre.duration == pytest.approx(2, abs=0.3)
+
+
+@pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")
+async def test_preprocess_cuts_self_spans_before_the_mezz(tmp_path: Path) -> None:
+    """A 6s clip with the first 2s marked drops them, pad included. The stored raw stays whole."""
+    storage = _Disk(tmp_path / "obj")
+    raw = tmp_path / "raw.mp4"
+    await _bin(
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=c=black:s=160x120:r=10:d=2",
+        "-f", "lavfi", "-i", "color=c=white:s=160x120:r=10:d=4",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=6",
+        "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]",
+        "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        str(raw),
+    )  # fmt: skip
+    uri = storage.raw_uri(_RUN.video_id)
+    await asyncio.to_thread(storage.seed, uri, raw)
+
+    def words(path: Path) -> list[Word]:
+        assert path.name == "audio.mp3"
+        return [Word(w="kept", start=0.4, end=0.8)]
+
+    pre = await MediaEngines(storage, _stt(words)).preprocess(_RUN, uri, self_spans=[[0, 2]])
+    assert pre.duration == pytest.approx(3.8, abs=0.4)
+    assert pre.words == [Word(w="kept", start=0.4, end=0.8)]
+    assert pre.words[-1].end <= pre.duration
+    assert pre.keyframes[0].t == pytest.approx(0, abs=0.05)
+    assert all(0 <= frame.t <= pre.duration + 0.05 for frame in pre.keyframes)
+    assert await _level(storage._local(pre.mezz_uri), 0.2) > 200  # the kept picture, not the black opener
+    assert (await media.probe(storage._local(uri))).duration == pytest.approx(6, abs=0.3)
 
 
 @pytest.mark.skipif(_FFMPEG_MISSING, reason="ffmpeg is not on PATH")

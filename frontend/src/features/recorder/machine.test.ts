@@ -4,8 +4,10 @@ import {
   formatClock,
   initialRecorderState,
   recorderReducer,
+  selfSpans,
   type RecorderEvent,
   type RecorderState,
+  type SelfSpanEvent,
 } from "./machine";
 
 function run(events: RecorderEvent[], from: RecorderState = initialRecorderState): RecorderState {
@@ -113,6 +115,79 @@ describe("recorderReducer", () => {
     const stopping = recorderReducer(recording(), { type: "STOP" });
     expect(recorderReducer(stopping, { type: "TICK", deltaMs: 1000 })).toBe(stopping);
     expect(recorderReducer(stopping, { type: "SHARE_ENDED" })).toBe(stopping);
+  });
+});
+
+describe("selfSpans", () => {
+  const monitor = (events: SelfSpanEvent[]) => selfSpans(events, "monitor");
+
+  it("opens at start and closes on hide, then again until stop", () => {
+    expect(
+      monitor([
+        { type: "start", at: 0 },
+        { type: "hide", at: 5 },
+        { type: "show", at: 12 },
+        { type: "stop", at: 17 },
+      ]),
+    ).toEqual([
+      [0, 5],
+      [12, 17],
+    ]);
+  });
+
+  it("keeps the span from coming back to press Stop", () => {
+    expect(
+      monitor([
+        { type: "start", at: 0 },
+        { type: "hide", at: 5 },
+        { type: "show", at: 17 },
+        { type: "stop", at: 18 },
+      ]),
+    ).toEqual([
+      [0, 5],
+      [17, 18],
+    ]);
+  });
+
+  it("leaves no open span when sharing ends while the tab is hidden", () => {
+    expect(
+      monitor([
+        { type: "start", at: 0 },
+        { type: "hide", at: 5 },
+        { type: "stop", at: 12 },
+      ]),
+    ).toEqual([[0, 5]]);
+  });
+
+  it("does not count paused time while the tab is hidden", () => {
+    // The pause happens between hide and show, so both events share one media time.
+    expect(
+      monitor([
+        { type: "start", at: 0 },
+        { type: "hide", at: 4 },
+        { type: "show", at: 4 },
+        { type: "stop", at: 9 },
+      ]),
+    ).toEqual([
+      [0, 4],
+      [4, 9],
+    ]);
+  });
+
+  it("sends nothing for a tab capture", () => {
+    const events: SelfSpanEvent[] = [
+      { type: "start", at: 0 },
+      { type: "hide", at: 5 },
+      { type: "stop", at: 12 },
+    ];
+    expect(selfSpans(events, "browser")).toBeNull();
+  });
+
+  it("sends nothing when the tab never hid", () => {
+    expect(monitor([{ type: "start", at: 0 }, { type: "stop", at: 20 }])).toBeNull();
+    expect(selfSpans([{ type: "start", at: 0 }, { type: "hide", at: 5 }, { type: "stop", at: 8 }], "window")).toEqual([
+      [0, 5],
+    ]);
   });
 });
 
