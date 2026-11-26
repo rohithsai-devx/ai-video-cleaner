@@ -502,7 +502,7 @@ def test_spot_writer_drops_invalid_fixes_and_spots_without_fixes() -> None:
 
     assert len(out.spots) == 1
     assert out.spots[0].question == "Can this ending be clearer?"
-    assert len(out.spots[0].fixes) == 1
+    assert [fix.by for fix in out.spots[0].fixes] == ["agent", "code"]  # code adds "Keep as is"
     assert out.spots[0].fixes[0].patch.block is not None
 
 

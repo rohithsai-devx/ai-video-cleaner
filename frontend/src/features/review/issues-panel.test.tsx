@@ -22,6 +22,7 @@ const issue = {
   source: "check" as const,
   check: "narration_fits_window",
   structural: false,
+  items: [] as components["schemas"]["IssueItem"][],
 };
 
 describe("issue cards", () => {
@@ -31,6 +32,7 @@ describe("issue cards", () => {
       step: "Open settings",
       text: "The narration runs 3.1 s past this screen.",
       blocking: true,
+      parts: [],
     });
     expect(plainText("Over by 2.25 s and 1.0 s")).toBe("Over by 2.3 s and 1 s");
   });
@@ -128,6 +130,42 @@ describe("issue panel copy", () => {
     expect(screen.queryByText("Suggestion")).toBeNull();
     expect(screen.getByText("Nothing to fix.")).toBeInTheDocument();
     expect(needsYouSummary({ issues: [issue, soft], spots: [] }).suggestions).toBe(1);
+  });
+});
+
+describe("grouped key-term card (U6)", () => {
+  const keyTerms = {
+    ...issue,
+    issue_id: "iss-terms",
+    where: "script",
+    span: [0, 40] as [number, number],
+    problem: "Some parts of the narration drop terms the speaker said or the screen shows.",
+    check: "key_terms_kept",
+    blocking: false,
+    items: [
+      { where: "b3", span: [26, 31] as [number, number], detail: "Acme Cloud" },
+      { where: "b1", span: [0, 10] as [number, number], detail: "Billing, Invoices" },
+      { where: "b5", span: [37, 40] as [number, number], detail: "Export" },
+    ],
+  };
+
+  it("renders one card that lists each block it applies to, and seeks to each", () => {
+    const onSeek = vi.fn();
+    const onFix = vi.fn();
+    renderPanel({ issues: [keyTerms], onSeek, onFix });
+    expect(screen.getAllByRole("button", { name: /^Fix with AI/ })).toHaveLength(1);
+    const where = screen.getByRole("list", { name: "Where this applies" });
+    expect([...where.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "0:00-0:10Billing, Invoices",
+      "0:26-0:31Acme Cloud",
+      "0:37-0:40Export",
+    ]);
+    expect(where.textContent).not.toMatch(/b1|b3|b5|key_terms_kept/);
+    fireEvent.click(screen.getByRole("button", { name: /^0:26-0:31/ }));
+    expect(onSeek).toHaveBeenCalledWith(26);
+    fireEvent.click(screen.getByRole("button", { name: /^Fix with AI/ }));
+    expect(onFix).toHaveBeenCalledWith(["iss-terms"]);
+    expect(screen.getByText("Suggestion")).toBeInTheDocument();
   });
 });
 

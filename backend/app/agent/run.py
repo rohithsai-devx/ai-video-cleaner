@@ -7,6 +7,7 @@ caller's error, never a fallback to a stub proposal.
 """
 
 import asyncio
+import dataclasses
 import logging
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -14,6 +15,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from app.agent.agent import Draft, build_graph, checkpointer, initial_state, invoke, to_output
+from app.agent.revise import WHOLE_DRAFT, block_of
 from app.agent.state import Bundle
 from app.contracts.enums import RunMode, VoiceMode
 from app.contracts.events import RunProgressEvent
@@ -25,6 +27,7 @@ from app.contracts.pipeline import (
     Issue,
     PreprocessResult,
     Proposal,
+    Script,
     SegContext,
     TranscriptContext,
 )
@@ -139,12 +142,50 @@ def fix_node(proposal: Proposal, issues: list[Issue], voice: VoiceMode) -> str:
     issue on a block) goes to the writer; everything else acts on the cut.
     """
     blocks = {block.block_id for block in proposal.script.blocks}
-    on_blocks = [issue for issue in issues if issue.where in blocks]
+    on_blocks = [issue for issue in issues if issue.where in blocks or issue.items]
     if voice == "original":
         return "script_writer" if any(issue.structural for issue in on_blocks) else "video_editor"
     if on_blocks or all(issue.source == "user" for issue in issues):
         return "script_writer"
     return "video_editor"
+
+
+def fix_scope(proposal: Proposal, issues: list[Issue]) -> list[str] | None:
+    """The blocks a card fix may reword: the blocks its chosen cards are on.
+
+    None (the whole script) for a free-text request with no card, or when a card is about the whole
+    draft. A grouped card counts each block it lists. A card on a plan entry with no block adds none.
+    """
+    cards = [issue for issue in issues if issue.source != "user"]
+    if not cards:
+        return None
+    # Cards plus a whole-video instruction ("make it all more formal") stay a whole-video request.
+    if any(issue.source == "user" and issue.where in WHOLE_DRAFT for issue in issues):
+        return None
+    scope: set[str] = set()
+    for card in cards:
+        if card.items:
+            scope.update(item.where for item in card.items)
+            continue
+        if card.where in WHOLE_DRAFT:
+            return None
+        block = block_of(card, proposal.script, proposal.edit_plan)
+        if block is not None:
+            scope.add(block)
+    known = [block.block_id for block in proposal.script.blocks]
+    return [block_id for block_id in known if block_id in scope]
+
+
+def widened(proposal: Proposal, script: Script, scope: list[str] | None) -> list[str]:
+    """Blocks a scoped fix reworded outside its scope (a hard check failed there), in script order."""
+    if scope is None:
+        return []
+    before = {block.block_id: block.text for block in proposal.script.blocks}
+    return [
+        block.block_id
+        for block in script.blocks
+        if block.block_id not in scope and before.get(block.block_id) != block.text
+    ]
 
 
 def fix_state(
@@ -165,6 +206,7 @@ def fix_state(
             "seg_contexts": list(proposal.seg_contexts),
             "transcript_ctx": proposal.transcript_ctx,
             "source": "user",
+            "fix_scope": fix_scope(proposal, issues),
         }
     )
     draft = proposal.script if node == "script_writer" else proposal.edit_plan
@@ -214,7 +256,8 @@ async def fix(
             reviewer=reviewer,
             speak=speak,
         )
-        return to_output(raw)
+        draft = to_output(raw)
+        return dataclasses.replace(draft, widened=widened(proposal, draft.script, state.fix_scope))
 
     return await asyncio.to_thread(go)
 

@@ -12,7 +12,7 @@ vi.mock("@/api/client", () => ({
 }));
 vi.mock("@/api/events", () => ({ openRunEvents: () => () => undefined }));
 
-import { fixChanges, useFixJob } from "./use-fix-job";
+import { fixBannerText, fixChanges, fixPhaseOf, useFixJob } from "./use-fix-job";
 
 const proposal = structuredClone(demo.proposal) as unknown as ProposalDoc;
 
@@ -59,6 +59,47 @@ describe("useFixJob", () => {
       "Kept 0:10–0:30",
       "Reworded the line at 0:05",
     ]);
+  });
+
+  it("U3: names a line the fix widened to, beyond the cards it was asked about", () => {
+    const after = structuredClone(proposal);
+    const [first, second] = after.script.blocks;
+    after.script.blocks[0] = { ...first!, text: "Asked about." };
+    after.script.blocks[1] = { ...second!, text: "Widened to." };
+    const starts = { [first!.block_id]: 0, [second!.block_id]: 26 };
+    expect(fixChanges(proposal, after, starts, [second!.block_id]).map((l) => l.label)).toEqual([
+      "Reworded the line at 0:00",
+      "Also reworded the line at 0:26 to pass a check",
+    ]);
+  });
+
+  it.each([
+    ["waiting", "fix", "waiting", "Waiting for the worker…"],
+    ["running", "fix_running", "running", "Rewriting…"],
+    [null, "fix_running", "running", "Rewriting…"], // an SSE stage update without fix_phase
+    [null, null, "waiting", "Waiting for the worker…"],
+  ] as const)("U5: fix_phase %s with stage %s is %s", (fixPhase, stage, phase, banner) => {
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () =>
+        useFixJob({
+          runId: "run-1",
+          runStatus: "fixing",
+          runStage: stage,
+          runFixPhase: fixPhase,
+          lastFix: null,
+          proposal,
+          dirty: false,
+        }),
+      { wrapper },
+    );
+    expect(result.current.fixing).toBe(true);
+    expect(result.current.phase).toBe(phase);
+    expect(fixBannerText(result.current.phase)).toBe(banner);
+    expect(fixPhaseOf({ fix_phase: fixPhase, stage })).toBe(phase);
   });
 
   it("F4: leaves out a kept span shorter than 0.1 s", () => {

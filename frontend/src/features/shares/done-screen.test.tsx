@@ -200,6 +200,29 @@ describe("DoneScreen", () => {
     expect(screen.getByText("4:42")).toBeInTheDocument();
   });
 
+  it.each([
+    [49, "≈", "about the same length"],
+    [60, "0:12", "longer"],
+    [40, "0:08", "shorter"],
+  ])("U7: a %ss cleaned video against a 48s original reads %s %s", (seconds, value, label) => {
+    const original = mock.proposal.data;
+    mock.proposal.data = {
+      ...original,
+      preview: {
+        voice: "ai",
+        units: [{ audio: "clip", seconds, pieces: [{ src: [0, 48], speed: 1, freeze_s: 0 }] }],
+      },
+    } as typeof original;
+    try {
+      renderDoneScreen({ ...video, duration_s: 48 } as components["schemas"]["Video"]);
+    } finally {
+      mock.proposal.data = original;
+    }
+    const tile = screen.getByText(label).parentElement!;
+    expect(tile).toHaveTextContent(value);
+    expect(screen.queryByText("0:00")).not.toBeInTheDocument();
+  });
+
   it("creates cleaned and original links with the link-only share contract", () => {
     renderDoneScreen();
 

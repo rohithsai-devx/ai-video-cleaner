@@ -119,6 +119,26 @@ describe("review model", () => {
     expect(entryDraft.chosenFixes?.[narrationSpot.spot_id]).toBe(entryFix.fix_id);
   });
 
+  it("U4: choosing Keep as is records the answer and saves the script and plan unchanged", () => {
+    const proposal = demoView.proposal as unknown as ProposalDoc;
+    const spot = demoView.spots[0]!;
+    const keep: components["schemas"]["Fix"] = {
+      fix_id: "keep",
+      label: "Keep as is",
+      patch: { entry: null, block: null },
+      by: "code",
+    };
+    const draft = applyFixToDraft(emptyDraft, proposal, spot, keep);
+    const body = toUpdate(proposal, draft);
+    expect(body.script).toEqual(proposal.script);
+    expect(body.edit_plan).toEqual(proposal.edit_plan);
+    expect(body.chosen_fixes).toEqual({ [spot.spot_id]: "keep" });
+    // Keeping replaces an earlier choice that changed the plan.
+    const slowed = applyFixToDraft(emptyDraft, proposal, spot, spot.fixes[1]!);
+    const kept = applyFixToDraft(slowed, proposal, spot, keep);
+    expect(toUpdate(proposal, kept).edit_plan).toEqual(proposal.edit_plan);
+  });
+
   it("keeps a chosen fix when an unrelated change is undone", () => {
     const proposal = demoView.proposal as unknown as ProposalDoc;
     const spot = demoView.spots[0]!;

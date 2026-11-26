@@ -24,14 +24,26 @@ export function statusBadge(video: Pick<Video, "status">): StatusBadge {
   }
 }
 
-export function statusHint(video: Pick<Video, "status">): string {
+/** What the current run is doing, from its stage; null when the stage says nothing specific. */
+function stageHint(stage: string | null | undefined): string | null {
+  if (stage == null) return null;
+  if (stage.startsWith("fix")) return "Applying your fix";
+  if (stage === "preprocess") return "Preparing your video";
+  if (stage === "agent") return "Agent writing the script";
+  return null;
+}
+
+export function statusHint(video: Pick<Video, "status" | "current_run">): string {
+  const stage = video.current_run?.stage;
+  // During Fix with AI the video stays awaiting_review; the run's stage says a fix is running.
+  if (video.status === "awaiting_review" && stage?.startsWith("fix")) return "Applying your fix";
   switch (video.status) {
     case "uploading":
       return "Still uploading";
     case "uploaded":
       return "Not processed yet";
     case "processing":
-      return "Agent writing the script";
+      return stageHint(stage) ?? "Processing";
     case "awaiting_review":
       return "Waiting for your review";
     case "rendering":
@@ -43,12 +55,16 @@ export function statusHint(video: Pick<Video, "status">): string {
   }
 }
 
-/** Where a library card leads: the run screen while a run is live, the video page otherwise. */
+/**
+ * Where a library card leads: the review editor when a run needs review, the run screen while a
+ * run is live or failed, the video page otherwise.
+ */
 export function videoHref(video: Pick<Video, "id" | "status" | "current_run">): string {
   const run = video.current_run;
   switch (video.status) {
-    case "processing":
     case "awaiting_review":
+      return run ? `/runs/${run.run_id}/review` : `/videos/${video.id}`;
+    case "processing":
     case "rendering":
       return run ? `/runs/${run.run_id}` : `/videos/${video.id}`;
     case "failed":

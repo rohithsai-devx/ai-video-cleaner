@@ -20,6 +20,7 @@ from app.contracts.pipeline import (
     EDLEntry,
     FixOptions,
     Issue,
+    IssueItem,
     PreprocessResult,
     Script,
     ScriptBlock,
@@ -241,6 +242,9 @@ def no_repetition(script: Script, voice: VoiceMode = "ai") -> CheckResult:
     return _script(NO_REPETITION, issues)
 
 
+KEY_TERMS_WHERE = "script"  # the grouped key-term card is about the whole script, item by item
+
+
 def key_terms_kept(
     script: Script,
     key_terms: list[str],
@@ -248,26 +252,78 @@ def key_terms_kept(
     *,
     scenes: Sequence[Scene] | None = None,
 ) -> CheckResult:
-    issues: list[Issue] = []
+    """Soft: one grouped issue for the run, listing per block the key terms its narration drops.
+
+    Terms that appear only in site navigation or app chrome are not content and are not asked for.
+    """
+    navigation = _navigation_terms(key_terms, scenes) if scenes is not None else set()
+    terms = [term for term in key_terms if term not in navigation]
+    items: list[IssueItem] = []
+    evidence: list[str] = []
     for block in script.blocks:
         if scenes is not None:
             spoken = _vocabulary(scenes_in(scenes, block.seg_ids))
         else:
             spoken = _span_text(words, block.source_span)
-        missing = [term for term in key_terms if _has_term(term, spoken) and not _has_term(term, block.text)]
+        missing = [term for term in terms if _has_term(term, spoken) and not _has_term(term, block.text)]
         if missing:
-            issues.append(
-                _issue(
-                    "key_terms_kept",
-                    block.block_id,
-                    block.source_span,
-                    f"The narration drops {', '.join(missing)}, "
-                    "which the speaker said or the screen shows here.",
-                    evidence=spoken[:200],
-                    fix=f"Keep {', '.join(missing)} in this part.",
-                )
-            )
-    return _script("key_terms_kept", issues)
+            span = (round(block.source_span[0], 3), round(block.source_span[1], 3))
+            items.append(IssueItem(where=block.block_id, span=span, detail=", ".join(missing)))
+            evidence.append(spoken[:200])
+    if not items:
+        return _script("key_terms_kept", [])
+    if len(items) == 1:
+        problem = f"The narration drops {items[0].detail}, which the speaker said or the screen shows here."
+    else:
+        problem = f"The narration drops terms the speaker said or the screen shows, in {len(items)} parts."
+    issue = _issue(
+        "key_terms_kept",
+        KEY_TERMS_WHERE,
+        (items[0].span[0], items[-1].span[1]),
+        problem,
+        evidence="\n".join(evidence)[:400],
+        fix="Keep these terms where they come up.",
+    )
+    issue = issue.model_copy(
+        update={
+            # Keyed by the blocks it lists: a dismissal does not hide new drops elsewhere.
+            "issue_id": issue_id(
+                "check", "key_terms_kept", KEY_TERMS_WHERE, ",".join(item.where for item in items)
+            ),
+            "items": items,
+        }
+    )
+    return _script("key_terms_kept", [issue])
+
+
+def _navigation_terms(key_terms: list[str], scenes: Sequence[Scene]) -> set[str]:
+    """Key terms that are only site navigation or app chrome: never said, never a heading, label or
+    action, and on screen in at least half of the scenes that show text (a menu that stays put).
+
+    Builds on the packet's chrome rule (text in every busy scene is already gone from screen_text),
+    which misses a nav bar that a few pages lack.
+    """
+    shown = [scene for scene in scenes if scene.screen.screen_text]
+    if len(shown) < 2:
+        return set()
+    content = "\n".join(
+        part
+        for scene in scenes
+        for part in (
+            scene.speech.text if scene.speech is not None else "",
+            scene.screen.label,
+            *scene.screen.actions,
+            *scene.screen.headings,
+        )
+    )
+    out: set[str] = set()
+    for term in key_terms:
+        if _has_term(term, content):
+            continue
+        seen = sum(_has_term(term, "\n".join(scene.screen.screen_text)) for scene in shown)
+        if seen * 2 >= len(shown):
+            out.add(term)
+    return out
 
 
 def coverage_order(

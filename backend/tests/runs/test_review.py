@@ -708,3 +708,63 @@ async def test_restore_writes_the_old_versions_spots_and_answers(
     assert view["needs_you_summary"]["questions"] == 1
     again = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
     assert again["spots"][0]["chosen_fix_id"] is None
+
+
+def _spot_with_keep(agent_text: str) -> dict[str, Any]:
+    """A question whose agent fix rewrites block 1, plus the "Keep as is" code added."""
+    block_id = FIXTURE["script"]["blocks"][0]["block_id"]
+    return {
+        "spot_id": "spot_01",
+        "span": [0.0, 4.0],
+        "question": "Should this line stay as it is?",
+        "fixes": [
+            {
+                "fix_id": "fix_01",
+                "label": "Use a shorter line",
+                "patch": {"block": {"block_id": block_id, "text": agent_text}},
+            },
+            {"fix_id": "keep_01", "label": "Keep as is", "patch": {}, "by": "code"},
+        ],
+        "chosen_fix_id": None,
+        "chosen_by": None,
+    }
+
+
+async def test_choosing_keep_as_is_saves_a_version_identical_to_the_base(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    spot = _spot_with_keep("Today I'll show how to export the quarterly report.")
+    h, _, run_id = await _review_run_with_spot(api, storage, spot=spot)
+    base = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()["proposal"]
+    body = {**_body(), "chosen_fixes": {"spot_01": "keep_01"}}
+
+    response = await api.put(f"/runs/{run_id}/proposal", json=body, headers=h)
+
+    assert response.status_code == 200, response.text
+    view = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
+    saved = view["proposal"]
+    assert saved["version"] == 2
+    assert [b["text"] for b in saved["script"]["blocks"]] == [b["text"] for b in base["script"]["blocks"]]
+    assert saved["edit_plan"] == base["edit_plan"]
+    assert view["spots"][0]["chosen_fix_id"] == "keep_01" and view["spots"][0]["chosen_by"] == "user"
+
+    approved = await api.post(f"/runs/{run_id}/approve", json={"base_version": 2}, headers=h)
+    assert approved.status_code == 202, approved.text
+    final = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()["proposal"]
+    assert final["script"]["blocks"][0]["text"] == base["script"]["blocks"][0]["text"]
+
+
+async def test_approve_never_picks_a_code_added_keep_as_the_default(
+    api: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    # The agent's only fix says words the recording never contains, so it cannot be the default; the
+    # "Keep as is" code added is not the agent's choice either, so the question stays open.
+    h, _, run_id = await _review_run_with_spot(api, storage, spot=_spot_with_keep("zzqx zzqx zzqx"))
+    view = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
+    assert view["spots"][0]["default_fix_id"] is None
+
+    response = await api.post(f"/runs/{run_id}/approve", json={"base_version": 1}, headers=h)
+
+    assert response.status_code == 202, response.text
+    view = (await api.get(f"/runs/{run_id}/proposal", headers=h)).json()
+    assert view["spots"][0]["chosen_fix_id"] is None

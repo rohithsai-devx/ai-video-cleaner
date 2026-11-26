@@ -6,6 +6,9 @@ viewer can never pick an option that fails a mechanical check. Pure code, no mod
 
 from typing import Any, Literal
 
+import pytest
+from pydantic import ValidationError
+
 from app.agent.nodes.spot_writer import FixIdea, SpotIdea, SpotIdeas, _open_pairs, _spots, _with_patch
 from app.contracts.pipeline import (
     AgentState,
@@ -14,6 +17,7 @@ from app.contracts.pipeline import (
     EditPlan,
     EDLEntry,
     EDLEntryPatch,
+    Fix,
     FixOptions,
     FixPatch,
     Keyframe,
@@ -22,9 +26,11 @@ from app.contracts.pipeline import (
     ScriptBlock,
     SegContext,
     Segment,
+    Spot,
     TranscriptContext,
     Word,
 )
+from app.runs import review
 from app.runs.checks import recheck
 
 BAND = (7.0, 9.8)  # narration seconds the scene can play
@@ -120,6 +126,15 @@ def _entry_fix(action: Literal["keep", "cut", "speed"] = "keep", speed: float = 
     )
 
 
+def _offered(spot: Spot) -> list[Fix]:
+    """The agent's own fixes, without the "Keep as is" that code adds."""
+    return [fix for fix in spot.fixes if fix.by == "agent"]
+
+
+def _keep(label: str = "Leave it") -> FixIdea:
+    return FixIdea(label=label, patch=FixPatch())
+
+
 def _draft(state: AgentState) -> tuple[Script, EditPlan]:
     """The state's current draft, narrowed: the tests always build one."""
     assert state.script is not None and state.edit_plan is not None
@@ -160,7 +175,7 @@ def test_a_speed_the_fitter_resets_stays_offered() -> None:
     state = _state()
     spots = _spots(state, SpotIdeas(spots=[_spot_idea(_entry_fix(action="speed", speed=2.0))]))
 
-    assert len(spots) == 1 and len(spots[0].fixes) == 1
+    assert len(spots) == 1 and len(_offered(spots[0])) == 1
     entry = spots[0].fixes[0].patch.entry
     assert entry is not None and entry.speed == 2.0
 
@@ -172,7 +187,7 @@ def test_a_fix_that_fits_survives() -> None:
     spots = _spots(state, ideas)
 
     assert len(spots) == 1
-    (fix,) = spots[0].fixes
+    (fix,) = _offered(spots[0])
     assert fix.label == "Reword the line"
     assert fix.fix_id and fix.patch.block is not None and fix.patch.block.text == REWORDED
     assert spots[0].chosen_fix_id is None and spots[0].chosen_by is None
@@ -184,7 +199,7 @@ def test_a_fix_that_resolves_an_open_issue_survives() -> None:
 
     spots = _spots(state, SpotIdeas(spots=[_spot_idea(_block_fix(FITTING))]))
 
-    assert len(spots) == 1 and len(spots[0].fixes) == 1
+    assert len(spots) == 1 and len(_offered(spots[0])) == 1
 
 
 def test_a_speed_fix_is_judged_as_the_viewers_choice_not_the_agents() -> None:
@@ -195,7 +210,7 @@ def test_a_speed_fix_is_judged_as_the_viewers_choice_not_the_agents() -> None:
 
     spots = _spots(state, SpotIdeas(spots=[_spot_idea(_entry_fix(action="speed", speed=1.03))]))
 
-    assert len(spots) == 1 and len(spots[0].fixes) == 1
+    assert len(spots) == 1 and len(_offered(spots[0])) == 1
 
 
 def test_a_spot_keeps_only_the_fixes_that_pass_validation_in_order() -> None:
@@ -213,7 +228,7 @@ def test_a_spot_keeps_only_the_fixes_that_pass_validation_in_order() -> None:
     spots = _spots(state, ideas)
 
     assert len(spots) == 1
-    assert [fix.label for fix in spots[0].fixes] == ["Speed this part up", "Reword the line"]
+    assert [fix.label for fix in spots[0].fixes] == ["Speed this part up", "Reword the line", "Keep as is"]
 
 
 def test_a_fix_with_only_a_soft_failure_stays_offered() -> None:
@@ -226,4 +241,39 @@ def test_a_fix_with_only_a_soft_failure_stays_offered() -> None:
 
     spots = _spots(state, SpotIdeas(spots=[_spot_idea(_block_fix(without_term))]))
 
-    assert len(spots) == 1 and len(spots[0].fixes) == 1
+    assert len(spots) == 1 and len(_offered(spots[0])) == 1
+
+
+def test_a_spot_without_a_keep_choice_gets_one_last_and_marked_as_code() -> None:
+    state = _state()
+    (spot,) = _spots(state, SpotIdeas(spots=[_spot_idea(_entry_fix("speed", 1.5))]))
+    assert [(fix.label, fix.by, fix.patch.keeps) for fix in spot.fixes] == [
+        ("Speed this part up", "agent", False),
+        ("Keep as is", "code", True),
+    ]
+
+
+def test_the_agents_own_keep_choice_stays_where_it_put_it_and_is_not_doubled() -> None:
+    state = _state()
+    ideas = SpotIdeas(spots=[_spot_idea(_keep(), _entry_fix("speed", 1.5), _keep("Keep it"))])
+    (spot,) = _spots(state, ideas)
+    assert [(fix.label, fix.by) for fix in spot.fixes] == [
+        ("Leave it", "agent"),
+        ("Speed this part up", "agent"),
+    ]
+
+
+def test_a_spot_whose_only_choice_is_keep_is_dropped() -> None:
+    assert _spots(_state(), SpotIdeas(spots=[_spot_idea(_keep(), _block_fix(OVER_LONG))])) == []
+
+
+def test_keep_as_is_changes_nothing() -> None:
+    state = _state()
+    assert _with_patch(state, FixPatch()) == _draft(state)
+    keep = Fix(fix_id="k", label="Keep as is", patch=FixPatch(), by="code")
+    assert review._patched(*_draft(state), keep) == _draft(state)
+
+
+def test_a_patch_with_two_targets_is_still_refused() -> None:
+    with pytest.raises(ValidationError, match="at most one target"):
+        FixPatch(entry=EDLEntryPatch(seg_id="s1", action="keep"), block=BlockPatch(block_id="b1", text="x"))

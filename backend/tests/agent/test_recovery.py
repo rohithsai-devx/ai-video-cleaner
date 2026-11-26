@@ -134,8 +134,8 @@ def test_a_real_invalid_spot_response_is_repaired_and_traced() -> None:
     result = spot_writer(_state(script=good_script(clip()), edit_plan=good_plan(clip())), _runtime(providers))
     assert result["spots"] == [] and len(requests) == 2
     correction = json.loads(requests[1].content)["messages"][-1]["content"]
-    assert "exactly one target" in correction
-    assert traces[0].error and "exactly one target" in traces[0].error
+    assert "at most one target" in correction
+    assert traces[0].error and "at most one target" in traces[0].error
     assert not traces[0].ok and traces[1].ok and traces[1].error is None
 
 

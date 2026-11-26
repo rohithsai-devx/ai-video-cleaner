@@ -36,6 +36,7 @@ class AgentOutput(BaseModel):
     accepted: bool = True  # false when the agent hit its attempt cap
     spots: list[Spot] = []
     summary: str = ""  # the whole-video summary; "" when the analyst's call failed
+    widened: list[str] = []  # a scoped fix: blocks reworded beyond its cards because a check failed there
 
 
 class Engines(Protocol):

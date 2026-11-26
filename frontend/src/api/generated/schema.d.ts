@@ -504,6 +504,12 @@ export interface components {
         };
         /** Fix */
         Fix: {
+            /**
+             * By
+             * @default agent
+             * @enum {string}
+             */
+            by: "agent" | "code";
             /** Fix Id */
             fix_id: string;
             /** Label */
@@ -533,7 +539,10 @@ export interface components {
              */
             slow_parts: boolean;
         };
-        /** FixPatch */
+        /**
+         * FixPatch
+         * @description One target, or none: an empty patch is "Keep as is" and changes nothing.
+         */
         FixPatch: {
             block?: components["schemas"]["BlockPatch"] | null;
             entry?: components["schemas"]["EDLEntryPatch"] | null;
@@ -587,6 +596,11 @@ export interface components {
              * @default
              */
             issue_id: string;
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["IssueItem"][];
             /** Problem */
             problem: string;
             /**
@@ -604,6 +618,21 @@ export interface components {
              * @default false
              */
             structural: boolean;
+            /** Where */
+            where: string;
+        };
+        /**
+         * IssueItem
+         * @description One place a grouped issue applies to: a block, its span, and what it is about there.
+         */
+        IssueItem: {
+            /** Detail */
+            detail: string;
+            /** Span */
+            span: [
+                number,
+                number
+            ];
             /** Where */
             where: string;
         };
@@ -637,6 +666,11 @@ export interface components {
             status: "landed" | "failed" | "dropped";
             /** Version */
             version?: number | null;
+            /**
+             * Widened
+             * @default []
+             */
+            widened: string[];
         };
         /** Me */
         Me: {
@@ -921,6 +955,8 @@ export interface components {
             /** Finished At */
             finished_at?: string | null;
             fix_options?: components["schemas"]["FixOptions"];
+            /** Fix Phase */
+            fix_phase?: ("waiting" | "running") | null;
             /**
              * Flags
              * @default []

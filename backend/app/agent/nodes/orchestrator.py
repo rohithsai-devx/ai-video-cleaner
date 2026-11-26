@@ -9,7 +9,7 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from app.agent.prompts import REVIEWER
-from app.agent.revise import complete_with_repair
+from app.agent.revise import allowed_blocks, block_of, complete_with_repair
 from app.agent.state import Ctx, make_call
 from app.contracts.pipeline import (
     AgentState,
@@ -93,11 +93,28 @@ def _review(state: AgentState, runtime: Runtime[Ctx]) -> Command[Any]:
     if verdict.p_yes >= runtime.context.accept_threshold:
         return _accept(state, node, results, verdict.p_yes, runtime)
     issues = reviewer_issues(state, verdict)
+    if node == "script_writer":
+        issues = _in_fix_scope(state, issues)
+        if not issues:  # a scoped fix: the reviewer only wants other blocks, which it may not reword
+            return _accept(state, node, results, verdict.p_yes, runtime)
     log = _log_with(state, node, issues, results, verdict.p_yes)
     chosen = _stuck(log[node])
     if chosen is not None:
         return _ship_stuck(state, node, log, chosen, runtime)
     return _redo(state, node, issues, results, verdict.p_yes, runtime)
+
+
+def _in_fix_scope(state: AgentState, issues: list[Issue]) -> list[Issue]:
+    """A scoped fix keeps only the reviewer's points on blocks it may change (or on no one block)."""
+    allowed = allowed_blocks(state, state.attempts_log.get("script_writer", []))
+    if allowed is None or state.script is None:
+        return issues
+    script = state.script
+    return [
+        issue
+        for issue in issues
+        if (block := block_of(issue, script, state.edit_plan)) is None or block in allowed
+    ]
 
 
 def judge(state: AgentState, scenes: list[Scene], node: str, runtime: Runtime[Ctx]) -> Verdict:

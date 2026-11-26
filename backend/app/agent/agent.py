@@ -5,7 +5,7 @@ Durability is sync. App callers pass a MemorySaver; the Studio export leaves che
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -217,6 +217,7 @@ class Draft:
     accepted: bool
     spots: list[Spot]
     summary: str = ""  # the whole-video summary the screen analyst wrote, "" when it failed
+    widened: list[str] = field(default_factory=list[str])  # a scoped fix: blocks reworded beyond it
 
 
 def to_output(raw: dict[str, Any]) -> Draft:

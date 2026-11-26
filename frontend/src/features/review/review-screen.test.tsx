@@ -252,6 +252,7 @@ describe("review voice updates", () => {
         source: "check",
         check: "length_fit",
         structural: false,
+        items: [],
       },
     ];
     renderReview();
@@ -439,6 +440,16 @@ describe("review fix job", () => {
     renderReview();
     expect(screen.getByText("Fixing…")).toBeInTheDocument();
     expect(screen.queryByText("Ready to render")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["waiting", "fix", "Waiting for the worker…"],
+    ["running", "fix_running", "Rewriting…"],
+  ])("U5: the fixing banner says what a %s fix is doing", (phase, stage, text) => {
+    mock.view.spots = [];
+    mock.run = { ...mock.run, status: "fixing", stage, fix_phase: phase };
+    renderReview();
+    expect(screen.getByText(new RegExp(`^${text}`))).toHaveAttribute("role", "status");
   });
 
   it("F3: the Script tab shows measured seconds and flags a block only for a blocking issue", () => {
