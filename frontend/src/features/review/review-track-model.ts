@@ -121,6 +121,21 @@ function screenItems(
 
 export type VoiceChoice = "ai" | "mine";
 
+/** The block a voice clip belongs to: a clip key is the block id, or `block_id#k` for line k. */
+export function clipBlockId(clipKey: string): string {
+  return clipKey.split("#")[0]!;
+}
+
+/** A block's voice is not ready while it has no clip yet or any of its line clips is still null. */
+export function blockVoicePending(
+  blockId: string,
+  clips: Record<string, unknown> | undefined,
+): boolean {
+  if (!clips) return false;
+  const own = Object.entries(clips).filter(([key]) => clipBlockId(key) === blockId);
+  return own.length === 0 || own.some(([, clip]) => clip == null);
+}
+
 /** The lane prefix for a voice line: why it does not (yet) play the new clip, or nothing. */
 export function voiceLineState(
   blockId: string,
@@ -130,7 +145,7 @@ export function voiceLineState(
 ): string {
   if (changedBlocks.includes(blockId)) return "Save to hear the new line · ";
   if (failedBlocks.includes(blockId)) return "Voice failed · ";
-  if (clips && clips[blockId] == null) return "Preparing voice… ";
+  if (blockVoicePending(blockId, clips)) return "Preparing voice… ";
   return "";
 }
 

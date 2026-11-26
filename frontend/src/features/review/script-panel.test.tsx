@@ -71,4 +71,48 @@ describe("ScriptPanel", () => {
     fireEvent.click(row!);
     expect(onSelect).toHaveBeenCalledWith("internal-block-id", 18);
   });
+
+  it("shows a moment chip per narration line, hidden for blocks without lines and once edited", () => {
+    const lined = [
+      {
+        ...blocks[0]!,
+        block_id: "lined",
+        text: "Welcome. Open settings. Click save.",
+        lines: [
+          { text: "Welcome.", event_t: null },
+          { text: "Open settings.", event_t: 14.2 },
+          { text: "Click save.", event_t: 75 },
+        ],
+      },
+      { ...blocks[0]!, block_id: "plain", lines: [] },
+    ];
+    const { rerender } = render(
+      <ScriptPanel
+        blocks={lined}
+        draftTexts={{}}
+        flaggedIds={new Set()}
+        editable
+        onTextChange={vi.fn()}
+      />,
+    );
+    const lists = screen.getAllByRole("list", { name: "Narration lines" });
+    expect(lists).toHaveLength(1);
+    expect(screen.getByLabelText("Line 1 is the intro")).toHaveTextContent("Intro");
+    expect(screen.getByLabelText("Line 2 starts at 0:14")).toHaveTextContent("0:14");
+    expect(screen.getByLabelText("Line 3 starts at 1:15")).toHaveAttribute(
+      "title",
+      "Line 3 starts at 1:15: Click save.",
+    );
+
+    rerender(
+      <ScriptPanel
+        blocks={lined}
+        draftTexts={{ lined: "Welcome. Open the settings page." }}
+        flaggedIds={new Set()}
+        editable
+        onTextChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("list", { name: "Narration lines" })).not.toBeInTheDocument();
+  });
 });

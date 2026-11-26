@@ -8,6 +8,10 @@ export type WalkInputUnit = {
   pieces: { src: number[]; speed?: number; freeze_s?: number }[];
   audio: "source" | "clip" | "silence";
   block_id?: string | null;
+  /** Key of the clip in `voice.clips`: the block id, or `block_id#k` for line k of an anchored block. */
+  clip_key?: string | null;
+  /** Seconds of silence at the unit start before its clip plays (a line's lead-in). */
+  audio_offset?: number;
   seconds?: number;
 };
 
@@ -26,6 +30,8 @@ export type WalkUnit = {
   seconds: number;
   audio: WalkInputUnit["audio"];
   blockId: string | null;
+  clipKey: string | null;
+  audioOffset: number;
   pieces: WalkPiece[];
 };
 
@@ -74,6 +80,8 @@ export function buildWalk(units: WalkInputUnit[]): Walk {
       seconds,
       audio: unit.audio,
       blockId: unit.block_id ?? null,
+      clipKey: unit.clip_key ?? null,
+      audioOffset: Math.max(0, unit.audio_offset ?? 0),
       pieces,
     };
     outStart += seconds;
@@ -124,13 +132,18 @@ export function sourceToOutput(walk: Walk, source: number): number {
   return next ?? walk.total;
 }
 
-/** What the voice element plays at a position, or null for nothing. */
+/**
+ * What the voice element plays at a position, or null for nothing. An AI voice unit plays its
+ * clip after its lead-in (`audioOffset`), so the cue is null (silence) until the lead-in ends.
+ */
 export function audioCue(walk: Walk, position: WalkPosition, voice: WalkVoice): WalkCue | null {
   const unit = walk.units[position.unit];
   if (!unit || unit.audio === "silence") return null;
   if (voice.kind === "ai" && unit.audio === "clip") {
-    const clip = unit.blockId ? voice.clips[unit.blockId] : null;
-    return clip ? { url: clip.url, offset: position.unitOffset, rate: 1 } : null;
+    const key = unit.clipKey ?? unit.blockId;
+    const clip = key ? voice.clips[key] : null;
+    const offset = position.unitOffset - unit.audioOffset;
+    return clip && offset >= 0 ? { url: clip.url, offset, rate: 1 } : null;
   }
   if (voice.kind === "original" && voice.url && !position.holding) {
     return { url: voice.url, offset: position.sourceTime, rate: position.speed };

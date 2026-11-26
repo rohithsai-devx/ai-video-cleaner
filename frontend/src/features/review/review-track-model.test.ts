@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import demo from "../../../e2e/fixtures/proposal-demo.json";
 import type { components } from "@/api/generated/schema";
 import {
+  blockVoicePending,
   buildReviewTracks,
+  clipBlockId,
   playerSegmentsFromEntries,
   voiceBadge,
   voiceLineState,
@@ -125,5 +127,29 @@ describe("voice line state", () => {
     expect(voiceLineState("b1", clips, ["b1"], [])).toBe("Voice failed · ");
     expect(voiceLineState("b1", clips, [], [])).toBe("Preparing voice… ");
     expect(voiceLineState("b2", clips, [], [])).toBe("");
+  });
+
+  it("treats line clips (block_id#k) as the block's voice: preparing while any line is null", () => {
+    const clips = { "b1#0": { url: "/l0.wav" }, "b1#1": null, "b2#0": { url: "/m0.wav" } };
+    expect(voiceLineState("b1", clips, [], [])).toBe("Preparing voice… ");
+    expect(voiceLineState("b1", clips, ["b1"], [])).toBe("Voice failed · ");
+    expect(voiceLineState("b2", clips, [], [])).toBe("");
+    expect(voiceLineState("b3", clips, [], [])).toBe("Preparing voice… ");
+  });
+});
+
+describe("clip keys", () => {
+  it("maps a clip key to its block", () => {
+    expect(clipBlockId("b1")).toBe("b1");
+    expect(clipBlockId("b1#2")).toBe("b1");
+  });
+
+  it("finds a block's voice pending while it has no clip or any null line clip", () => {
+    expect(blockVoicePending("b1", { b1: { url: "/c.wav" } })).toBe(false);
+    expect(blockVoicePending("b1", { b1: null })).toBe(true);
+    expect(blockVoicePending("b1", { "b1#0": { url: "/l0.wav" }, "b1#1": undefined })).toBe(true);
+    expect(blockVoicePending("b1", { "b1#0": { url: "/l0.wav" }, "b10#0": null })).toBe(false);
+    expect(blockVoicePending("b1", {})).toBe(true);
+    expect(blockVoicePending("b1", undefined)).toBe(false);
   });
 });

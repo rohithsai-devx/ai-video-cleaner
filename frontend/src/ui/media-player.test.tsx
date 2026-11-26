@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MediaPlayer } from "./media-player";
 
@@ -197,5 +197,58 @@ describe("MediaPlayer", () => {
     expect(audio.getAttribute("src")).toBe("/audio.wav");
     expect(currentTime).toBe(12);
     expect(screen.getByText(/^0:02 of the cleaned video/)).toBeInTheDocument();
+  });
+
+  it("starts a line clip when its lead-in ends and switches clips between lines of one block", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance", "Date"] });
+    try {
+      const plan = [
+        {
+          pieces: [{ src: [0, 1], speed: 1, freeze_s: 0 }],
+          audio: "clip" as const,
+          block_id: "b1",
+          clip_key: "b1#0",
+          seconds: 1,
+        },
+        {
+          pieces: [{ src: [1, 3], speed: 1, freeze_s: 0 }],
+          audio: "clip" as const,
+          block_id: "b1",
+          clip_key: "b1#1",
+          audio_offset: 0.3,
+          seconds: 2,
+        },
+      ];
+      const ai = {
+        kind: "ai" as const,
+        clips: { "b1#0": { url: "/line-0.wav" }, "b1#1": { url: "/line-1.wav" } },
+      };
+      render(
+        <MediaPlayer
+          src="/video.mp4"
+          duration={60}
+          mode="cleaned-preview"
+          badge="Cleaned · AI voice"
+          voice={ai}
+          plan={plan}
+        />,
+      );
+      const audio = screen.getByTestId("voice-audio") as HTMLAudioElement;
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(audio.getAttribute("src")).toBe("/line-0.wav");
+
+      // Into line 2's lead-in: the first line's clip stops and nothing new starts yet.
+      act(() => vi.advanceTimersByTime(1120));
+      expect(audio.getAttribute("src")).toBe("/line-0.wav");
+      media.play.mockClear();
+
+      // The lead-in ends part-way through the unit: line 2's clip starts from its beginning.
+      act(() => vi.advanceTimersByTime(320));
+      expect(audio.getAttribute("src")).toBe("/line-1.wav");
+      expect(audio.currentTime).toBeLessThan(0.3);
+      expect(media.play).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,9 +1,9 @@
 """Run request, response and proposal-review models."""
 
 from datetime import datetime
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.contracts.enums import RunMode, RunStatus, VoiceMode
 from app.contracts.events import RunFailedEvent
@@ -20,6 +20,23 @@ from app.contracts.pipeline import (
     Span,
     Spot,
 )
+
+
+def _stale_lines_dropped(script: Any) -> Any:
+    """A hand-edited block arrives with its old lines; the server re-splits them from the saved
+    version (``anchoring.with_lines_of``), so lines that no longer spell the text are dropped here
+    instead of failing validation."""
+    if not isinstance(script, dict) or not isinstance(script.get("blocks"), list):
+        return script
+    blocks: list[Any] = []
+    for raw in script["blocks"]:
+        if isinstance(raw, dict) and raw.get("lines") and isinstance(raw.get("text"), str):
+            texts = [line.get("text") if isinstance(line, dict) else None for line in raw["lines"]]
+            strings = [text for text in texts if isinstance(text, str)]
+            if len(strings) != len(texts) or " ".join(strings) != raw["text"]:
+                raw = {**raw, "lines": []}
+        blocks.append(raw)
+    return {**script, "blocks": blocks}
 
 
 class RunSummary(BaseModel):
@@ -120,6 +137,11 @@ class ProposalUpdate(BaseModel):
     seg_contexts: list[SegContext]
     chosen_fixes: dict[str, str] = Field(default_factory=dict)
 
+    @field_validator("script", mode="before")
+    @classmethod
+    def _script(cls, value: Any) -> Any:
+        return _stale_lines_dropped(value)
+
 
 class ApproveRequest(BaseModel):
     base_version: int | None = Field(
@@ -190,6 +212,11 @@ class PreviewRequest(BaseModel):
     script: Script
     edit_plan: EditPlan
     seg_contexts: list[SegContext]
+
+    @field_validator("script", mode="before")
+    @classmethod
+    def _script(cls, value: Any) -> Any:
+        return _stale_lines_dropped(value)
 
 
 class PreviewDraft(BaseModel):

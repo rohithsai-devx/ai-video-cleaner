@@ -31,7 +31,7 @@ from app.contracts.pipeline import (
     Word,
 )
 from app.runs import voice_clips
-from app.runs.anchoring import retext
+from app.runs.anchoring import retext, with_lines_of
 from app.runs.checks import (
     REVIEWER_CHECK,
     SOFT_CHECKS,
@@ -236,7 +236,7 @@ def _check_trust(old: Proposal, new: ProposalUpdate) -> None:
         old.script.blocks,
         new.script.blocks,
         lambda b: b.block_id,
-        {"text", "est_dur"},
+        {"text", "est_dur", "lines"},
     )
     # A scene can have several cuts; immutable entry fields identify each position.
     if len(old.edit_plan.entries) != len(new.edit_plan.entries):
@@ -361,7 +361,8 @@ async def save_edit(
     _, old = found
     _check_base(update.base_version, old)
     _check_trust(old, update)
-    update = update.model_copy(update={"script": estimate_script(update.script)})
+    # Lines come from the saved version, re-split for the new text (a client's lines are not trusted).
+    update = update.model_copy(update={"script": estimate_script(with_lines_of(old.script, update.script))})
     voice, fix_options, words, segments = await _check_inputs(conn, run)
     draft = old.model_copy(update={"script": update.script, "edit_plan": update.edit_plan})
     checks = recheck(
@@ -845,7 +846,7 @@ async def draft_issues(
     carry-forward of the saved version's untouched reviewer issues, same ``issues_of`` dedupe, so
     a draft card's id matches the saved card after a save. Nothing is written.
     """
-    script = estimate_script(script)
+    script = estimate_script(with_lines_of(old.script, script))
     voice, fix_options, words, segments = await _check_inputs(conn, run)
     draft = old.model_copy(update={"script": script, "edit_plan": edit_plan, "seg_contexts": seg_contexts})
     checks = recheck(

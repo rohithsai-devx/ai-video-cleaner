@@ -1,4 +1,5 @@
 import type { components } from "@/api/generated/schema";
+import { formatClock } from "@/lib/clock";
 import { cx } from "@/ui/cx";
 
 type ScriptBlock = components["schemas"]["ScriptBlock"];
@@ -35,6 +36,8 @@ export function ScriptPanel({
           const flagged = flaggedIds.has(block.block_id);
           const active = activeId === `script-${block.block_id}`;
           const start = startTimes[block.block_id];
+          // Older proposals have no lines; the saved lines describe only the saved text.
+          const lines = block.lines ?? [];
           return (
             <li
               key={block.block_id}
@@ -77,6 +80,8 @@ export function ScriptPanel({
                 onChange={(event) => onTextChange(block.block_id, event.target.value)}
                 className="w-full resize-y rounded-lg border border-line-strong bg-surface p-3 text-sm"
               />
+              {/* After a hand edit the backend re-splits the lines on save. */}
+              {lines.length > 0 && text === block.text ? <LineMoments lines={lines} /> : null}
             </li>
           );
         })}
@@ -90,5 +95,29 @@ function FlaggedTag() {
     <span className="rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning">
       Flagged
     </span>
+  );
+}
+
+/** Where each narration line starts on screen (source time), read-only. */
+function LineMoments({ lines }: { lines: ScriptBlock["lines"] }) {
+  return (
+    <ul aria-label="Narration lines" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+      {lines.map((line, index) => {
+        const moment = line.event_t == null ? null : formatClock(line.event_t);
+        const label = moment
+          ? `Line ${index + 1} starts at ${moment}`
+          : `Line ${index + 1} is the intro`;
+        return (
+          <li
+            key={`${index}-${line.event_t ?? "intro"}`}
+            aria-label={label}
+            title={`${label}: ${line.text}`}
+            className="rounded-full bg-accent-soft px-2 py-0.5 font-mono text-xs tabular-nums text-ink-2"
+          >
+            {moment ?? "Intro"}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

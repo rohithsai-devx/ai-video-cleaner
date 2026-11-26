@@ -15,6 +15,7 @@ from app.contracts.enums import VoiceMode
 from app.contracts.events import RunEvent, RunStatusEvent
 from app.contracts.pipeline import Proposal, Segment
 from app.runs import lifecycle, review, voice_clips
+from app.runs.anchoring import with_lines_of
 from app.runs.changes import changes
 from app.runs.chapters import chapters
 from app.runs.checks import AGENT_ONLY_CHECKS
@@ -304,7 +305,11 @@ async def preview_draft(
         raise not_found("proposal")
     proposal = found[1]
     draft = proposal.model_copy(
-        update={"script": body.script, "edit_plan": body.edit_plan, "seg_contexts": body.seg_contexts}
+        update={
+            "script": with_lines_of(proposal.script, body.script),
+            "edit_plan": body.edit_plan,
+            "seg_contexts": body.seg_contexts,
+        }
     )
     seconds: dict[str, float] = {}
     if settings.voice == "ai":

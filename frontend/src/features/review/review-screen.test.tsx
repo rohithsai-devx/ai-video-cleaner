@@ -320,6 +320,35 @@ describe("review voice updates", () => {
     };
     expect(mock.poll?.({ state: { data: ready } })).toBe(false);
   });
+
+  it("treats line clips as their block: no polling for a failed block, retry sends block ids", async () => {
+    mock.view.preview = {
+      ...mock.view.preview!,
+      clips: { "b1#0": { url: "/voice/l0.wav", duration_s: 3 }, "b1#1": null },
+      failed_blocks: ["b1"],
+      failure_counts: { b1: 1 },
+    };
+    renderReview();
+    expect(mock.poll?.({ state: { data: mock.view } })).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(mock.post).toHaveBeenCalledWith(
+        "/runs/{run_id}/voice/retry",
+        expect.objectContaining({ body: { block_ids: ["b1"] } }),
+      ),
+    );
+    await waitFor(() => expect(mock.poll?.({ state: { data: mock.view } })).toBe(2000));
+    const pending = {
+      ...mock.view,
+      preview: {
+        ...mock.view.preview!,
+        clips: { "b1#0": { url: "/voice/l0.wav", duration_s: 3 }, "b1#1": null },
+        failed_blocks: [],
+        failure_counts: {},
+      },
+    };
+    expect(mock.poll?.({ state: { data: pending } })).toBe(2000);
+  });
 });
 
 function draftIssue(problem: string) {

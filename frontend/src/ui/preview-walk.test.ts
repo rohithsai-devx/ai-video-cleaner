@@ -60,4 +60,45 @@ describe("preview walk", () => {
     });
     expect(audioCue(walk, locate(walk, 4.5)!, mine)).toBeNull();
   });
+
+  it("plays each line clip of an anchored block after its lead-in, silent inside the lead-in", () => {
+    const lineWalk = buildWalk([
+      {
+        pieces: [{ src: [0, 3] as [number, number] }],
+        audio: "clip",
+        block_id: "b1",
+        clip_key: "b1#0",
+        seconds: 3,
+      },
+      {
+        pieces: [{ src: [3, 6] as [number, number] }],
+        audio: "clip",
+        block_id: "b1",
+        clip_key: "b1#1",
+        audio_offset: 0.3,
+        seconds: 3,
+      },
+    ]);
+    expect(lineWalk.units.map((unit) => [unit.clipKey, unit.audioOffset])).toEqual([
+      ["b1#0", 0],
+      ["b1#1", 0.3],
+    ]);
+    const ai = {
+      kind: "ai" as const,
+      clips: { "b1#0": { url: "/l0.wav" }, "b1#1": { url: "/l1.wav" } },
+    };
+    expect(audioCue(lineWalk, locate(lineWalk, 1)!, ai)).toEqual({
+      url: "/l0.wav",
+      offset: 1,
+      rate: 1,
+    });
+    expect(audioCue(lineWalk, locate(lineWalk, 3.2)!, ai)).toBeNull();
+    expect(audioCue(lineWalk, locate(lineWalk, 4)!, ai)).toMatchObject({ url: "/l1.wav" });
+    expect(audioCue(lineWalk, locate(lineWalk, 4)!, ai)!.offset).toBeCloseTo(0.7);
+    const lineNotReady = {
+      kind: "ai" as const,
+      clips: { "b1#0": { url: "/l0.wav" }, "b1#1": null },
+    };
+    expect(audioCue(lineWalk, locate(lineWalk, 4)!, lineNotReady)).toBeNull();
+  });
 });

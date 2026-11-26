@@ -112,6 +112,7 @@ export function MediaPlayer({
   const [outTime, setOutTime] = useState(0);
   const outRef = useRef(0);
   const appliedRef = useRef<{ unit: number; piece: number } | null>(null);
+  const cueRef = useRef<string | null>(null);
   const live = useRef({ walk, voice, playing, onTime });
   useEffect(() => {
     live.current = { walk, voice, playing, onTime };
@@ -142,7 +143,12 @@ export function MediaPlayer({
     }
     const audio = audioRef.current;
     if (audio && currentVoice) {
-      syncAudio(audio, audioCue(current, position, currentVoice), isPlaying, unitChanged);
+      const cue = audioCue(current, position, currentVoice);
+      // A cue that starts part-way through a unit (a line's lead-in ending) re-seeks like a new unit.
+      const cueKey = cue ? `${position.unit}|${cue.url}` : null;
+      const cueStarted = cueKey !== null && cueKey !== cueRef.current;
+      cueRef.current = cueKey;
+      syncAudio(audio, cue, isPlaying, unitChanged || cueStarted);
     }
     setSourceTime(position.sourceTime);
     setOutTime(outRef.current);

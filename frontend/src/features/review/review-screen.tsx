@@ -45,7 +45,9 @@ import {
 import { ScriptPanel } from "./script-panel";
 import { initialUndoState, undoReducer } from "./undo-model";
 import {
+  blockVoicePending,
   buildReviewTracks,
+  clipBlockId,
   playerSegmentsFromEntries,
   voiceBadge,
   type VoiceChoice,
@@ -77,7 +79,7 @@ function voiceKey(voice: PlayerVoice | undefined): string {
   if (!voice) return "none";
   if (voice.kind === "original") return `original:${voice.url ? "ready" : "none"}`;
   const clips = Object.entries(voice.clips)
-    .map(([blockId, clip]) => `${blockId}=${clip ? clip.url.split("?")[0] : "-"}`)
+    .map(([clipKey, clip]) => `${clipKey}=${clip ? clip.url.split("?")[0] : "-"}`)
     .sort();
   return `ai:${clips.join(",")}`;
 }
@@ -103,15 +105,17 @@ export function ReviewScreen({ id }: { id: string }) {
       const preview = query.state.data?.preview;
       const failed = new Set(preview?.failed_blocks ?? []);
       // Failed clips stay null until Retry; polling for them would never end.
-      const waiting = Object.entries(preview?.clips ?? {}).some(
-        ([blockId, clip]) =>
+      const waiting = Object.entries(preview?.clips ?? {}).some(([clipKey, clip]) => {
+        const blockId = clipBlockId(clipKey);
+        return (
           clip == null &&
           (!failed.has(blockId) ||
             (voiceRetries !== null &&
               voiceRetries.version === query.state.data?.proposal.version &&
               voiceRetries.counts[blockId] !== undefined &&
-              (preview?.failure_counts?.[blockId] ?? 0) <= voiceRetries.counts[blockId]!)),
-      );
+              (preview?.failure_counts?.[blockId] ?? 0) <= voiceRetries.counts[blockId]!))
+        );
+      });
       return waiting ? 2000 : false;
     },
   });
@@ -276,7 +280,8 @@ export function ReviewScreen({ id }: { id: string }) {
     voiceRetries?.version === proposal?.version &&
     Object.entries(voiceRetries?.counts ?? {}).some(
       ([blockId, count]) =>
-        preview?.clips?.[blockId] == null && (preview?.failure_counts?.[blockId] ?? 0) <= count,
+        blockVoicePending(blockId, preview?.clips ?? {}) &&
+        (preview?.failure_counts?.[blockId] ?? 0) <= count,
     );
   const failedBlocks = (preview?.failed_blocks ?? []).filter(
     (blockId) =>
