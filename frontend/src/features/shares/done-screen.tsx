@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { $api, asSchema } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { formatShorter } from "@/lib/clock";
+import { lengthChange } from "@/lib/clock";
 import { outputLength, segmentsFromChanges, toOutputTime, toSourceTime } from "@/lib/cut-map";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
@@ -100,7 +100,11 @@ export function DoneScreen({
       : "Narrated by your voice.";
   const voiceMeta = run.data?.voice === "ai" ? "AI voice" : "your voice";
   const cleanedBadge = run.data?.voice === "ai" ? "Cleaned · AI voice" : "Cleaned · your voice";
-  const shorter = formatShorter(originalDuration, cleanedDuration).replace(/ shorter$/, "");
+  const change = lengthChange(originalDuration, cleanedDuration);
+  const lengthStat =
+    change.kind === "same"
+      ? { value: "≈", label: "about the same length" }
+      : { value: change.by, label: change.kind };
   const cleanedLink = shares.data?.find((share) => share.kind === "cleaned");
   const rawLink = shares.data?.find((share) => share.kind === "raw");
   const downloadUnavailable = video.download_url == null || video.original_download_url == null;
@@ -217,7 +221,7 @@ export function DoneScreen({
               </div>
             ) : (
               <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <Stat value={shorter} label="shorter" />
+                <Stat value={lengthStat.value} label={lengthStat.label} />
                 <Stat value={String(pauseCount)} label="pauses removed" />
                 <Stat value={String(retakeCount)} label="retakes removed" />
                 <Stat value={String(speedCount)} label="waits sped up" />

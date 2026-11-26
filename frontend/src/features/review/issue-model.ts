@@ -11,7 +11,13 @@ export type IssueCard = {
   text: string;
   /** Check issues block rendering unless marked soft (`blocking: false`); reviewer and user notes are advice. */
   blocking: boolean;
+  /** A grouped card (one per run, e.g. key terms): each place it applies to, in time order. */
+  parts: { range: string; start: number; detail: string }[];
 };
+
+function clockRange(start: number, end: number): string {
+  return `${formatClock(start)}-${formatClock(end)}`;
+}
 
 /** Numbers in the problem text read with at most one decimal ("3.14159 s" → "3.1 s"). */
 export function plainText(text: string): string {
@@ -27,10 +33,17 @@ export function issueCard(issue: Issue, chapters: ChapterLike[]): IssueCard {
   const step = chapters.find((chapter) => start >= chapter.start && start < chapter.end);
   return {
     // A problem with no moment (e.g. a cleanup option) is about the whole video.
-    range: end > start ? `${formatClock(start)}-${formatClock(end)}` : "Whole video",
+    range: end > start ? clockRange(start, end) : "Whole video",
     step: step?.title ?? null,
     text: plainText(issue.problem),
     blocking: blocks(issue),
+    parts: [...(issue.items ?? [])]
+      .sort((a, b) => a.span[0] - b.span[0])
+      .map((item) => ({
+        range: clockRange(item.span[0], item.span[1]),
+        start: item.span[0],
+        detail: plainText(item.detail),
+      })),
   };
 }
 

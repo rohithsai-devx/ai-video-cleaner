@@ -52,7 +52,7 @@ import {
 } from "./review-track-model";
 import { NeedsYouPanel } from "./needs-you-panel";
 import { getPlaybackContext, usePlaybackFollow, type FollowTarget } from "./use-playback-follow";
-import { fixChanges, useFixJob } from "./use-fix-job";
+import { fixBannerText, fixChanges, useFixJob } from "./use-fix-job";
 
 const NO_DISMISSALS = new Set<string>();
 const NEWER_VERSION_SAVED = "A newer version was saved (by you, the AI, or another tab).";
@@ -193,6 +193,8 @@ export function ReviewScreen({ id }: { id: string }) {
   const fixJob = useFixJob({
     runId: id,
     runStatus: run.data?.status,
+    runStage: run.data?.stage,
+    runFixPhase: run.data?.fix_phase,
     lastFix: run.data?.last_fix,
     proposal,
     dirty,
@@ -354,7 +356,9 @@ export function ReviewScreen({ id }: { id: string }) {
     scriptLines.map((line) => [line.block_id, line.start]),
   );
   const fixDiff =
-    fixJob.previous && proposal ? fixChanges(fixJob.previous, proposal, scriptStartTimes) : [];
+    fixJob.previous && proposal
+      ? fixChanges(fixJob.previous, proposal, scriptStartTimes, fixJob.landed?.widened ?? [])
+      : [];
   const selectedItem = tracks
     .flatMap((track) => track.items)
     .find((item) => item.id === selectedTimelineId);
@@ -779,8 +783,8 @@ export function ReviewScreen({ id }: { id: string }) {
         {editable && renderReason && <p className="m-0 text-sm text-muted">{renderReason}</p>}
         {fixing && (
           <p role="status" className="m-0 rounded-xl bg-accent-soft px-4 py-3 text-sm font-medium">
-            Fixing… The preview keeps playing this version. Editing and rendering wait until the fix
-            lands.
+            {fixBannerText(fixJob.phase)} The preview keeps playing this version. Editing and
+            rendering wait until the fix lands.
           </p>
         )}
         {run.data && !editable && !fixing && (

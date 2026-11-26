@@ -67,6 +67,24 @@ export function IssuesPanel({
                   </span>
                   <span className="text-ink">{card.text}</span>
                 </button>
+                {card.parts.length > 0 ? (
+                  <ul aria-label="Where this applies" className="m-0 flex list-none flex-col p-0">
+                    {card.parts.map((part) => (
+                      <li key={`${part.range}-${part.detail}`}>
+                        <button
+                          type="button"
+                          onClick={() => onSeek(part.start)}
+                          className="flex min-h-11 w-full flex-wrap items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-ink"
+                        >
+                          <span className="font-mono text-xs tabular-nums text-muted">
+                            {part.range}
+                          </span>
+                          <span className="text-ink">{part.detail}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-3">
                   <Button
                     variant="secondary"
