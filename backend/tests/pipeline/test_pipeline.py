@@ -33,6 +33,15 @@ from app.shared.config import get_settings
 from app.shared.storage import GcsStorage, get_storage
 from tests.fixtures.engines import FixtureEngines
 
+
+@pytest.fixture(autouse=True)
+def _anchored_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover the anchored path; it is off by default (config.anchored_narration)."""
+    from app.shared.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "anchored_narration", True)
+
+
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 PASSWORD = "correct horse battery"

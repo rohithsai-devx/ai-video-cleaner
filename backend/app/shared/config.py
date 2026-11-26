@@ -59,8 +59,9 @@ class Settings(BaseSettings):
     gemma_model: str = "gemma-4"
 
     # Line-anchored AI narration: each line starts on the moment it describes. False runs today's
-    # path exactly: no named moments, no lines, one clip per block.
-    anchored_narration: bool = True
+    # path exactly: no named moments, no lines, one clip per block. Off by default: on the phase B
+    # rerun it measured no better than today on the held-out pair (evals/renders/_anchor/2026-11-26).
+    anchored_narration: bool = False
 
     @property
     def gemma_bearer_token(self) -> SecretStr:

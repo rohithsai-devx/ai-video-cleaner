@@ -16,6 +16,14 @@ from tests.agent.test_graph import Scripted, clip, fresh_segment, good_plan, goo
 from tests.agent.test_revise import _runtime, _state
 
 
+@pytest.fixture(autouse=True)
+def _anchored_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover the anchored path; it is off by default (config.anchored_narration)."""
+    from app.shared.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "anchored_narration", True)
+
+
 def _scene(
     seg_id: str,
     at: tuple[float, float],

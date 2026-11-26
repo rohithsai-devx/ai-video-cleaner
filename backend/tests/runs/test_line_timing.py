@@ -20,6 +20,15 @@ from app.runs.script_lines import script_lines
 from app.runs.timeline import narrate, plan_render, voiced_lines
 from app.shared.config import get_settings
 
+
+@pytest.fixture(autouse=True)
+def _anchored_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover the anchored path; it is off by default (config.anchored_narration)."""
+    from app.shared.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "anchored_narration", True)
+
+
 SEGS = [Segment(seg_id="s1", start=0, end=10, frame_ids=[], active=True)]
 CTXS = [
     SegContext(
