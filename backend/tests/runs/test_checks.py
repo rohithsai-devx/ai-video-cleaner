@@ -19,6 +19,7 @@ from app.contracts.pipeline import (
     Word,
 )
 from app.runs.checks import (
+    SOFT_CHECKS,
     _claims,
     clean_only,
     coverage_complete,
@@ -33,6 +34,7 @@ from app.runs.checks import (
     recheck,
     scene_packet,
 )
+from app.runs.needs_you import issues_of
 from app.runs.timeline import narrated_units
 
 
@@ -110,8 +112,8 @@ def test_key_terms_kept_rejects_a_term_spoken_in_the_span_but_missing_from_the_b
         name="key_terms_kept",
         passed=False,
         target="script_writer",
-        ref_id="b1",
-        message="b1: missing Export",
+        ref_id="script",
+        message="script: missing Export",
     )
 
 
@@ -512,7 +514,9 @@ def test_kept_speech_and_screen_terms_are_one_vocabulary() -> None:
     assert added.message == "b1: The narration says 88, which is not said or shown here."
     missing = key_terms_kept(script, ["C++"], words, scenes=scenes)
     assert missing.passed is False
-    assert missing.message == "b1: The narration drops C++, which the speaker said or the screen shows here."
+    (dropped,) = missing.issues
+    assert dropped.problem == "The narration drops C++, which the speaker said or the screen shows here."
+    assert [(item.where, item.detail) for item in dropped.items] == [("b1", "C++")]
     twenty = nothing_invented(Script(blocks=[_block(text="Plan 20")]), words, contexts, scenes=scenes)
     assert twenty.passed is False
     assert twenty.message == "b1: The narration says 20, which is not said or shown here."
@@ -640,3 +644,60 @@ def test_c3_dead_air_over_unnarrated_picture_asks_for_a_line_for_that_part() -> 
     assert issue.where == "b1"
     assert issue.fix.startswith("Nothing is said over ")
     assert "give it its own line" in issue.fix
+
+
+def _nav_ctx(seg_id: str, nav: list[str], *, headings: list[str] | None = None) -> SegContext:
+    return _ctx(seg_id, [*nav, f"Body text {seg_id}"]).model_copy(update={"headings": headings or []})
+
+
+def test_key_terms_only_in_the_site_navigation_are_not_asked_for() -> None:
+    nav = ["Solutions", "Products", "Pricing"]
+    segments = [_seg(f"s{i}", active=True, start=4.0 * i) for i in range(3)]
+    # The nav bar shows on two of three pages, so the packet's every-scene chrome rule keeps it.
+    contexts = [
+        _nav_ctx("s0", nav, headings=["Pricing"]),
+        _nav_ctx("s1", nav),
+        _nav_ctx("s2", []),
+    ]
+    words = [Word(w="Acme", start=1.0, end=1.4)]
+    scenes = _scenes(contexts, segments, words)
+    assert "Solutions" in scenes[0].screen.screen_text  # still in the scene: not every-scene chrome
+    block = _block(block_id="b0", text="Open the site.", seg_ids=["s0"], source_span=(0.0, 4.0))
+    script = Script(blocks=[block])
+
+    result = key_terms_kept(script, ["Solutions", "Products", "Pricing", "Acme"], words, scenes=scenes)
+
+    (issue,) = result.issues
+    # Pricing is a heading (content), Acme is said; Solutions and Products are only the nav bar.
+    assert [(item.where, item.detail) for item in issue.items] == [("b0", "Pricing, Acme")]
+
+
+def test_three_blocks_dropping_terms_yield_one_soft_issue_with_three_entries() -> None:
+    segments = [_seg(f"s{i}", active=True, start=4.0 * i) for i in range(4)]
+    contexts = [_ctx(f"s{i}", []) for i in range(4)]
+    words = [
+        Word(w="Export", start=1.0, end=1.4),
+        Word(w="Report", start=5.0, end=5.4),
+        Word(w="Ledger", start=13.0, end=13.4),
+        Word(w="Invoice", start=13.5, end=13.9),
+    ]
+    scenes = _scenes(contexts, segments, words)
+    blocks = [
+        _block(block_id=f"b{i}", text="Open it.", seg_ids=[f"s{i}"], source_span=(4.0 * i, 4.0 * i + 4.0))
+        for i in range(4)
+    ]
+    terms = ["Export", "Report", "Ledger", "Invoice"]
+
+    result = key_terms_kept(Script(blocks=blocks), terms, words, scenes=scenes)
+
+    assert result.name in SOFT_CHECKS and result.passed is False
+    (issue,) = result.issues
+    assert issue.where == "script" and issue.span == (0.0, 16.0)
+    assert [(item.where, item.span, item.detail) for item in issue.items] == [
+        ("b0", (0.0, 4.0), "Export"),
+        ("b1", (4.0, 8.0), "Report"),
+        ("b3", (12.0, 16.0), "Ledger, Invoice"),
+    ]
+    assert "3 parts" in issue.problem and "b0" not in issue.problem
+    (card,) = issues_of([result])
+    assert card.blocking is False and len(card.items) == 3

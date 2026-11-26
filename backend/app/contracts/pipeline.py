@@ -184,20 +184,33 @@ class BlockPatch(BaseModel):
 
 
 class FixPatch(BaseModel):
+    """One target, or none: an empty patch is "Keep as is" and changes nothing."""
+
     entry: EDLEntryPatch | None = None
     block: BlockPatch | None = None
 
     @model_validator(mode="after")
     def _one_target(self) -> "FixPatch":
-        if (self.entry is None) == (self.block is None):
-            raise ValueError("a fix patch must contain exactly one target")
+        if self.entry is not None and self.block is not None:
+            raise ValueError("a fix patch must contain at most one target")
         return self
+
+    @property
+    def keeps(self) -> bool:
+        """True for "Keep as is": no entry and no block, so choosing it changes nothing."""
+        return self.entry is None and self.block is None
+
+
+KEEP_AS_IS = "Keep as is"
 
 
 class Fix(BaseModel):
     fix_id: str
     label: str
     patch: FixPatch
+    # "code" marks the "Keep as is" choice code added because the agent left it out; approve never
+    # picks it as a default (the agent did not choose it).
+    by: Literal["agent", "code"] = "agent"
 
 
 class Spot(BaseModel):
@@ -219,6 +232,14 @@ class EditPlan(BaseModel):  # video_editor
 Agent = Literal["transcript_context", "script_writer", "video_editor", "spot_writer"]
 
 
+class IssueItem(BaseModel):
+    """One place a grouped issue applies to: a block, its span, and what it is about there."""
+
+    where: str  # block id (never shown to the user)
+    span: Span
+    detail: str  # plain words, e.g. the terms this part drops
+
+
 class Issue(BaseModel):
     issue_id: str = ""  # stable id for Fix with AI requests (code assigns it; never shown)
     where: str  # item id: "block_1", "seg_02" (never shown to the user)
@@ -230,6 +251,7 @@ class Issue(BaseModel):
     check: str | None = None  # check name when source == "check"
     structural: bool = False  # needs regrouping / adding items: full redraft, not a patch
     blocking: bool | None = None  # False for a soft finding (never blocks approve); None on old rows
+    items: list[IssueItem] = []  # a grouped issue (one card for the run): each place it applies to
 
 
 class Attempt(BaseModel):
@@ -280,6 +302,9 @@ class AgentState(BaseModel):  # LangGraph state (thread_id = run_id)
     flags: Annotated[list[str], add] = []
     source: ProposalSource = "agent"  # a viewer's draft, including Fix with AI, is "user"
     clip_seconds: dict[str, float] = {}  # measured AI-voice length by block_id; empty until spoken
+    # Fix with AI on chosen cards: the block ids the writer may change. None is the whole script (a
+    # free-text request, or a first draft). A block a hard check fails on after the fix is added.
+    fix_scope: list[str] | None = None
 
 
 # ---------- persisted proposal (proposals row) ----------
@@ -303,7 +328,9 @@ class Proposal(BaseModel):
 __all__ = [
     "Attempt",
     "Issue",
+    "IssueItem",
     "IssueSource",
+    "KEEP_AS_IS",
     "Agent",
     "AgentState",
     "Change",

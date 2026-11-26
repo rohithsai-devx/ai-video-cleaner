@@ -7,7 +7,7 @@ transaction (tenant_tx for the API, worker_tx for workers) and publish the retur
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any, Final, LiteralString
+from typing import Any, Final, Literal, LiteralString
 from uuid import UUID
 
 from psycopg import errors, sql
@@ -104,6 +104,36 @@ def _ref(row: dict[str, Any]) -> RunRef:
     )
 
 
+# A fix request sets stage FIX_WAITING with the move to fixing; the worker sets FIX_RUNNING when it
+# picks the task up (stage only: the status stays fixing).
+FIX_WAITING: Final = "fix"
+FIX_RUNNING: Final = "fix_running"
+
+
+def fix_phase(status: RunStatus, stage: str | None) -> Literal["waiting", "running"] | None:
+    """The phase of a fix in flight, from the run row; None when the run is not fixing."""
+    if status != "fixing":
+        return None
+    return "running" if stage == FIX_RUNNING else "waiting"
+
+
+async def mark_fix_running(conn: Conn, run: RunRef) -> list[Event]:
+    """fixing/waiting -> fixing/running: a compare-and-set on the stage; the status does not change.
+
+    Raises Lost when the run is no longer fixing (cancelled, or the fix already ended). A redelivery
+    that finds the stage already running changes nothing and returns no event.
+    """
+    if run.status != "fixing":
+        raise Lost(f"run {run.id} is {run.status}, not fixing")
+    cur = await conn.execute(
+        "update runs set stage = %s where id = %s and status = 'fixing' and stage is distinct from %s",
+        (FIX_RUNNING, run.id, FIX_RUNNING),
+    )
+    if cur.rowcount != 1:
+        return []
+    return [("run.status", RunStatusEvent(status="fixing", stage=FIX_RUNNING))]
+
+
 def _to_run(row: dict[str, Any]) -> Run:
     return Run(
         id=str(row["id"]),
@@ -120,6 +150,7 @@ def _to_run(row: dict[str, Any]) -> Run:
         flags=list(row["flags"] or []),
         error=RunFailedEvent.model_validate(row["error"]) if row["error"] else None,
         last_fix=LastFix.model_validate(row["last_fix"]) if row.get("last_fix") else None,
+        fix_phase=fix_phase(row["status"], row["stage"]),
         output_run_id=str(row["output_run_id"]) if row.get("output_run_id") else None,
         created_at=row["created_at"],
         started_at=row["started_at"],

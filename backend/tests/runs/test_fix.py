@@ -1,6 +1,7 @@
 """Fix with AI and voice preview through the API and worker, against compose Postgres."""
 # ruff: noqa: F401, F811  (fixtures come from tests.factories)
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any, cast
@@ -10,11 +11,13 @@ import httpx
 import pytest
 from psycopg.types.json import Jsonb
 
-from app.contracts.pipeline import Proposal
-from app.pipeline import stages
+from app.contracts.pipeline import Issue, Proposal
+from app.pipeline import stages, worker
+from app.pipeline.engines import AgentOutput
 from app.pipeline.relay import Task
 from app.providers.errors import ProviderError
-from app.runs import review, voice_clips
+from app.runs import lifecycle, review, voice_clips
+from app.runs.lifecycle import RunRef
 from app.runs.timeline import plan_render
 from app.shared import db
 from app.shared.config import get_settings
@@ -24,6 +27,7 @@ from tests.factories import (
     FakeStorage,
     _run_awaiting_review,
     _transcript,
+    _uploaded_video,
     _user,
     api,
     published,
@@ -107,7 +111,7 @@ async def test_fix_moves_to_fixing_with_an_outbox_row_and_blocks_edits(
     assert r.json()["status"] == "fixing"
 
     (row,) = [row for row in await _outbox(ws, run_id) if row["payload"].get("stage") == "fix"]
-    assert row["queue"] == "agent"
+    assert row["queue"] == "fix"  # U5: its own queue, never behind a full run's agent stage
     nonce = row["payload"]["request"]
     assert row["task_id"] == db.task_id(UUID(run_id), f"fix:v1:{nonce}", 1)
     assert row["payload"]["base_version"] == 1 and row["payload"]["instruction"] == INSTRUCTION
@@ -368,3 +372,102 @@ async def test_voice_clips_are_still_made_while_a_fix_runs(
     await stages.handle(task, engines, cast(GcsStorage, storage))
 
     assert engines.spoken, "the voice task was dropped while the run was fixing"
+
+
+async def test_the_fix_phase_goes_from_waiting_to_running_then_clears(
+    api: httpx.AsyncClient, storage: FakeStorage, worker_pool: None, published: list[Any]
+) -> None:
+    h, run_id, ws = await _review(api, storage)
+    row = await _fix_row(api, h, ws, run_id)
+    waiting = (await api.get(f"/runs/{run_id}", headers=h)).json()
+    assert (waiting["status"], waiting["stage"], waiting["fix_phase"]) == ("fixing", "fix", "waiting")
+    seen: list[str | None] = []
+
+    class _Watch(FixtureEngines):
+        async def fix(self, run: RunRef, *args: Any, **kwargs: Any) -> AgentOutput:
+            seen.append((await api.get(f"/runs/{run_id}", headers=h)).json()["fix_phase"])
+            return await super().fix(run, *args, **kwargs)
+
+    store = cast(GcsStorage, storage)
+    await stages.handle(_fix_task(row, run_id, ws), _Watch(store), store)
+
+    assert seen == ["running"]  # committed before the graph runs, so a poll sees it
+    statuses = [p.model_dump() for r, name, p in published if r == run_id and name == "run.status"]
+    assert {"status": "fixing", "stage": "fix_running"} in statuses
+    done = (await api.get(f"/runs/{run_id}", headers=h)).json()
+    assert (done["status"], done["fix_phase"]) == ("awaiting_review", None)
+
+
+async def test_a_landed_fix_names_the_blocks_it_widened_to(
+    api: httpx.AsyncClient, storage: FakeStorage, worker_pool: None
+) -> None:
+    h, run_id, ws = await _review(api, storage)
+    row = await _fix_row(api, h, ws, run_id)
+
+    class _Widened(FixtureEngines):
+        async def fix(self, *args: Any, **kwargs: Any) -> AgentOutput:
+            out = await super().fix(*args, **kwargs)
+            return out.model_copy(update={"widened": ["b2"]})
+
+    store = cast(GcsStorage, storage)
+    await stages.handle(_fix_task(row, run_id, ws), _Widened(store), store)
+
+    last_fix = (await api.get(f"/runs/{run_id}", headers=h)).json()["last_fix"]
+    assert last_fix["status"] == "landed" and last_fix["widened"] == ["b2"]
+
+
+async def test_a_fix_starts_while_another_runs_agent_stage_holds_the_main_loop(
+    api: httpx.AsyncClient, storage: FakeStorage, worker_pool: None
+) -> None:
+    """U5: the worker drains `fix` in its own loop, so a long agent task does not hold a fix back."""
+    # Run B sits in agent_running with an unsent agent task; its propose blocks until released.
+    hb = await _user(api)
+    video_b = await _uploaded_video(api, hb, storage)
+    r = await api.post(
+        f"/videos/{video_b['id']}/runs", json={"mode": "review", "voice": "original"}, headers=hb
+    )
+    assert r.status_code == 202, r.text
+    run_b = r.json()["run_id"]
+    async with worker_tx(video_b["workspace_id"]) as w:
+        pre = {"mezz_uri": "gs://b/m.mp4", "audio_uri": "gs://b/a.wav", "duration": 62.0, "fps": 30.0}
+        pre |= {"width": 1280, "height": 720, "keyframes": [], "segments": [], "words": []}
+        await w.execute(
+            "update runs set status = 'preprocessing', pre = %s where id = %s", (Jsonb(pre), run_b)
+        )
+    async with worker_tx(video_b["workspace_id"]) as w:
+        ref = await lifecycle.load(w, UUID(run_b))
+        assert ref is not None
+        await lifecycle.advance(w, ref, "agent_running", stage="agent")  # enqueues the agent task
+    entered, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    wanted: list[str] = []  # the fix run, known once it exists
+
+    class _Held(FixtureEngines):
+        async def propose(self, run: RunRef, *args: Any, **kwargs: Any) -> AgentOutput:
+            entered.set()
+            await release.wait()
+            return await super().propose(run, *args, **kwargs)
+
+        async def fix(
+            self, run: RunRef, pre: Any, proposal: Proposal, issues: list[Issue], **kwargs: Any
+        ) -> AgentOutput:
+            if str(run.id) in wanted:
+                started.set()
+            return await super().fix(run, pre, proposal, issues, **kwargs)
+
+    assert worker.LOOPS == (worker.QUEUES, worker.FIX_QUEUES) and "fix" not in worker.QUEUES
+    stop = asyncio.Event()
+    store = cast(GcsStorage, storage)
+    loops = (("agent",), worker.FIX_QUEUES)
+    drained = asyncio.create_task(worker.drain(stop, _Held(store), store, loops))
+    try:
+        await asyncio.wait_for(entered.wait(), 15)
+        h, run_id, _ws = await _review(api, storage)
+        wanted.append(run_id)
+        body = {"base_version": 1, "instruction": INSTRUCTION}
+        assert (await api.post(f"/runs/{run_id}/fix", json=body, headers=h)).status_code == 202
+        await asyncio.wait_for(started.wait(), 15)
+        assert not release.is_set()  # the agent task is still held in the other loop
+    finally:
+        release.set()
+        stop.set()
+        await asyncio.wait_for(drained, 15)

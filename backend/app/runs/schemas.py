@@ -44,6 +44,8 @@ class LastFix(BaseModel):
     version: int | None = None  # the version it saved, when it landed
     message: str = ""
     at: datetime | None = None
+    # Blocks the fix reworded beyond the cards it was asked about, because a check failed there.
+    widened: list[str] = []
 
 
 class RunListItem(BaseModel):
@@ -103,6 +105,8 @@ class Run(BaseModel):
     flags: list[str] = []
     error: RunFailedEvent | None = None
     last_fix: LastFix | None = None
+    # While fixing: "waiting" until the worker picks the fix up, then "running". Null otherwise.
+    fix_phase: Literal["waiting", "running"] | None = None
     output_run_id: str | None = None  # the run whose render the video shows; null before any is done
     created_at: datetime
     started_at: datetime | None = None

@@ -149,7 +149,12 @@ SPOT_WRITER = (
 part?" or "which wording fits here?". Do not report problems the checks found: those are shown to the
 viewer separately with their own fix. Return no cards when nothing needs the viewer's judgment.
 For each card, write one short question in plain language and two or three concrete fixes in best-first order.
-Each fix must change one existing edit-list entry or replace the text of one existing script block.
+Every fix must answer the question as it is asked: a yes/no question such as "Should this part stay?"
+gets keep/remove-style answers ("Keep it", "Cut it", "Keep a shorter version"), never answers about a
+different part or a different change.
+Each fix must change one existing edit-list entry or replace the text of one existing script block,
+except one: every card also offers "Keep as is", a fix with an empty patch ({}: no entry, no block)
+that changes nothing. Put it first only when leaving the part as it is is your best answer.
 Use only the supplied segment and block ids inside patches. Never put ids or check names in questions
 or labels.
 Keep questions and labels short and understandable to someone who did not build the video.

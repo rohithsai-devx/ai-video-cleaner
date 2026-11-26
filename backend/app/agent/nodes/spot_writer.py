@@ -11,6 +11,7 @@ from app.agent.prompts import SPOT_WRITER
 from app.agent.revise import NodeSpec, replace, run_node
 from app.agent.state import Ctx
 from app.contracts.pipeline import (
+    KEEP_AS_IS,
     AgentState,
     BlockPatch,
     EditPlan,
@@ -91,6 +92,8 @@ def _open_pairs(state: AgentState, script: Script, plan: EditPlan) -> set[tuple[
 def _with_patch(state: AgentState, patch: FixPatch) -> tuple[Script, EditPlan]:
     """The draft a chosen fix would save: the patched block text or entry action and speed, on copies."""
     assert state.script is not None and state.edit_plan is not None
+    if patch.keeps:
+        return state.script, state.edit_plan
     if patch.block is not None:
         blocks = [
             block.model_copy(update={"text": patch.block.text})
@@ -124,6 +127,10 @@ def _spots(state: AgentState, ideas: SpotIdeas) -> list[Spot]:
             if _contains_internal_copy(fix.label):
                 continue
             patch = fix.patch
+            if patch.keeps:
+                if not any(f.patch.keeps for f in fixes):  # one "Keep as is" per question
+                    fixes.append(Fix(fix_id=str(uuid4()), label=fix.label or KEEP_AS_IS, patch=patch))
+                continue
             if patch.entry is not None and not _valid_entry(patch.entry, seg_ids):
                 continue
             if patch.block is not None and not _valid_block(patch.block, block_ids):
@@ -132,8 +139,12 @@ def _spots(state: AgentState, ideas: SpotIdeas) -> list[Spot]:
             if _open_pairs(state, script, plan) - base:
                 continue  # the fix would open an issue the draft does not already have
             fixes.append(Fix(fix_id=str(uuid4()), label=fix.label, patch=patch))
-        if not fixes:
-            continue
+        if all(fix.patch.keeps for fix in fixes):
+            continue  # nothing to choose between
+        if not any(fix.patch.keeps for fix in fixes):
+            # Every question can be answered "leave it": code adds the choice the model left out,
+            # last and marked, so approve never picks it as the default.
+            fixes.append(Fix(fix_id=str(uuid4()), label=KEEP_AS_IS, patch=FixPatch(), by="code"))
         result.append(
             Spot(
                 spot_id=str(uuid4()),

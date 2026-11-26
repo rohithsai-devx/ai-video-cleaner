@@ -22,7 +22,7 @@ from app.contracts.pipeline import (
 )
 from app.providers.bundle import Call
 from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError
-from app.runs.checks import matching_clips, plays
+from app.runs.checks import SOFT_CHECKS, matching_clips, plays
 from app.runs.packet import packet_for
 
 RETRY_PATCH = (
@@ -78,7 +78,10 @@ def render_retry(
     if focus:
         body["block_history"] = focus
     body["open_issues"] = [
-        issue.model_dump(mode="json", include={"where", "span", "problem", "evidence", "fix"})
+        issue.model_dump(
+            mode="json",
+            include={"where", "span", "problem", "evidence", "fix", *(("items",) if issue.items else ())},
+        )
         for issue in issues
     ]
     return f"{RETRY_FULL if full else RETRY_PATCH}\n\n{json.dumps(body)}"
@@ -102,6 +105,59 @@ def _block_of(issue: Issue, script: Script, plan: EditPlan | None) -> str | None
         if issue.where == entry.seg_id and entry.block_id is not None:
             return entry.block_id
     return None
+
+
+# Issue wheres that are about the whole draft, not one block.
+WHOLE_DRAFT = frozenset({"", "draft", "video", "plan", "script"})
+
+
+def block_of(issue: Issue, script: Script, plan: EditPlan | None) -> str | None:
+    """The block an issue is about, or None when it names no block."""
+    return _block_of(issue, script, plan)
+
+
+def _hard(issue: Issue) -> bool:
+    """A failing hard check's issue: the only reason a scoped fix may touch another block."""
+    return issue.source == "check" and issue.check not in SOFT_CHECKS and issue.blocking is not False
+
+
+def allowed_blocks(state: AgentState, log: list[Attempt]) -> set[str] | None:
+    """The blocks a scoped fix may change: its scope plus every block a hard check failed on during
+    the fix. None when the fix is not scoped (the whole script may change)."""
+    if state.fix_scope is None:
+        return None
+    allowed = set(state.fix_scope)
+    script = state.script or next(
+        (draft for attempt in reversed(log) if (draft := _as(Script, attempt.draft, "blocks"))), None
+    )
+    if script is None:
+        return allowed
+    for attempt in log:
+        for issue in attempt.issues:
+            if _hard(issue) and (block := _block_of(issue, script, state.edit_plan)) is not None:
+                allowed.add(block)
+    return allowed
+
+
+def keep_out_of_scope(draft: Script, out: Script, allowed: set[str]) -> Script:
+    """Blocks outside ``allowed`` stay exactly as they were in ``draft``, whatever the writer returned.
+
+    A block a structural redraft regrouped (its scenes changed) is left as returned: restoring it
+    would make two blocks claim one scene.
+    """
+    before = {block.block_id: block for block in draft.blocks}
+    return out.model_copy(
+        update={
+            "blocks": [
+                before[block.block_id]
+                if block.block_id in before
+                and block.block_id not in allowed
+                and before[block.block_id].seg_ids == block.seg_ids
+                else block
+                for block in out.blocks
+            ]
+        }
+    )
 
 
 def block_history(
@@ -171,7 +227,10 @@ def block_history(
         ]
         for item in tries:
             item["issues"] = [
-                i.model_dump(mode="json", include={"where", "span", "problem", "evidence", "fix"})
+                i.model_dump(
+                    mode="json",
+                    include={"where", "span", "problem", "evidence", "fix", *(("items",) if i.items else ())},
+                )
                 for i in item["issues"]
             ]
     return history, rest
@@ -212,10 +271,25 @@ def run_node(spec: NodeSpec, state: AgentState, runtime: Runtime[Ctx]) -> BaseMo
 
 
 def _merge_response(spec: NodeSpec, state: AgentState, out: BaseModel, is_patch: bool) -> BaseModel:
+    merged = _merged(spec, state, out, is_patch)
+    log = state.attempts_log.get(spec.name, [])
+    allowed = allowed_blocks(state, log) if log else None
+    if allowed is not None and isinstance(merged, Script):
+        # A scoped fix: the writer may reword only the blocks it was asked about (and any a hard
+        # check failed on). The draft it revised is the reference for everything else.
+        draft = _as(Script, log[-1].draft, "blocks")
+        if draft is not None:
+            merged = keep_out_of_scope(draft, merged, allowed)
+    return merged
+
+
+def _merged(spec: NodeSpec, state: AgentState, out: BaseModel, is_patch: bool) -> BaseModel:
     if not is_patch:
         return out
     draft = spec.schema_.model_validate(state.attempts_log[spec.name][-1].draft)
-    affected = {issue.where for issue in open_issues(state.attempts_log[spec.name])}
+    issues = open_issues(state.attempts_log[spec.name])
+    # A grouped issue (one card for several blocks) affects each block it lists.
+    affected = {issue.where for issue in issues} | {item.where for issue in issues for item in issue.items}
     if isinstance(draft, Script) and isinstance(out, ScriptPatch):
         # A reviewer issue names the block or one of its scenes (where is a seg_id).
         block_ids = {

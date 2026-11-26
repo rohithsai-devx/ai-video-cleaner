@@ -340,6 +340,15 @@
       },
       "Fix": {
         "properties": {
+          "by": {
+            "default": "agent",
+            "enum": [
+              "agent",
+              "code"
+            ],
+            "title": "By",
+            "type": "string"
+          },
           "fix_id": {
             "title": "Fix Id",
             "type": "string"
@@ -387,6 +396,7 @@
         "type": "object"
       },
       "FixPatch": {
+        "description": "One target, or none: an empty patch is \"Keep as is\" and changes nothing.",
         "properties": {
           "block": {
             "anyOf": [
@@ -520,6 +530,14 @@
             "title": "Issue Id",
             "type": "string"
           },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
           "problem": {
             "title": "Problem",
             "type": "string"
@@ -564,6 +582,40 @@
           "source"
         ],
         "title": "Issue",
+        "type": "object"
+      },
+      "IssueItem": {
+        "description": "One place a grouped issue applies to: a block, its span, and what it is about there.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "span": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Span",
+            "type": "array"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "where",
+          "span",
+          "detail"
+        ],
+        "title": "IssueItem",
         "type": "object"
       },
       "KeyframeThumb": {
@@ -632,6 +684,14 @@
               }
             ],
             "title": "Version"
+          },
+          "widened": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Widened",
+            "type": "array"
           }
         },
         "required": [
@@ -1253,6 +1313,21 @@
           },
           "fix_options": {
             "$ref": "#/components/schemas/FixOptions"
+          },
+          "fix_phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "running"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix Phase"
           },
           "flags": {
             "default": [],

@@ -8,7 +8,8 @@ from psycopg.types.json import Jsonb
 
 from app.shared.db.pool import Conn
 
-Queue = Literal["pre-cpu", "pre-io", "agent", "post-io", "post-cpu"]
+# "fix" is Fix with AI on its own queue, so a fix never waits behind a full run's agent stage.
+Queue = Literal["pre-cpu", "pre-io", "agent", "post-io", "post-cpu", "fix"]
 
 
 def task_id(run_id: UUID, stage: str, attempt: int) -> str:

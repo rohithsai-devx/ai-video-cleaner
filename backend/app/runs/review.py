@@ -44,7 +44,7 @@ from app.runs.exceptions import InvalidEdl as InvalidEdl
 from app.runs.exceptions import NoProposal as NoProposal
 from app.runs.exceptions import NotReviewable as NotReviewable
 from app.runs.exceptions import VersionConflict as VersionConflict
-from app.runs.lifecycle import Event, RunRef, advance, load
+from app.runs.lifecycle import FIX_WAITING, Event, RunRef, advance, load
 from app.runs.needs_you import issues_of as issues_of
 from app.runs.needs_you import rekeyed as _rekeyed
 from app.runs.needs_you import reviewer_issue_id as reviewer_issue_id
@@ -631,7 +631,9 @@ def _pick_defaults(
             (
                 fix
                 for fix in spot.fixes
-                if not (
+                # "Keep as is" added by code is never a default: the agent did not choose it.
+                if fix.by != "code"
+                and not (
                     failing(
                         (candidate := _patched(*running, fix)),
                         matching_clips(proposal.script, candidate[0], clips),
@@ -682,6 +684,8 @@ def _valid_choice(spot: Spot, choice: tuple[str, str] | None) -> bool:
 def _patched(script: Script, plan: EditPlan, fix: Fix) -> tuple[Script, EditPlan]:
     """The draft a fix produces: the block text or the entry action and speed, in place."""
     patch = fix.patch
+    if patch.keeps:
+        return script, plan  # "Keep as is"
     if patch.block is not None:
         blocks = [
             block.model_copy(update={"text": patch.block.text})
@@ -907,13 +911,13 @@ async def request_fix(
     known = {issue.issue_id for issue in found[1].issues}
     if not (instruction or "").strip() and not (set(issue_ids) & known):
         raise EditNotAllowed("choose an issue or say what to change")
-    events = await advance(conn, run, "fixing", stage="fix")
+    events = await advance(conn, run, "fixing", stage=FIX_WAITING)
     request = uuid4().hex[:12]
     await enqueue(
         conn,
         workspace_id=run.workspace_id,
         run_id=run.id,
-        queue="agent",
+        queue="fix",
         # Each request gets its own id: a failed fix leaves the same base version, and a retry with the
         # same task id would be dropped by the outbox's unique task_id (the run would stay `fixing`).
         stage=f"fix:v{base_version}:{request}",

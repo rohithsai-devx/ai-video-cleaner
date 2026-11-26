@@ -40,11 +40,12 @@ from app.runs.checks import REVIEWER_CHECK, SOFT_CHECKS
 from app.runs.lifecycle import Event, Lost, RunRef
 from app.shared.config import get_settings
 from app.shared.db import Conn, Queue, worker_tx
+from app.shared.events import publish_all
 from app.shared.storage import GcsStorage
 
 log = logging.getLogger(__name__)
 
-_STEP_BY_QUEUE = {"pre-cpu": "1", "agent": "3", "post-io": "4"}
+_STEP_BY_QUEUE = {"pre-cpu": "1", "agent": "3", "post-io": "4", "fix": "3"}
 _PROVIDER_MESSAGES = {
     True: "The AI service couldn't complete this request. Trying again may help.",
     False: "The AI service rejected this request. Your recording is safe.",
@@ -101,7 +102,8 @@ async def _dispatch(task: Task, engines: Engines, storage: GcsStorage) -> list[E
             return await _voice_clips(task, engines)
         if task.queue == "post-io":
             return await _postprocess(task, engines, storage)
-        if task.queue == "agent" and task.stage == "fix":
+        # "agent" + stage fix: rows enqueued before fixes had their own queue.
+        if task.queue == "fix" or (task.queue == "agent" and task.stage == "fix"):
             return await _fix(task, engines, storage)
         if task.queue == "agent":
             return await _agent(task, engines)
@@ -347,7 +349,14 @@ _FIX_LANDED = "Fix with AI made a new version. You can undo it."
 
 
 async def _set_last_fix(
-    conn: Conn, run: RunRef, status: str, base_version: int, message: str, version: int | None = None
+    conn: Conn,
+    run: RunRef,
+    status: str,
+    base_version: int,
+    message: str,
+    version: int | None = None,
+    *,
+    widened: list[str] | None = None,
 ) -> None:
     last_fix: dict[str, Any] = {
         "status": status,
@@ -357,6 +366,8 @@ async def _set_last_fix(
     }
     if version is not None:
         last_fix["version"] = version
+    if widened:
+        last_fix["widened"] = widened
     log.info("fix outcome run=%s status=%s base_version=%s version=%s", run.id, status, base_version, version)
     await conn.execute("update runs set last_fix = %s where id = %s", (Jsonb(last_fix), run.id))
 
@@ -400,6 +411,9 @@ async def _fix(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]
         voice = await _voice(conn, run.id)
         voice_id = await _voice_id(conn, run.id)
         fix_options = await _fix_options(conn, run.id)
+        running = await lifecycle.mark_fix_running(conn, run)
+    # Committed: the viewer sees "Rewriting" while the graph runs (best effort, like progress).
+    await publish_all(run.id, running)
     issues: list[Issue] = []
     try:
         issues = review.fix_issues(base, task.payload, pre.duration)
@@ -423,7 +437,9 @@ async def _fix(task: Task, engines: Engines, storage: GcsStorage) -> list[Event]
             if saved is not None:
                 flags = _fix_flags(out, saved)
                 await conn.execute("update runs set flags = %s where id = %s", (Jsonb(flags), run.id))
-                await _set_last_fix(conn, run, "landed", base_version, _FIX_LANDED, saved.version)
+                await _set_last_fix(
+                    conn, run, "landed", base_version, _FIX_LANDED, saved.version, widened=out.widened
+                )
                 events = await lifecycle.advance(conn, run, "awaiting_review", stage="review")
                 if voice == "ai":
                     await review.enqueue_voice(conn, run, saved.version)
