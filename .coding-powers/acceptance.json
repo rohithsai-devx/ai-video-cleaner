@@ -1,86 +1,82 @@
 {
   "schemaVersion": 1,
-  "task": "Narration sync part 1: metric and recorder cut",
-  "originalFailureCheck": "Video 1 narration names the careers page over the Stepwise recorder, and the text-timeline sync judge misses a visible Photoshop selection.",
+  "task": "Line-anchored narration, phase A: pure placer and offline trial",
+  "originalFailureCheck": "AI voice drifts inside a block: part 1 metric shows 2.1-3.9 s mean miss and up to 6 lines >1 s ahead per video",
   "cases": [
     {
-      "id": "m-score",
-      "behavior": "Unseen mentions lower strict precision only, changes under 2s merge, and change recall uses the narrate window",
-      "seam": "evals/metrics/sync.py",
-      "verifier": "cd backend && uv run pytest -q ../evals/tests/test_sync.py",
+      "id": "a1-candidates",
+      "behavior": "Candidates merge under 1.5 s keeping the earlier, skip idle/cut/drop samples, cap one per 2 s of kept picture keeping larger changes, and always include each kept segment start",
+      "seam": "backend/app/runs/anchoring.py",
+      "verifier": "cd backend && uv run pytest -q tests/runs/test_anchoring.py -k \"candidate or cap\"",
       "status": "pass",
       "evidence": [
-        "evals/tests/test_sync.py: 10 tests incl. unseen vs strict precision, change merge, narrate window, mean_miss, non-Latin said_at; evals suite 73 passed"
+        "4 tests pass: merge, exclusion, cap, segment start (test_anchoring.py)"
       ]
     },
     {
-      "id": "m-recompute",
-      "behavior": "Each score.json on the five videos recomputes from cached JSON with no network",
-      "seam": "evals/sync_eval.py",
-      "verifier": "cd backend && uv run python ../evals/sync_eval.py evals/renders/_sync/2026-11-25",
+      "id": "a1-validation",
+      "behavior": "Line validation: offered times only, strictly increasing, one null only first, budget plus one word, with exact repair notes",
+      "seam": "backend/app/runs/anchoring.py",
+      "verifier": "cd backend && uv run pytest -q tests/runs/test_anchoring.py -k \"validation or budgets\"",
       "status": "pass",
       "evidence": [
-        "Implementer reran every score.json from caches with HTTP blocked (edd8040 report); caches unchanged in format except visibility.v2.json"
+        "6 tests pass incl. exact note strings"
       ]
     },
     {
-      "id": "m-photoshop",
-      "behavior": "On the Photoshop render, the selection mention is visible within 1s of being said when the frames show it",
-      "seam": "evals/renders/_sync/2026-11-25",
-      "verifier": "hand check of check.md frames",
-      "status": "fail",
+      "id": "a1-placement",
+      "behavior": "place_block: exact fit, long line slows to MIN_SPEED then holds before the next moment with the next line on time, short line shortened speed-first then tail only in cuttable picture (not through must_keep or below min_dur), intro line, no moments used gives today's units, every unit covers LEAD_S + clip",
+      "seam": "backend/app/runs/anchoring.py",
+      "verifier": "cd backend && uv run pytest -q tests/runs/test_anchoring.py -k \"fit or splits or long_line or short_line or intro or silent or no_moments or snapped\"",
+      "status": "pass",
       "evidence": [
-        "Evidence judge at 1280 px (v4): 'selection around the neck and shoulders' at 8.94s is judged not visible; the frame shows the pink selection overlay. The first judge (no evidence, 768 px) passed this but also called '10 models' visible on a frame without it. Owner hand check of check.md decides which judge to keep."
+        "9 tests pass; no-moments case compared to narrated_units output"
       ]
     },
     {
-      "id": "r-spans",
-      "behavior": "The recorder records media-time self spans only for monitor or window capture after the tab hides",
-      "seam": "frontend/src/features/recorder",
-      "verifier": "cd frontend && npx vitest run src/features/recorder",
+      "id": "a1-on-time",
+      "behavior": "line_on_time passes on-time lines and fails a stretch holding past MAX_HOLD_S with a shorten note",
+      "seam": "backend/app/runs/anchoring.py",
+      "verifier": "cd backend && uv run pytest -q tests/runs/test_anchoring.py -k \"line_on_time\"",
       "status": "pass",
       "evidence": [
-        "frontend machine.test.ts selfSpans (6 cases) + mediaClock (2 cases): a show mark reads the exact media time with no tick while hidden, paused time excluded; npm run check exit 0, 301 tests"
+        "1 test (pass and fail, plus pace-sized note)"
       ]
     },
     {
-      "id": "r-cut",
-      "behavior": "Preprocess cuts padded self spans from the mezz only, and ignores spans that leave under 3s or cover over half",
-      "seam": "backend/app/pipeline/media.py",
-      "verifier": "cd backend && uv run pytest -q tests/pipeline/test_media.py",
+      "id": "a1-isolation",
+      "behavior": "anchoring.py is imported only by its tests and the trial script",
+      "seam": "backend/app",
+      "verifier": "grep -rl anchoring backend/app backend/tests backend/scripts evals --include='*.py' | grep -v renders",
       "status": "pass",
       "evidence": [
-        "backend tests/pipeline/test_media.py self-span tests: 4 passed (pad, merge, guard, ffmpeg cut)"
+        "only backend/tests/runs/test_anchoring.py, evals/anchor_trial.py, evals/tests/test_anchor_trial.py"
       ]
     },
     {
-      "id": "r-rls",
-      "behavior": "The owner can store self_spans and another workspace cannot",
-      "seam": "backend/migrations/17_videos_self_spans.sql",
-      "verifier": "migrate.py then 03_rls_tests.sql",
+      "id": "a2-trial-pure",
+      "behavior": "Trial pure parts: grayscale change, grouping like narrated_units, unit swap, holds, win-bar evaluation",
+      "seam": "evals/anchor_trial.py",
+      "verifier": "cd backend && uv run pytest -q ../evals/tests/test_anchor_trial.py",
       "status": "pass",
       "evidence": [
-        "scripts/check_db.py: 32 passed incl. T25 checked after reset role; mutation (cross-workspace write done as admin) makes T25 fail: 'FAIL T25 another workspace self_spans was written'"
-      ],
-      "verification": {
-        "requiredMode": "real",
-        "actualMode": null,
-        "environment": "local Postgres via scripts/migrate.py"
-      }
+        "6 tests pass"
+      ]
     },
     {
-      "id": "r-manual",
-      "behavior": "A 20s whole-screen recording that leaves Stepwise at ~5s and returns at ~17s uploads two spans; the run mezz is ~12s and starts on the other tab; the original still plays ~20s",
-      "seam": "real browser recording",
-      "verifier": "owner, local stack",
-      "status": "pending",
+      "id": "a3-report",
+      "behavior": "report.md exists with the held-out win-bar table filled from score.json, the build table, the EVENT_CHANGE choice and the video paths; held-out run once with frozen code",
+      "seam": "evals/renders/_anchor/2026-11-26/report.md",
+      "verifier": "shasum -a 256 -c <(head -2 evals/renders/_anchor/2026-11-26/heldout-code.sha256); cd backend && uv run python ../evals/anchor_trial.py report",
+      "status": "pass",
       "evidence": [
-        "Needs a person for Chrome's screen-share picker"
+        "held-out run once (heldout-run.log, EXIT 0); hashes OK after the run",
+        "win bar: strict precision +12.3 pts PASS, ahead 11->4 PASS, mean_miss 2.66/1.20 FAIL, no new hold PASS, length 218.7->183.2 s PASS, watch-through: owner"
       ]
     }
   ],
   "gates": {
-    "backend": "ruff + pyright clean on evals; evals pytest 73 passed; check_db 32 passed; full backend suite 548 passed 1 skipped (implementer, c6f7a1a)",
-    "frontend": "npm run check exit 0: 45 files, 301 tests"
+    "backend": "pyright app 0 errors; ruff app ../evals clean; pytest tests ../evals/tests 576 passed 1 skipped; check_layout ok",
+    "evals": "pyright anchor_trial.py 0 errors"
   }
 }
