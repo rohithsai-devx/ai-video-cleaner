@@ -148,6 +148,14 @@ class PreviewUnit(BaseModel):
     audio: Literal["source", "clip", "silence"]
     block_id: str | None = None
     seconds: float  # output duration of the unit
+    clip_key: str | None = Field(
+        default=None,
+        description="Key of the clip this unit plays in Preview.clips: the block_id, or block_id#k for "
+        "line k of an anchored block. Null when nothing is spoken from a clip.",
+    )
+    audio_offset: float = Field(
+        default=0.0, description="Seconds of silence at the start of the unit before its clip plays."
+    )
 
 
 class PreviewClip(BaseModel):
@@ -161,7 +169,9 @@ class Preview(BaseModel):
     voice: VoiceMode
     units: list[PreviewUnit]
     clips: dict[str, PreviewClip | None] = Field(
-        default_factory=dict, description="Per block_id; null while the clip is still generating."
+        default_factory=dict,
+        description="Per clip key (a unit's clip_key: block_id, or block_id#k for an anchored line); "
+        "null while the clip is still generating.",
     )
     failed_blocks: list[str] = Field(
         default_factory=list, description="Blocks whose voice task gave up; the UI offers Retry."

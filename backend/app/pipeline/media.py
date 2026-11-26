@@ -7,9 +7,11 @@ injected speaker; without one it raises a terminal ``ProviderError``, never a si
 
 import array
 import asyncio
+import io
 import json
 import logging
 import re
+import subprocess
 import sys
 import tempfile
 import wave
@@ -25,7 +27,16 @@ from app.pipeline.segment import segment
 from app.providers.errors import ProviderError
 from app.runs.lifecycle import RunRef
 from app.runs.timeline import Unit, plan_render
-from app.runs.voice_clips import ClipRef, clip_uri, failure_marker, read_clip, resolve_voice, sidecar
+from app.runs.voice_clips import (
+    ClipRef,
+    clip_targets,
+    clip_uri,
+    failure_marker,
+    line_clip_uri,
+    read_clip,
+    resolve_voice,
+    sidecar,
+)
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.storage import GcsStorage
 
@@ -40,6 +51,12 @@ _SPEAK_ATTEMPTS = 3
 _SPEAK_BACKOFF_S = 0.5  # then 1 s: three tries with backoff
 Speaker = Callable[[str], tuple[bytes, float]]
 Transcriber = Callable[[Path], list[Word]]
+
+# A line clip keeps this much of the pause the voice leaves after its last word: this TTS adds
+# 0.5-1.3 s, which one clip per line would pay once per line (line-anchored narration, phase A).
+TAIL_S = 0.15
+_TAIL_DB = -40
+GRAY_W = 64  # Keyframe.change compares frames at this width, in grayscale
 
 # Same epsilon ``segment`` uses. Scene frames above this become segment cuts.
 _SCENE = 0.3
@@ -232,16 +249,19 @@ async def preprocess(
         peaks_uri = storage.peaks_uri(run.id)
         peaks = waveform_peaks(wav)
         samples = await sample_frames(mezz, work / "frames")
+        changes = await frame_changes(work / "frames", len(samples), info.width, info.height)
         mezz_uri = storage.mezz_uri(run.id)
         audio_uri = storage.audio_uri(run.id)
         await storage.upload_file(mezz_uri, mezz, "video/mp4")
         await storage.upload_file(audio_uri, wav, "audio/wav")
         await storage.put(peaks_uri, json.dumps(peaks, separators=(",", ":")).encode(), "application/json")
         keyframes: list[Keyframe] = []
-        for sample in samples:
+        for sample, change in zip(samples, changes, strict=True):
             uri = storage.frame_uri(run.id, sample.frame_id)
             await storage.upload_file(uri, sample.path, "image/jpeg")
-            keyframes.append(Keyframe(frame_id=sample.frame_id, t=sample.t, uri=uri, diff=sample.diff))
+            keyframes.append(
+                Keyframe(frame_id=sample.frame_id, t=sample.t, uri=uri, diff=sample.diff, change=change)
+            )
         poster = _choose_poster(samples)
         await storage.upload_file(storage.poster_uri(run.video_id), poster.path, "image/jpeg")
         return PreprocessResult(
@@ -256,6 +276,105 @@ async def preprocess(
             keyframes=keyframes,
             segments=segment(keyframes, end_s=info.duration, epsilon=_SCENE),
         )
+
+
+def gray_changes(raw: bytes, width: int, height: int) -> list[float]:
+    """Per grayscale frame, its mean absolute difference to the frame before, 0..1 (the first is 0)."""
+    size = width * height
+    if size <= 0:
+        raise ValueError("frame size must be positive")
+    frames = [raw[i : i + size] for i in range(0, len(raw) - size + 1, size)]
+    out: list[float] = []
+    for k, frame in enumerate(frames):
+        if k == 0:
+            out.append(0.0)
+            continue
+        previous = frames[k - 1]
+        out.append(sum(abs(a - b) for a, b in zip(frame, previous, strict=True)) / (255 * size))
+    return out
+
+
+def gray_height(width: int, height: int) -> int:
+    """The even height of a GRAY_W-wide frame with this aspect."""
+    return max(2, round(GRAY_W * height / max(width, 1) / 2) * 2)
+
+
+async def frame_changes(frames: Path, count: int, width: int, height: int) -> list[float | None]:
+    """``Keyframe.change`` for each sampled frame (f0001.jpg, ...), in order. None for all when the
+    frames cannot be read back: moments are an enhancement, never a reason to fail preprocessing."""
+    tall = gray_height(width, height)
+    try:
+        raw = await _exec(
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            "f%04d.jpg",
+            "-vf",
+            f"scale={GRAY_W}:{tall},format=gray",
+            "-f",
+            "rawvideo",
+            "pipe:",
+            cwd=frames,
+        )
+        changes = await asyncio.to_thread(gray_changes, raw, GRAY_W, tall)
+    except (OSError, RuntimeError, ValueError):
+        log.warning("could not measure frame changes in %s", frames, exc_info=True)
+        return [None] * count
+    if len(changes) != count:
+        log.warning("measured %d frame changes for %d frames", len(changes), count)
+        return [None] * count
+    return [round(change, 6) for change in changes]
+
+
+def wav_seconds(audio: bytes) -> float:
+    """A wav's length from the payload it carries (a streamed header's sizes can be placeholders)."""
+    with wave.open(io.BytesIO(audio)) as wf:
+        rate, width, channels = wf.getframerate(), wf.getsampwidth(), wf.getnchannels()
+        payload = wf.readframes(wf.getnframes())
+    if rate <= 0 or width <= 0 or channels <= 0:
+        raise ValueError("wav has no sample rate")
+    return len(payload) // (width * channels) / rate
+
+
+def trim_tail(audio: bytes) -> tuple[bytes, float]:
+    """A line clip without the pause after its last word beyond ``TAIL_S``, and its length.
+
+    Falls back to the clip as spoken when ffmpeg cannot read it or trims it to nothing.
+    """
+    quiet = f"silenceremove=start_periods=1:start_silence={TAIL_S}:start_threshold={_TAIL_DB}dB"
+    done = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "wav",
+            "-i",
+            "pipe:0",
+            "-af",
+            f"areverse,{quiet},areverse",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            "pipe:1",
+        ],
+        input=audio,
+        capture_output=True,
+        check=False,
+    )
+    original = wav_seconds(audio)
+    if done.returncode != 0 or not done.stdout:
+        log.warning("could not trim a line clip: %s", done.stderr.decode(errors="replace")[-500:])
+        return audio, original
+    try:
+        seconds = wav_seconds(done.stdout)
+    except (wave.Error, ValueError, EOFError):
+        return audio, original
+    if seconds < 0.1 or seconds > original + 1e-6:
+        return audio, original
+    return done.stdout, seconds
 
 
 def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
@@ -294,6 +413,19 @@ def speak_block(
     return duration
 
 
+def speak_line(storage: GcsStorage, run_id: UUID, voice_id: str | None, speaker: Speaker, text: str) -> float:
+    """Store one anchored line's clip, its trailing pause trimmed, and return its measured seconds."""
+    uri = line_clip_uri(storage, run_id, resolve_voice(voice_id), text)
+    side = sidecar(uri)
+    if storage.exists_sync(side):
+        return float(json.loads(storage.download_bytes(side))["duration_s"])
+    wav, _ = speaker(text)
+    wav, duration = trim_tail(wav)
+    storage.put_bytes(uri, wav, "audio/wav")
+    storage.put_bytes(side, json.dumps({"duration_s": duration}).encode(), "application/json")
+    return duration
+
+
 async def ensure_clips(
     storage: GcsStorage,
     run_id: UUID,
@@ -302,33 +434,38 @@ async def ensure_clips(
     voice_id: str,
     speaker: Speaker,
     record_failures: bool = False,
+    blocks: Sequence[str] = (),
 ) -> dict[str, ClipRef]:
-    """Synthesize only the blocks whose clip is missing. Wav first, then the sidecar that marks it done.
+    """Synthesize only the clips that are missing. Wav first, then the sidecar that marks it done.
 
-    ``record_failures`` (the review voice task): a block whose speech still fails after its three
-    tries gets a failure marker next to its clip key and the next block goes on; preview lists it in
-    ``failed_blocks``. Render leaves it off, so a missing clip fails the render as before.
+    Keyed by clip key (``voice_clips.clip_targets``): a block's own clip, or ``block_id#k`` for each
+    line of an anchored block (its trailing pause trimmed first). ``blocks`` also asks for these
+    blocks' own clips. ``record_failures`` (the review voice task): a clip whose speech still fails
+    after its three tries gets a failure marker next to its key and the next clip goes on; preview
+    lists its block in ``failed_blocks``. Render leaves it off, so a missing clip fails the render.
     """
     failed: list[ProviderError] = []
     clips: dict[str, ClipRef] = {}
     by_text: dict[str, ClipRef] = {}
-    for block in proposal.script.blocks:
-        uri = clip_uri(storage, run_id, voice_id, block.text)
+    for target in clip_targets(storage, run_id, proposal, voice_id, blocks=blocks):
+        uri = target.uri
         ref = by_text.get(uri) or await read_clip(storage, uri)
         if ref is None:
             try:
-                wav, duration = await _speak(speaker, block.text)
+                wav, duration = await _speak(speaker, target.text)
             except ProviderError as exc:
                 if not record_failures:
                     raise
                 failed.append(exc)
                 await _mark_failed(storage, uri, exc)
                 continue
+            if target.line:
+                wav, duration = await asyncio.to_thread(trim_tail, wav)
             await storage.put(uri, wav, "audio/wav")
             await storage.put(sidecar(uri), json.dumps({"duration_s": duration}).encode(), "application/json")
             ref = ClipRef(uri=uri, duration_s=duration)
         by_text[uri] = ref
-        clips[block.block_id] = ref
+        clips[target.key] = ref
     if failed:
         raise failed[0]
     return clips
@@ -366,13 +503,26 @@ async def render(
         work = Path(tmp)
         mezz = work / "mezz.mp4"
         await storage.download_to(storage.mezz_uri(run.id), mezz)
+        mezz_info = await probe(mezz)
+        fps = mezz_info.fps
+        if voice == "ai" and speaker is not None:
+            # A block whose lines cannot be placed on the final frame grid plays its own clip.
+            units = plan_render(
+                proposal, voice=voice, fps=fps, segments=segments, clip_seconds=_seconds(clips)
+            )
+            missing = sorted(
+                {u.block_id for u in units if u.audio == "clip" and u.block_id and u.audio_key not in clips}
+            )
+            if missing:
+                clips |= await ensure_clips(
+                    storage, run.id, proposal, voice_id=voice_id, speaker=speaker, blocks=missing
+                )
         audio_inputs: dict[str, Path] = {}
         if voice == "ai":
-            for index, (block_id, ref) in enumerate(clips.items()):
-                path = work / f"block-{index}.wav"
+            for index, (key, ref) in enumerate(clips.items()):
+                path = work / f"clip-{index}.wav"
                 await storage.download_to(ref.uri, path)
-                audio_inputs[block_id] = path
-        mezz_info = await probe(mezz)
+                audio_inputs[key] = path
         if voice != "ai":
             if mezz_info.has_audio:
                 audio_inputs[_SOURCE] = mezz
@@ -381,20 +531,17 @@ async def render(
                 source = work / "audio.wav"
                 await storage.download_to(storage.audio_uri(run.id), source)
                 audio_inputs[_SOURCE] = source
-        fps = mezz_info.fps
-        units = plan_render(
-            proposal,
-            voice=voice,
-            fps=fps,
-            segments=segments,
-            clip_seconds={block_id: ref.duration_s for block_id, ref in clips.items()},
-        )
+        units = plan_render(proposal, voice=voice, fps=fps, segments=segments, clip_seconds=_seconds(clips))
         out = work / "final.mp4"
         await _encode(mezz, audio_inputs, units, out, fps)
         await storage.upload_file(output_uri, out, "video/mp4")
         poster = work / "poster.jpg"
         await _poster(out, poster)
         await storage.upload_file(storage.output_poster_uri(run.id, proposal.version), poster, "image/jpeg")
+
+
+def _seconds(clips: Mapping[str, ClipRef]) -> dict[str, float]:
+    return {key: ref.duration_s for key, ref in clips.items()}
 
 
 async def _speak(speaker: Speaker, text: str) -> tuple[bytes, float]:
@@ -519,8 +666,11 @@ def _graph(units: Sequence[Unit], audio_index: Mapping[str, int], fps: float) ->
             )
             if piece.speed != 1.0:
                 sound += f",atempo={_num(piece.speed)}"
-        elif unit.audio == "clip" and unit.block_id is not None:
-            sound = f"[{audio_index[unit.block_id]}:a]asetpts=PTS-STARTPTS"
+        elif unit.audio == "clip" and unit.audio_key is not None:
+            sound = f"[{audio_index[unit.audio_key]}:a]asetpts=PTS-STARTPTS"
+            if unit.audio_offset > 0:
+                # A line's lead-in: the viewer sees the moment, then hears it.
+                sound += f",adelay={round(unit.audio_offset * 1000)}:all=1"
         else:
             sound = f"anullsrc=r={OUT_SAMPLE_RATE}:cl=mono"
         # Pinning each sound to its picture keeps rounding from adding up across hundreds of cuts.

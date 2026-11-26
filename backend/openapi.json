@@ -338,6 +338,25 @@
         "title": "EditPlan",
         "type": "object"
       },
+      "Event": {
+        "description": "A moment a narration line can start on: code found when, the vision model named what.",
+        "properties": {
+          "t": {
+            "title": "T",
+            "type": "number"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "t",
+          "what"
+        ],
+        "title": "Event",
+        "type": "object"
+      },
       "Fix": {
         "properties": {
           "by": {
@@ -701,6 +720,31 @@
         "title": "LastFix",
         "type": "object"
       },
+      "Line": {
+        "description": "One spoken line of an AI-voice block, starting on its moment (None: an intro at the block start).",
+        "properties": {
+          "event_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event T"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Line",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "user": {
@@ -845,7 +889,7 @@
                 }
               ]
             },
-            "description": "Per block_id; null while the clip is still generating.",
+            "description": "Per clip key (a unit's clip_key: block_id, or block_id#k for an anchored line); null while the clip is still generating.",
             "title": "Clips",
             "type": "object"
           },
@@ -1013,6 +1057,12 @@
             "title": "Audio",
             "type": "string"
           },
+          "audio_offset": {
+            "default": 0.0,
+            "description": "Seconds of silence at the start of the unit before its clip plays.",
+            "title": "Audio Offset",
+            "type": "number"
+          },
           "block_id": {
             "anyOf": [
               {
@@ -1023,6 +1073,18 @@
               }
             ],
             "title": "Block Id"
+          },
+          "clip_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Key of the clip this unit plays in Preview.clips: the block_id, or block_id#k for line k of an anchored block. Null when nothing is spoken from a clip.",
+            "title": "Clip Key"
           },
           "pieces": {
             "items": {
@@ -1865,6 +1927,14 @@
           "est_dur": {
             "title": "Est Dur",
             "type": "number"
+          },
+          "lines": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Line"
+            },
+            "title": "Lines",
+            "type": "array"
           },
           "seg_ids": {
             "items": {

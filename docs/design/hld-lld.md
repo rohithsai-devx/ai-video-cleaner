@@ -195,7 +195,7 @@ The API imports the same check functions, so the review screen re-runs them on e
 
 | Failure | Goes to |
 | --- | --- |
-| `length_fit`, `one_scene_per_block`, `no_repetition`, `key_terms_kept`, `coverage_order`, `nothing_invented`, `clean_only` | `script_writer` |
+| `length_fit`, `one_scene_per_block` (only with `anchored_narration` off), `no_repetition`, `key_terms_kept`, `coverage_order`, `nothing_invented`, `clean_only`, `line_on_time`, `content_kept` (soft) | `script_writer` |
 | `edl_valid`, `edl_covers_script`, `cuts_spare_must_keep` | `video_editor` |
 | `hold_bounded` | per issue: `video_editor` when spare picture covers the gap, else `script_writer` |
 | `fix_options_respected` (script side) | `transcript_context` |
@@ -203,6 +203,36 @@ The API imports the same check functions, so the review screen re-runs them on e
 
 In the edit stage the reviewer request also carries `plays`: one row per narrated unit with the
 block id, scene heading, line, clip, picture and hold seconds, so the reviewer judges what will play.
+
+#### Line-anchored AI narration (`anchored_narration`, on by default)
+
+Spec: `.coding-powers/specs/line-anchored-narration.md`. Code finds *when*, the model says *what*.
+Off, AI voice runs exactly the block-per-clip path above.
+
+- **Preprocess** stores `Keyframe.change`: each sampled frame's 64 px grayscale mean absolute
+  difference to the previous sample.
+- **`vlm_context`** (AI voice only): after a non-idle segment is described, one extra vision call
+  (`bundle.see`, prompt `NAME_MOMENTS`) names its candidate moments (`anchoring.segment_candidates`:
+  the segment start plus samples with change ≥ `EVENT_CHANGE`). Only offered, narratable times are
+  kept, as `SegContext.events`. A segment start is shown after the last frame of the previous
+  non-idle segment (no edit plan exists yet). A failed call leaves the segment without moments.
+- **`line_writer`** node (orchestrator → `line_writer` → `spot_writer`): once the plan is settled,
+  each block whose kept picture is one run of entries is rewritten into `ScriptBlock.lines`
+  (`{text, event_t}`; `text` is the lines joined) over its offered moments (`WRITE_LINES`, word
+  budgets to the next used moment). Each attempt is validated, spoken one clip per line
+  (`speak_line`: trailing pause trimmed to `TAIL_S`), placed (`anchoring.place_block`) and
+  timing-checked (`line_on_time`); repair notes go back to the model, and after the attempt budget
+  the block keeps one clip. Lines that would break a hard check that passed before are dropped.
+  Existing lines that still place are kept (Fix with AI); a scoped fix writes lines only in scope.
+- **Timeline**: `timeline.voiced_lines` (switch on, lines, one run, placeable) is the single source
+  of which blocks speak per line; `narrate` builds the units every reader uses (render, preview,
+  checks, script lines). A line unit has `line = k` and `audio_offset = LEAD_S`; its clip key is
+  `block_id#k` (`Unit.audio_key`, `Preview.clips`, `PreviewUnit.clip_key`). Render delays the clip by
+  `audio_offset` (`adelay`) and makes a block's own clip if its lines cannot be placed on the frame grid.
+- **Review**: a hand edit or a chosen fix re-splits the block's text into sentences and keeps the
+  saved lines' moments by position (`anchoring.retext`, `with_lines_of`); client-sent lines are never
+  trusted. `line_on_time` is a hard check routed to the writer; `content_kept` (soft, written by the
+  line writer) flags lines that keep under 90 % of the earlier text's key terms and on-screen names.
 
 ### Graph wiring
 

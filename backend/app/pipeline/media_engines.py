@@ -60,6 +60,21 @@ class MediaEngines:
 
         return speak
 
+    def _speak_line(self, run: RunRef, voice_id: str | None) -> Callable[[str], float]:
+        bundle = self._bundle
+        assert bundle is not None
+
+        def speak(text: str) -> float:
+            def once(line: str) -> tuple[bytes, float]:
+                clip = bundle.synthesize(
+                    make_call(str(run.workspace_id), str(run.id), "voice"), line, voice_id or ""
+                )
+                return clip.audio, clip.duration_s
+
+            return media.speak_line(self._storage, run.id, voice_id, once, text)
+
+        return speak
+
     async def propose(
         self,
         run: RunRef,
@@ -79,6 +94,7 @@ class MediaEngines:
             fix_options=fix_options,
             reviewer=self._reviewer,
             speak=self._speak(run, voice_id) if voice == "ai" else None,
+            speak_line=self._speak_line(run, voice_id) if voice == "ai" else None,
         )
         return AgentOutput(**vars(draft))
 
@@ -105,6 +121,7 @@ class MediaEngines:
             fix_options=fix_options or FixOptions(),
             reviewer=self._reviewer,
             speak=self._speak(run, voice_id) if voice == "ai" else None,
+            speak_line=self._speak_line(run, voice_id) if voice == "ai" else None,
         )
         return AgentOutput(**vars(draft))
 

@@ -103,6 +103,7 @@ def test_p2_an_old_row_reads_as_today() -> None:
         "screen_text": [],
         "actions": [],
         "headings": [],
+        "events": [],
     }
     seg = Segment(seg_id="s0", start=0.0, end=4.0, frame_ids=[], active=False)
     assert is_idle(seg, ctx) is True

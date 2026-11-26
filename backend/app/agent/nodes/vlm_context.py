@@ -1,18 +1,30 @@
 """One describe per segment whose frames changed. Segments whose frames did not change are labelled
-in code (unchanged_context); every other idle verdict is the analyst's."""
+in code (unchanged_context); every other idle verdict is the analyst's.
+
+Anchored AI narration: after a non-idle segment is described, one more call names the moments code
+found in it (``anchoring.segment_candidates``): a focused prompt with a before/after frame pair per
+candidate, kept apart from the describe call so that call and its frames stay as they were.
+"""
 
 import json
+import logging
 from functools import partial
 from typing import Any
 
 from langgraph.runtime import Runtime
+from pydantic import BaseModel
 
-from app.agent.prompts import VIDEO_SUMMARY, VLM_CONTEXT
+from app.agent.prompts import NAME_MOMENTS, VIDEO_SUMMARY, VLM_CONTEXT
 from app.agent.revise import call_with_repair, complete_with_repair, repair_feedback
 from app.agent.state import Ctx, make_call
-from app.contracts.pipeline import AgentState, Keyframe, SegContext, Segment, VideoSummary
+from app.contracts.pipeline import AgentState, Event, Keyframe, SegContext, Segment, VideoSummary
 from app.providers.errors import ProviderError
+from app.runs.anchoring import name_frames, segment_candidates
 from app.runs.checks import MAX_SPEED
+from app.runs.packet import context_idle
+from app.shared.config import get_settings
+
+log = logging.getLogger(__name__)
 
 MAX_FRAMES = 6  # per describe call: the first and last, then the highest-diff of the rest
 # A segment skips the analyst only when every keyframe it owns differs from the one before by at
@@ -72,10 +84,98 @@ def unchanged_context(seg: Segment) -> SegContext:
     )
 
 
+class NamedEvent(BaseModel):
+    t: float
+    what: str
+    narratable: bool
+
+
+class NamedEvents(BaseModel):
+    events: list[NamedEvent]
+
+
+def naming_parts(
+    ctx: SegContext,
+    times: list[float],
+    keyframes: list[Keyframe],
+    seg: Segment,
+    previous_kept_end: float | None,
+) -> list[dict[str, str]]:
+    """The naming call's content: the analyst's reading, then a labelled frame pair per candidate."""
+    parts: list[dict[str, str]] = [
+        {
+            "text": f"ANALYST LABEL: {ctx.label}\nSCREEN TEXT: {json.dumps(ctx.screen_text)}\n"
+            f"CANDIDATE TIMES: {json.dumps(times)}"
+        }
+    ]
+    for t in times:
+        before, after = name_frames(t, keyframes, seg, previous_kept_end)
+        if before is None:
+            parts.append({"text": f"Candidate t={t}: no frame before (the start of the video)"})
+        else:
+            parts.append({"text": f"Candidate t={t}: before (frame at {before.t:g} s)"})
+            parts.append({"frame": before.uri})
+        parts.append({"text": f"Candidate t={t}: after (frame at {after.t:g} s)"})
+        parts.append({"frame": after.uri})
+    return parts
+
+
+def kept_events(times: list[float], named: list[NamedEvent]) -> list[Event]:
+    """Only offered times (exact, to the hundredth), only narratable ones, one per time, in order."""
+    offered = {round(t, 2) for t in times}
+    out: dict[float, Event] = {}
+    for event in named:
+        t = round(event.t, 2)
+        if t in offered and t not in out and event.narratable and event.what.strip():
+            out[t] = Event(t=t, what=event.what.strip())
+    return [out[t] for t in sorted(out)]
+
+
+def name_moments(
+    state: AgentState,
+    runtime: Runtime[Ctx],
+    seg: Segment,
+    ctx: SegContext,
+    previous_kept_end: float | None,
+) -> list[Event]:
+    """The narratable moments of one described segment; [] when there are none or the call fails.
+
+    Never raises: without moments a block is narrated with one clip, as before.
+    """
+    times = segment_candidates(seg, ctx, state.pre.keyframes)
+    if not times:
+        return []
+    parts = naming_parts(ctx, times, list(state.pre.keyframes), seg, previous_kept_end)
+    call = make_call(runtime.context.workspace_id, state.run_id, "vlm_moments")
+    bundle = runtime.context.bundle
+    try:
+        named = call_with_repair(
+            call.stage,
+            lambda error: bundle.see(
+                call,
+                NAME_MOMENTS + ("\n\n" + repair_feedback(error, "NamedEvents") if error else ""),
+                parts,
+                NamedEvents,
+            ),
+            runtime.context.max_attempts,
+        )
+    except ProviderError:
+        log.warning("naming moments failed for run %s segment %s", state.run_id, seg.seg_id, exc_info=True)
+        return []
+    return kept_events(times, named.events)
+
+
+def anchored(state: AgentState) -> bool:
+    """Whether this run names moments and writes lines: AI voice with anchored narration on."""
+    return state.voice == "ai" and get_settings().anchored_narration
+
+
 def vlm_context(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
     frames = {frame.frame_id: frame for frame in state.pre.keyframes}
     contexts: list[SegContext] = []
     lines: list[str] = []  # one story_line per described segment; the rolling story reads its tail
+    naming = anchored(state)
+    previous_kept_end: float | None = None  # where the last non-idle segment ends: the viewer's "before"
     for seg in state.pre.segments:
         if unchanged(seg, frames):
             contexts.append(unchanged_context(seg))
@@ -95,7 +195,12 @@ def vlm_context(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
             ),
             runtime.context.max_attempts,
         )
-        contexts.append(described.model_copy(update={"seg_id": seg.seg_id, "by": "vlm"}))
+        described = described.model_copy(update={"seg_id": seg.seg_id, "by": "vlm", "events": []})
+        if naming and not context_idle(described):
+            described.events = name_moments(state, runtime, seg, described, previous_kept_end)
+        if not context_idle(described):
+            previous_kept_end = seg.end
+        contexts.append(described)
         lines.append(story_line(seg, described, spoken))
     return {"seg_contexts": contexts, **_summary(state, lines, runtime)}
 

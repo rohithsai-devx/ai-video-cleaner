@@ -238,3 +238,50 @@ not verdicts. Judge what code cannot.
 
 Answer the question asked about the draft. When you say what to fix, name the block it is about."""
 )
+
+# Anchored AI narration (line-anchored-narration.md): code finds when the picture changes, the vision
+# model names what changed, and the line writer starts each line on the moment it describes.
+
+NAME_MOMENTS = """You name moments in a screen recording for a narrator.
+You get, per candidate moment, two frames: the frame before it and the one at or just after it,
+each labelled with its time, plus what an analyst already wrote about this part of the video. A
+candidate at the start of a part shows, as its before frame, the last frame the viewer saw before
+this part; a candidate with no before frame is the very start of the video: name what is shown.
+For each candidate time give:
+- t: the candidate's time, copied exactly as given. Answer only for the times you were given.
+- what: a few words a narrator can say about what changed between the two frames
+  ("opens the Export dialog", "scrolls to Open roles", "selects cell B4"). Describe only what
+  changed between the two frames. Use on-screen names exactly as shown.
+- narratable: false when the change is only a cursor move, loading flicker, an animation or a video
+  playing on the page, or nothing a viewer would notice; true otherwise.
+Recorder chrome and the Stepwise recorder page (a recording timer, a Stop button) are never an
+event: mark them narratable false."""
+
+WRITE_LINES = """You rewrite one narration block of a screen-recording tutorial into spoken lines,
+each line starting at a moment on screen. This is a rewrite, not new writing: no new facts.
+Input:
+- MOMENTS: [{t, what, budget_words, speech}] in time order. what is what changes on screen at t;
+  speech is what the original speaker said near t (may be empty). budget_words is the room until
+  the next moment.
+- TEXT: the block's current narration: the source of facts and wording.
+- KEY_TERMS: terms to keep when the text uses them.
+- INTRO_BUDGET_WORDS: room for an intro line before the first moment (0 = no room).
+Return lines: [{text, event_t}] where event_t is a moment's t copied exactly, or null.
+Rules:
+- Keep the content. The lines together must still say TEXT's facts, numbers, key terms and
+  on-screen names; spread them over the lines whose moments show them. Never shrink a line to a
+  caption ("Correct!", "Menu opens."): say what the viewer should notice, in TEXT's words.
+- One line per moment you narrate. You may skip minor moments. Prefer fewer, fuller lines: use a
+  moment when there is something worth saying about what is on screen then, and let that line run
+  on over the moments you skip.
+- Lines in time order; each line is about what is on screen at its moment. Never name in a line
+  what only appears at a later moment.
+- Each line fits its room. A line's room runs until the next moment you use: when you skip the
+  moments after a line, that line also gets their budget_words. When a line does not fit, skip the
+  moment after it (so the line gets its room) or cut words; do not just restate it.
+- At most one null line, and only as the first line: an intro at the block start, within
+  INTRO_BUDGET_WORDS. Use none when INTRO_BUDGET_WORDS is 0.
+- Add no facts. Same language and voice as TEXT (first person stays first person). Use on-screen
+  names as given in what.
+- Each line is a complete sentence that ends with a period, question mark or exclamation mark.
+- Feedback lists what a check rejected on the last attempt. Fix exactly that, keep the rest."""

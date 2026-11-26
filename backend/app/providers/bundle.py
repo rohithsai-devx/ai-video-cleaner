@@ -128,6 +128,19 @@ class Providers:
         finally:
             self._log(call, "gemma", self._settings.gemma_model, ok, started, error)
 
+    def see[T: BaseModel](
+        self, call: Call, instructions: str, parts: list[dict[str, str]], schema: type[T]
+    ) -> T:
+        """A structured chat call with frames: ``parts`` are {"text": ...} or {"frame": uri}."""
+        content: list[dict[str, Any]] = [
+            {"type": "image_url", "image_url": {"url": self._frame_url(part["frame"])}}
+            if "frame" in part
+            else {"type": "text", "text": part.get("text", "")}
+            for part in parts
+        ]
+        messages = [{"role": "system", "content": instructions}, {"role": "user", "content": content}]
+        return self.complete(call, messages, schema)
+
     def _frame_url(self, uri: str) -> str:
         if not uri.startswith("gs://"):
             return uri

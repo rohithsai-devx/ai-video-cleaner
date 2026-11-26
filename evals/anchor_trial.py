@@ -46,6 +46,7 @@ from app.agent.state import make_call  # noqa: E402
 from app.contracts.pipeline import (  # noqa: E402
     AgentState,
     EDLEntry,
+    Line,
     PreprocessResult,
     Proposal,
     SegContext,
@@ -54,9 +55,7 @@ from app.providers.errors import InvalidResponse, NodeRetriesExhausted  # noqa: 
 from app.providers.openai import chat, open_client  # noqa: E402
 from app.runs.anchoring import (  # noqa: E402
     EVENT_CHANGE,
-    LEAD_S,
     BlockPlacement,
-    Line,
     candidate_moments,
     kept_seconds,
     line_on_time,
@@ -612,20 +611,23 @@ def _write_block(
         if raw is None:
             raw = _chat(current, Lines).model_dump()
             cache.put(key, raw)
-        lines = [Line(item["text"].strip(), item["event_t"]) for item in raw["lines"]]
+        lines = [Line(text=item["text"].strip(), event_t=item["event_t"]) for item in raw["lines"]]
         content = json.dumps(raw, ensure_ascii=False)
         notes = validate_lines(lines, times, group, video.wps) if lines else ["no lines"]
         if notes:
             log.notes.append(notes)
             raise InvalidResponse("\n".join(notes), content)
-        lines = [Line(ln.text, None if ln.event_t is None else round(ln.event_t, 2)) for ln in lines]
+        lines = [
+            Line(text=ln.text, event_t=None if ln.event_t is None else round(ln.event_t, 2)) for ln in lines
+        ]
         clips = [speak(ln.text) for ln in lines]
-        ids = [f"{group[0].block_id}#{i}" for i in range(len(lines))]
+        block_id = group[0].block_id
+        assert block_id is not None
         try:
             placement = place_block(
                 lines,
                 clips,
-                ids,
+                block_id,
                 group,
                 video.proposal.seg_contexts,
                 fps,
@@ -677,13 +679,6 @@ def _trim_tail(src: Path, dest: Path) -> None:
 def _seconds(path: Path) -> float:
     out = _run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path))
     return float(out.decode().strip())
-
-
-def _lead_wav(src: Path, dest: Path) -> None:
-    """The line's audio: LEAD_S of silence, then its clip."""
-    if not dest.exists():
-        ms = round(LEAD_S * 1000)
-        _run("ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", f"adelay={ms}:all=1", str(dest))
 
 
 async def run_video(name: str) -> dict[str, Any]:
@@ -788,15 +783,9 @@ async def run_video(name: str) -> dict[str, Any]:
     audio: dict[str, Path] = dict(block_wavs)
     for block_id, item in placed.items():
         for line_place in item.placement.lines:
-            key = f"{block_id}#{line_place.index}"
-            src = trimmed[item.lines[line_place.index].text]
-            if line_place.lead_s > 0:
-                dest = pads / f"{src.stem}-lead.wav"
-                await asyncio.to_thread(_lead_wav, src, dest)
-                audio[key] = dest
-            else:
-                audio[key] = src
-    used = {u.block_id for u in units if u.audio == "clip"}
+            # the lead-in is the unit's audio_offset now (media._graph delays the clip)
+            audio[f"{block_id}#{line_place.index}"] = trimmed[item.lines[line_place.index].text]
+    used = {u.audio_key for u in units if u.audio == "clip"}
     audio = {k: v for k, v in audio.items() if k in used}
     plan_key = _hash([asdict(u) for u in units])
     stamp = cache_dir / "anchored.plan"

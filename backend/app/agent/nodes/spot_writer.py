@@ -23,6 +23,7 @@ from app.contracts.pipeline import (
     TranscriptContext,
 )
 from app.providers.errors import NodeRetriesExhausted
+from app.runs.anchoring import retext
 from app.runs.checks import (
     MAX_SPEED,
     SOFT_CHECKS,
@@ -96,9 +97,7 @@ def _with_patch(state: AgentState, patch: FixPatch) -> tuple[Script, EditPlan]:
         return state.script, state.edit_plan
     if patch.block is not None:
         blocks = [
-            block.model_copy(update={"text": patch.block.text})
-            if block.block_id == patch.block.block_id
-            else block
+            retext(block, patch.block.text) if block.block_id == patch.block.block_id else block
             for block in state.script.blocks
         ]
         return state.script.model_copy(update={"blocks": blocks}), state.edit_plan

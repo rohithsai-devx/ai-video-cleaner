@@ -502,6 +502,16 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["EDLEntry"][];
         };
+        /**
+         * Event
+         * @description A moment a narration line can start on: code found when, the vision model named what.
+         */
+        Event: {
+            /** T */
+            t: number;
+            /** What */
+            what: string;
+        };
         /** Fix */
         Fix: {
             /**
@@ -672,6 +682,16 @@ export interface components {
              */
             widened: string[];
         };
+        /**
+         * Line
+         * @description One spoken line of an AI-voice block, starting on its moment (None: an intro at the block start).
+         */
+        Line: {
+            /** Event T */
+            event_t?: number | null;
+            /** Text */
+            text: string;
+        };
         /** Me */
         Me: {
             user: components["schemas"]["MeUser"];
@@ -743,7 +763,7 @@ export interface components {
         Preview: {
             /**
              * Clips
-             * @description Per block_id; null while the clip is still generating.
+             * @description Per clip key (a unit's clip_key: block_id, or block_id#k for an anchored line); null while the clip is still generating.
              */
             clips?: {
                 [key: string]: components["schemas"]["PreviewClip"] | null;
@@ -834,8 +854,19 @@ export interface components {
              * @enum {string}
              */
             audio: "source" | "clip" | "silence";
+            /**
+             * Audio Offset
+             * @description Seconds of silence at the start of the unit before its clip plays.
+             * @default 0
+             */
+            audio_offset: number;
             /** Block Id */
             block_id?: string | null;
+            /**
+             * Clip Key
+             * @description Key of the clip this unit plays in Preview.clips: the block_id, or block_id#k for line k of an anchored block. Null when nothing is spoken from a clip.
+             */
+            clip_key?: string | null;
             /** Pieces */
             pieces: components["schemas"]["PreviewPiece"][];
             /** Seconds */
@@ -1139,6 +1170,11 @@ export interface components {
             block_id: string;
             /** Est Dur */
             est_dur: number;
+            /**
+             * Lines
+             * @default []
+             */
+            lines: components["schemas"]["Line"][];
             /** Seg Ids */
             seg_ids: string[];
             /** Source Span */

@@ -237,6 +237,11 @@ class Scripted:
         score = self.p_yes[call.stage] if isinstance(self.p_yes, dict) else self.p_yes
         return Decision(p_yes=score)
 
+    def see(self, call: Any, instructions: str, parts: list[dict[str, str]], schema: type[Any]) -> Any:
+        """Naming moments: nothing is narratable unless a test says otherwise."""
+        self.log.append("see")
+        return schema(events=[])
+
 
 # Retries ask for a patch; the log counts them under the draft they revise.
 _BASE = {"ScriptPatch": "Script", "PlanPatch": "EditPlan", "TranscriptPatch": "TranscriptContext"}
@@ -277,6 +282,7 @@ def test_orchestrator_is_the_only_router() -> None:
         ("transcript_context", "orchestrator"),
         ("script_writer", "orchestrator"),
         ("video_editor", "orchestrator"),
+        ("line_writer", "spot_writer"),  # a settled draft: lines on moments, then the questions
         ("spot_writer", "__end__"),
     }
 

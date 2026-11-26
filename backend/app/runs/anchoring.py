@@ -1,24 +1,39 @@
 """Line-anchored AI narration: each line starts on the moment it describes. Pure: no I/O, no ffmpeg.
 
-Phase A of ``.coding-powers/specs/line-anchored-narration.md``: only the tests and the offline trial
-(``evals/anchor_trial.py``) import this module; no product path does yet.
+See ``.coding-powers/specs/line-anchored-narration.md``. Code finds *when*, the model says *what*:
 
-- ``candidate_moments``: code finds *when* the picture changes inside a block's kept picture.
+- ``candidate_moments`` / ``segment_candidates``: when the picture changes inside kept picture.
+- ``name_frames``: the before/after frames the vision model names a candidate from.
+- ``offered_moments``: a block's named moments that still play after the edit.
 - ``validate_lines``: the writer's lines name offered moments, in order, within their word budgets.
 - ``place_block``: one unit per line. Line *k* plays ``LEAD_S`` into the stretch that runs from its
   moment to the next used one. A short stretch slows, then holds the frame just before the next
   moment, so lag never carries over; a long one is shortened only where the analyst allows it.
 - ``line_on_time``: every line starts just after its moment and no stretch holds past
   ``MAX_HOLD_S``; a failure is a "shorten line k" note for the writer.
+- ``resplit``: a hand edit of a block's text keeps its lines' moments by position.
+- ``content_kept``: how much of a block's earlier text the lines still say.
 
 Times are source seconds unless named ``*_out`` (seconds into the block's rendered picture).
 """
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from app.contracts.pipeline import Drop, EDLEntry, SegContext, Segment, Span
+from app.contracts.pipeline import (
+    Drop,
+    EDLEntry,
+    Event,
+    Keyframe,
+    Line,
+    Script,
+    ScriptBlock,
+    SegContext,
+    Segment,
+    Span,
+)
 from app.runs.checks import MAX_SPEED
 from app.runs.holds import MAX_HOLD_S
 from app.runs.packet import context_idle, is_idle
@@ -33,12 +48,13 @@ LATE_S = 1.0  # a line may start at most this long after its moment
 _EPS = 1e-6
 
 
-@dataclass(frozen=True)
-class Line:
-    """One spoken line. ``event_t`` is an offered moment, or None for an intro at the block start."""
+CONTENT_KEPT = 0.9  # below this share of the earlier text's terms, content_kept flags the block
+_SENTENCE_END = re.compile(r"[.!?\u0964\u0965\u061f\u3002\uff01\uff1f][\"'\u201d\u2019)\]]*$")
 
-    text: str
-    event_t: float | None
+
+def line_key(block_id: str, index: int) -> str:
+    """The clip key of a block's line: what a line unit's audio is found under."""
+    return f"{block_id}#{index}"
 
 
 @dataclass(frozen=True)
@@ -202,7 +218,7 @@ def validate_lines(
 def place_block(
     lines: Sequence[Line],
     clips: Sequence[float],
-    clip_ids: Sequence[str],
+    block_id: str,
     entries: Sequence[EDLEntry],
     contexts: Sequence[SegContext],
     fps: float,
@@ -213,20 +229,21 @@ def place_block(
 ) -> BlockPlacement:
     """Units for one block's contiguous kept entries: one per line, each over its own stretch.
 
-    ``clips`` are the measured seconds of each line's clip and ``clip_ids`` the keys its audio is
-    found under. A block whose lines use no moment (one intro line) is placed exactly as
-    ``narrated_units`` places it today, with no lead-in. ``all_entries``, ``bounds`` and ``drops``
-    are only for that case. Raises ``ValueError`` for lines ``validate_lines`` would reject.
+    ``clips`` are the measured seconds of each line's clip; a line unit's audio is its clip
+    (``line_key(block_id, k)``) after ``LEAD_S`` of silence (``audio_offset``). A block whose lines
+    use no moment (one intro line) is placed exactly as ``narrated_units`` places it today, with no
+    lead-in. ``all_entries``, ``bounds`` and ``drops`` are only for that case. Raises ``ValueError``
+    for lines ``validate_lines`` would reject.
     """
-    if not (len(lines) == len(clips) == len(clip_ids)) or not lines:
-        raise ValueError("one clip and one clip id per line")
+    if len(lines) != len(clips) or not lines:
+        raise ValueError("one clip per line")
     kept = sorted((e for e in entries if e.action != "cut"), key=lambda e: e.src[0])
     if not kept:
         raise ValueError("a block needs kept picture")
     if all(line.event_t is None for line in lines):
         if len(lines) != 1:
             raise ValueError("only one line may have no event_t")
-        return _as_today(clips, clip_ids, kept, contexts, fps, all_entries, bounds, drops)
+        return _as_today(clips, block_id, kept, contexts, fps, all_entries, bounds, drops)
     if any(line.event_t is None for line in lines[1:]):
         raise ValueError("only the first line may have no event_t")
     by_ctx = {ctx.seg_id: ctx for ctx in contexts}
@@ -265,9 +282,9 @@ def place_block(
         need = 0.0 if owner is None else LEAD_S + clips[owner]
         fitted, picture_s, hold = _fit_stretch(stretch, by_ctx, need, fps)
         unit = (
-            Unit(pieces=fitted, audio="silence")
+            Unit(pieces=fitted, audio="silence", block_id=block_id)  # the block's picture, unspoken
             if owner is None
-            else Unit(pieces=fitted, audio="clip", block_id=clip_ids[owner])
+            else Unit(pieces=fitted, audio="clip", block_id=block_id, line=owner, audio_offset=LEAD_S)
         )
         if owner is not None:
             placed.append(
@@ -347,7 +364,7 @@ def _shorten(
 
 def _as_today(
     clips: Sequence[float],
-    clip_ids: Sequence[str],
+    block_id: str,
     kept: Sequence[EDLEntry],
     contexts: Sequence[SegContext],
     fps: float,
@@ -355,11 +372,10 @@ def _as_today(
     bounds: Mapping[str, Span],
     drops: Sequence[Drop],
 ) -> BlockPlacement:
-    block_id = kept[0].block_id
-    if block_id is None:
-        raise ValueError("a narrated block needs a block id")
+    if kept[0].block_id != block_id:
+        raise ValueError("the entries must belong to the block")
     today = narrated_units(all_entries, contexts, {block_id: clips[0]}, fps, bounds=bounds, drops=drops)
-    mine = [replace(u, block_id=clip_ids[0]) for u in today if u.block_id == block_id]
+    mine = [replace(u, line=0) for u in today if u.block_id == block_id]
     hold = sum(p.freeze_s for u in mine for p in u.pieces)
     picture = sum(p.src[1] - p.src[0] for u in mine for p in u.pieces)
     line = LinePlacement(
@@ -379,6 +395,35 @@ def _snap(span: Span, fps: float) -> Span | None:
 
 
 # ---------- timing check ----------
+
+
+def quiet_notes(placement: BlockPlacement, wps: float, quiet_s: float) -> list[str]:
+    """Notes for the writer where the block's lines leave more than ``quiet_s`` with nothing said:
+    before a line (unspoken picture plus its lead-in) or after one (its stretch outlasts its clip)."""
+    notes: list[str] = []
+    run = 0.0
+    lines = iter(placement.lines)
+    previous: LinePlacement | None = None
+    for unit in placement.units:
+        if unit.audio != "clip":
+            run += unit.seconds
+            continue
+        line = next(lines)
+        run += unit.audio_offset
+        if run > quiet_s + _EPS:
+            notes.append(
+                f"line {line.index + 1}: {run:.1f} s with nothing said before it; add an intro line "
+                "or start it on an earlier moment"
+            )
+        run = max(0.0, unit.seconds - unit.audio_offset - line.clip_s)
+        previous = line
+    if previous is not None and run > quiet_s + _EPS:
+        words = math.ceil((run - quiet_s) * wps)
+        notes.append(
+            f"line {previous.index + 1}: {run:.1f} s with nothing said after it; say about {words} more "
+            "words or add a line on a later moment"
+        )
+    return notes
 
 
 def line_on_time(placement: BlockPlacement, wps: float, words: Sequence[int] | None = None) -> list[str]:
@@ -402,3 +447,191 @@ def line_on_time(placement: BlockPlacement, wps: float, words: Sequence[int] | N
             f"shorten to ≤ {limit:.1f} s (about {fit} words)"
         )
     return notes
+
+
+# ---------- moments in the product: per segment, then per block ----------
+
+
+def segment_candidates(seg: Segment, ctx: SegContext | None, keyframes: Sequence[Keyframe]) -> list[float]:
+    """Candidate moments in one segment before any edit exists (vlm_context names these).
+
+    The segment's own start, plus its samples whose change reaches ``EVENT_CHANGE``, merged and
+    capped as ``candidate_moments`` does. None for an idle segment, or when no sample in it has a
+    measured change (a run preprocessed before ``Keyframe.change`` existed).
+    """
+    changes = [
+        (k.t, k.change)
+        for k in keyframes
+        if k.change is not None and seg.start - _EPS <= k.t < seg.end - _EPS
+    ]
+    if not changes:
+        return []
+    whole = EDLEntry(seg_id=seg.seg_id, src=(seg.start, seg.end), action="keep", reasoning="")
+    return candidate_moments(changes, [seg], [] if ctx is None else [ctx], [whole], [])
+
+
+def name_frames(
+    t: float, keyframes: Sequence[Keyframe], seg: Segment, previous_kept_end: float | None
+) -> tuple[Keyframe | None, Keyframe]:
+    """The frames a candidate is named from: the sample just before it, and the one at or after it.
+
+    For the segment's start the "before" frame is the last sample of the previous kept picture
+    (``previous_kept_end``; None at the start of the video), not the previous source sample: the
+    viewer comes from there, and a cut or idle stretch in between would otherwise read as "no change".
+    """
+    frames = sorted(keyframes, key=lambda k: k.t)
+    if not frames:
+        raise ValueError("no frames to name a moment from")
+    after = next((k for k in frames if k.t >= t - _EPS), frames[-1])
+    if abs(t - round(seg.start, 2)) < 0.01:
+        if previous_kept_end is None:
+            return None, after
+        earlier = [k for k in frames if k.t < previous_kept_end - _EPS]
+        return (earlier[-1] if earlier else None), after
+    earlier = [k for k in frames if k.t < after.t - _EPS]
+    return (earlier[-1] if earlier else None), after
+
+
+def offered_moments(
+    events: Sequence[Event],
+    group: Sequence[EDLEntry],
+    entries: Sequence[EDLEntry],
+    segments: Sequence[Segment],
+    contexts: Sequence[SegContext],
+    drops: Sequence[Drop],
+) -> list[Event]:
+    """The named moments a block's lines may start on: inside its kept, non-idle picture after the
+    edit, outside cuts and drops, in time order (one per time)."""
+    by_ctx = {ctx.seg_id: ctx for ctx in contexts}
+    idle = {seg.seg_id for seg in segments if is_idle(seg, by_ctx.get(seg.seg_id))}
+    kept = [e.src for e in group if e.action != "cut" and e.seg_id not in idle]
+    holes: list[Span] = [e.src for e in entries if e.action == "cut"] + [d.span for d in drops]
+    holes += [(seg.start, seg.end) for seg in segments if seg.seg_id in idle]
+    out: dict[float, Event] = {}
+    for event in sorted(events, key=lambda e: e.t):
+        t = round(event.t, 2)
+        if t in out or not event.what.strip():
+            continue
+        if _inside(t, kept) and not _inside(t, holes):
+            out[t] = Event(t=t, what=event.what.strip())
+    # Moments were named per segment: across a block's segments they can still crowd, so merge
+    # them as candidate_moments does (closer than EVENT_MERGE_S: the earlier one stays).
+    merged: list[Event] = []
+    for event in out.values():
+        if merged and event.t - merged[-1].t < EVENT_MERGE_S - _EPS:
+            continue
+        merged.append(event)
+    return merged
+
+
+def placeable(lines: Sequence[Line], group: Sequence[EDLEntry]) -> bool:
+    """Whether ``place_block`` can place these lines on this kept picture (before the frame grid):
+    moments inside it and increasing, a None only first, and an intro only with picture before
+    the first moment. A block whose lines are not placeable plays its one clip."""
+    kept = [e.src for e in group if e.action != "cut"]
+    if not lines or not kept:
+        return False
+    if any(line.event_t is None for line in lines[1:]):
+        return False
+    times = [line.event_t for line in lines if line.event_t is not None]
+    if any(b <= a + _EPS for a, b in zip(times, times[1:], strict=False)):
+        return False
+    if not all(_inside(t, kept) for t in times):
+        return False
+    if lines[0].event_t is None and times:
+        return times[0] > min(a for a, _ in kept) + _EPS
+    return bool(times) or len(lines) == 1
+
+
+def estimate_s(text: str, wps: float) -> float:
+    """A line's length before its clip is measured: its words at the voice's rate."""
+    return len(text.split()) / wps if wps > 0 else 0.0
+
+
+# ---------- hand edits and content ----------
+
+
+def split_sentences(text: str) -> list[str]:
+    """Sentences at sentence-ending punctuation, like the sync metric's ``sentences`` (any script)."""
+    out: list[str] = []
+    current: list[str] = []
+    for token in text.split():
+        current.append(token)
+        if _SENTENCE_END.search(token):
+            out.append(" ".join(current))
+            current = []
+    if current:
+        out.append(" ".join(current))
+    return out
+
+
+def resplit(lines: Sequence[Line], text: str) -> list[Line]:
+    """A block's lines after a hand edit of its text: sentences keep their line by position.
+
+    Each sentence of the new text takes the line of the sentence at the same position in the old
+    lines while there are old sentences; an added sentence follows the line before it (its stretch
+    merges with that line's). A removed sentence frees its line's moment when the line has no
+    sentence left. Empty when the block had no lines or the text is empty.
+    """
+    if not lines:
+        return []
+    if joined_text(lines) == text:
+        return list(lines)
+    owners = [index for index, line in enumerate(lines) for _ in split_sentences(line.text)]
+    sentences = split_sentences(text)
+    if not sentences or not owners:
+        return []
+    grouped: list[tuple[int, list[str]]] = []
+    for position, sentence in enumerate(sentences):
+        owner = owners[position] if position < len(owners) else grouped[-1][0]
+        if grouped and grouped[-1][0] == owner:
+            grouped[-1][1].append(sentence)
+        else:
+            grouped.append((owner, [sentence]))
+    return [Line(text=" ".join(parts), event_t=lines[owner].event_t) for owner, parts in grouped]
+
+
+def retext(block: ScriptBlock, text: str) -> ScriptBlock:
+    """The block with this text (a hand edit or a chosen fix): its lines re-split, moments kept."""
+    if text == block.text:
+        return block
+    lines = resplit(block.lines, text)
+    return block.model_copy(update={"text": joined_text(lines) if lines else text, "lines": lines})
+
+
+def with_lines_of(old: Script, new: Script) -> Script:
+    """``new``'s texts on ``old``'s lines: each block's lines re-split from the version it edits.
+
+    A client's own ``lines`` are never trusted: the moments come from the saved version.
+    """
+    before = {block.block_id: block for block in old.blocks}
+    blocks = []
+    for block in new.blocks:
+        previous = before.get(block.block_id)
+        if previous is None:
+            blocks.append(block.model_copy(update={"lines": []}))
+        else:
+            blocks.append(retext(previous, block.text).model_copy(update={"est_dur": block.est_dur}))
+    return new.model_copy(update={"blocks": blocks})
+
+
+def joined_text(lines: Sequence[Line]) -> str:
+    return " ".join(line.text for line in lines)
+
+
+def _has(term: str, text: str) -> bool:
+    needle = " ".join(term.lower().split())
+    return (
+        bool(needle)
+        and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", " ".join(text.lower().split())) is not None
+    )
+
+
+def content_kept(previous: str, now: str, terms: Sequence[str]) -> tuple[float, list[str]]:
+    """The share of ``terms`` the previous text says that the new text still says, and the missing ones.
+
+    1.0 when the previous text says none of them.
+    """
+    said = [term for term in dict.fromkeys(t.strip() for t in terms) if term and _has(term, previous)]
+    missing = [term for term in said if not _has(term, now)]
+    return (1.0 - len(missing) / len(said) if said else 1.0), missing

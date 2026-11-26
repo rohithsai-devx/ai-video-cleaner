@@ -31,6 +31,7 @@ from app.contracts.pipeline import (
     Word,
 )
 from app.runs import voice_clips
+from app.runs.anchoring import retext
 from app.runs.checks import (
     REVIEWER_CHECK,
     SOFT_CHECKS,
@@ -163,6 +164,8 @@ def preview_units(
             audio=unit.audio,
             block_id=unit.block_id,
             seconds=unit.seconds,
+            clip_key=unit.audio_key if unit.audio == "clip" else None,
+            audio_offset=unit.audio_offset,
         )
         for unit in plan_render(proposal, voice=voice, fps=fps, segments=segments, clip_seconds=clip_seconds)
     ]
@@ -229,7 +232,11 @@ def _check_trust(old: Proposal, new: ProposalUpdate) -> None:
     """A user may change only script block text, EDL action/speed and must_keep; ids must match."""
     # Estimates are derived again after validation, so a stale client estimate is harmless.
     bad = _keyed_diff(
-        "script.blocks", old.script.blocks, new.script.blocks, lambda b: b.block_id, {"text", "est_dur"}
+        "script.blocks",
+        old.script.blocks,
+        new.script.blocks,
+        lambda b: b.block_id,
+        {"text", "est_dur"},
     )
     # A scene can have several cuts; immutable entry fields identify each position.
     if len(old.edit_plan.entries) != len(new.edit_plan.entries):
@@ -688,9 +695,7 @@ def _patched(script: Script, plan: EditPlan, fix: Fix) -> tuple[Script, EditPlan
         return script, plan  # "Keep as is"
     if patch.block is not None:
         blocks = [
-            block.model_copy(update={"text": patch.block.text})
-            if block.block_id == patch.block.block_id
-            else block
+            retext(block, patch.block.text) if block.block_id == patch.block.block_id else block
             for block in script.blocks
         ]
         return script.model_copy(update={"blocks": blocks}), plan
@@ -752,7 +757,7 @@ def _apply_default_fixes(proposal: Proposal, picked: list[tuple[Spot, Fix]]) -> 
             block = blocks.get(patch.block.block_id)
             if block is None:
                 raise ValueError(f"default fix refers to unknown block {patch.block.block_id}")
-            blocks[block.block_id] = block.model_copy(update={"text": patch.block.text})
+            blocks[block.block_id] = retext(block, patch.block.text)
         elif patch.entry is not None:
             if patch.entry.seg_id not in known:
                 raise ValueError(f"default fix refers to unknown segment {patch.entry.seg_id}")

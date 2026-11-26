@@ -71,6 +71,7 @@ async def run(
     fix_options: FixOptions | None = None,
     reviewer: Bundle | None = None,
     speak: Callable[[str], float] | None = None,
+    speak_line: Callable[[str], float] | None = None,
 ) -> Draft:
     """Invoke the graph for this attempt and return its draft, publishing progress along the way."""
     loop = asyncio.get_running_loop()
@@ -106,6 +107,7 @@ async def run(
             on_update,
             reviewer,
             speak,
+            speak_line,
         )
     finally:
         if pending:
@@ -121,6 +123,7 @@ def _propose(
     on_update: Callable[[str, dict[str, Any]], None] | None = None,
     reviewer: Bundle | None = None,
     speak: Callable[[str], float] | None = None,
+    speak_line: Callable[[str], float] | None = None,
 ) -> Draft:
     raw = invoke(
         build_graph(checkpointer()),
@@ -131,6 +134,7 @@ def _propose(
         on_update=on_update,
         reviewer=reviewer,
         speak=speak,
+        speak_line=speak_line,
     )
     return to_output(raw)
 
@@ -242,6 +246,7 @@ async def fix(
     fix_options: FixOptions,
     reviewer: Bundle | None = None,
     speak: Callable[[str], float] | None = None,
+    speak_line: Callable[[str], float] | None = None,
 ) -> Draft:
     """Fix with AI: a new graph invocation (not a resume) from the chosen node to the end of the flow."""
     state = fix_state(run, pre, proposal, issues, voice=voice, fix_options=fix_options)
@@ -255,6 +260,7 @@ async def fix(
             workspace_id=str(run.workspace_id),
             reviewer=reviewer,
             speak=speak,
+            speak_line=speak_line,
         )
         draft = to_output(raw)
         return dataclasses.replace(draft, widened=widened(proposal, draft.script, state.fix_scope))

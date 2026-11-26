@@ -366,7 +366,6 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
     script, plan, contexts, transcript, words, segments = _passing_inputs()
     fresh = recheck(script, plan, contexts, transcript, words, segments, 10.0, "original", 2.0)
     assert [c.name for c in fresh] == [
-        "one_scene_per_block",
         "no_repetition",
         "key_terms_kept",
         "coverage_order",
@@ -377,6 +376,7 @@ def test_recheck_recomputes_every_check_and_drops_stale_script_results() -> None
         "edl_covers_script",
         "cuts_spare_must_keep",
         "dead_air",
+        "line_on_time",
         "fix_options_respected",
     ]
     assert all(c.passed for c in fresh)

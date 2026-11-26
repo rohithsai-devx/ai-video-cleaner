@@ -255,6 +255,20 @@ def _block_seconds(
     return speak
 
 
+def _line_seconds(
+    store: LocalStore,
+    run: RunRef,
+    voice_name: str,
+    speaker: Callable[[str], tuple[bytes, float]],
+) -> Callable[[str], float]:
+    """Anchored narration: one tail-trimmed clip per line, as the product's line writer speaks them."""
+
+    def speak(text: str) -> float:
+        return media.speak_line(store, run.id, voice_name, speaker, text)
+
+    return speak
+
+
 def _proposal(run: RunRef, draft: agent.Draft) -> Proposal:
     issues = [issue for check in draft.checks if not check.passed for issue in check.issues]
     return Proposal(
@@ -363,6 +377,7 @@ async def run_case(
         run = replace(run, duration_s=pre.duration)
         speaker = _synthesizer(bundle, run, resolved) if voice == "ai" else None
         speak = _block_seconds(store, run, resolved, speaker) if speaker is not None else None
+        speak_line = _line_seconds(store, run, resolved, speaker) if speaker is not None else None
 
         def on_update(node: str, _update: dict[str, Any]) -> None:
             nodes.append(node)
@@ -379,6 +394,7 @@ async def run_case(
             on_update=on_update,
             reviewer=reviewer,
             speak=speak,
+            speak_line=speak_line,
         )
         draft = agent.to_output(raw_state)
         proposal = _proposal(run, draft)

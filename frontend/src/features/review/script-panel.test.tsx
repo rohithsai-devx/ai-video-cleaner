@@ -11,6 +11,7 @@ const blocks = [
     source_span: [0, 3] as [number, number],
     target_min: 2,
     target_max: 5,
+    lines: [],
   },
 ];
 

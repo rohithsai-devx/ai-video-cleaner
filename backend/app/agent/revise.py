@@ -401,7 +401,8 @@ def merge_script(draft: BaseModel, patch: BaseModel) -> BaseModel:
             continue
         old, new = len(block.text.split()), len(text.split())
         est = block.est_dur * new / old if old else block.est_dur
-        blocks.append(block.model_copy(update={"text": text, "est_dur": round(est, 3)}))
+        # A rewritten block loses its lines: line_writer writes new ones for the new text.
+        blocks.append(block.model_copy(update={"text": text, "est_dur": round(est, 3), "lines": []}))
     return draft.model_copy(update={"blocks": blocks})
 
 

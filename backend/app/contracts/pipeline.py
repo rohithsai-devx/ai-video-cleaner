@@ -9,6 +9,7 @@ from operator import add
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.contracts.enums import ProposalSource, RunMode, VoiceMode
 
@@ -44,6 +45,9 @@ class Keyframe(BaseModel):
     t: float
     uri: str
     diff: float
+    # Change from the previous sampled frame (64 px grayscale mean absolute difference, 0..1). None on
+    # rows stored before preprocess measured it: such runs name no moments.
+    change: float | None = None
 
 
 class Segment(BaseModel):
@@ -70,6 +74,13 @@ class PreprocessResult(BaseModel):
 # ---------- subagent outputs ----------
 
 
+class Event(BaseModel):
+    """A moment a narration line can start on: code found when, the vision model named what."""
+
+    t: float  # source seconds, one of the candidate times code offered
+    what: str  # a few words a narrator can say ("opens the Export dialog")
+
+
 class SegContext(BaseModel):  # vlm_context, one per segment
     seg_id: str
     label: str  # free text, e.g. "waiting for report export"
@@ -88,6 +99,10 @@ class SegContext(BaseModel):  # vlm_context, one per segment
     # The analyst's verdict: nothing the viewer needs happens here (waiting, loading, idle cursor).
     # None on rows stored before the verdict existed; packet.is_idle reads None as by == "code".
     idle: bool | None = None
+    # Named moments in this segment (anchored AI narration). Code sets them; the analyst's describe
+    # output never does, so the field is left out of the JSON schema (the describe call's schema
+    # stays as it was). Empty on old rows and when anchored narration is off.
+    events: SkipJsonSchema[list[Event]] = []
 
 
 class VideoSummary(BaseModel):
@@ -145,6 +160,18 @@ class TranscriptContext(BaseModel):  # transcript_context
     drops: list[Drop]
 
 
+class Line(BaseModel):
+    """One spoken line of an AI-voice block, starting on its moment (None: an intro at the block start)."""
+
+    text: str
+    event_t: float | None = None
+
+
+def joined(lines: list[Line]) -> str:
+    """A block's text when it has lines: the lines joined with a space."""
+    return " ".join(line.text for line in lines)
+
+
 class ScriptBlock(BaseModel):
     block_id: str
     text: str
@@ -153,6 +180,15 @@ class ScriptBlock(BaseModel):
     target_min: float  # from the segments' min/max_dur
     target_max: float
     est_dur: float  # words / voice wps
+    # Anchored AI narration: one clip per line, each placed on its moment. Empty means one clip for
+    # the block, as before (old proposals, the original voice, a block with no narratable moment).
+    lines: list[Line] = []
+
+    @model_validator(mode="after")
+    def _text_is_lines(self) -> "ScriptBlock":
+        if self.lines and joined(self.lines) != self.text:
+            raise ValueError("a block with lines has the lines joined with a space as its text")
+        return self
 
 
 class Script(BaseModel):
@@ -343,10 +379,12 @@ __all__ = [
     "EDLEntry",
     "EDLEntryPatch",
     "EditPlan",
+    "Event",
     "Fix",
     "FixPatch",
     "FixOptions",
     "Keyframe",
+    "Line",
     "PreprocessResult",
     "Proposal",
     "Script",
@@ -360,6 +398,7 @@ __all__ = [
     "TranscriptContext",
     "VideoSummary",
     "Word",
+    "joined",
     "merge_by",
     "timeline_duration",
 ]

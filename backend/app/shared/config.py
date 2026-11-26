@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     modal_proxy_token_secret: SecretStr = SecretStr("")
     gemma_model: str = "gemma-4"
 
+    # Line-anchored AI narration: each line starts on the moment it describes. False runs today's
+    # path exactly: no named moments, no lines, one clip per block.
+    anchored_narration: bool = True
+
     @property
     def gemma_bearer_token(self) -> SecretStr:
         if self.gemma_api_key.get_secret_value():

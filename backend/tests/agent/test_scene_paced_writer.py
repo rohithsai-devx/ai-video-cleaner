@@ -3,12 +3,15 @@
 import json
 from typing import Any
 
+import pytest
+
 from app.agent.nodes.orchestrator import _results, _route_target
 from app.agent.nodes.script_writer import script_writer
 from app.agent.nodes.video_editor import video_editor
 from app.contracts.pipeline import Script, ScriptBlock
 from app.runs import checks
 from app.runs.packet import Scene, SceneLimits, SceneScreen, packet_for
+from app.shared.config import get_settings
 from tests.agent.test_graph import Scripted, clip, fresh_segment, good_plan, good_script
 from tests.agent.test_revise import _runtime, _state
 
@@ -101,7 +104,17 @@ def test_the_script_stage_does_not_judge_measured_seconds() -> None:
     # The script stage runs only script checks; the measured clip is judged against the fitted
     # picture at the edit stage (hold_bounded, dead_air), not by a length band.
     assert set(results) == {r.name for r in checks.script_checks(reviewed, packet_for(reviewed))}
-    assert "one_scene_per_block" in results and "length_fit" not in results
+    # anchored narration (on by default) puts lines on moments instead of one scene per block
+    assert "one_scene_per_block" not in results and "length_fit" not in results
+
+
+def test_with_anchored_narration_off_the_script_stage_runs_one_scene_per_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_settings(), "anchored_narration", False)
+    state = _state(script=_two_blocks(), seg_contexts=[fresh_segment()])
+    results = {r.name for r in checks.script_checks(state, packet_for(state))}
+    assert "one_scene_per_block" in results and "one_scene_per_block" in checks.SOFT_CHECKS
 
 
 # A3

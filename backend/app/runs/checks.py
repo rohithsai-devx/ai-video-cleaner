@@ -31,8 +31,10 @@ from app.contracts.pipeline import (
     Word,
 )
 from app.runs.packet import Scene, ScenePacket, build_packet, is_idle, scenes_in
+from app.shared.config import get_settings
 
 if TYPE_CHECKING:
+    from app.contracts.pipeline import Line
     from app.runs.timeline import Unit
 
 EDL_VALID = "edl_valid"
@@ -43,10 +45,20 @@ FIX_OPTIONS_RESPECTED = "fix_options_respected"
 HOLD_BOUNDED = "hold_bounded"
 DEAD_AIR = "dead_air"
 DEAD_AIR_S = 5.0  # the longest silence the AI voice may leave (the eval's dead_air gate)
+LINE_ON_TIME = "line_on_time"
+CONTENT_KEPT = "content_kept"
 # Findings that never block approve, a Fix with AI or a spot fix: evidence for the writer, not limits.
-# length_fit and reasons_plain no longer run; their names stay so old stored rows do not block.
+# length_fit and reasons_plain no longer run (one_scene_per_block only with anchored narration off);
+# their names stay so old stored rows do not block.
 SOFT_CHECKS = frozenset(
-    {"key_terms_kept", "one_scene_per_block", "coverage_complete", "length_fit", "reasons_plain"}
+    {
+        "key_terms_kept",
+        "one_scene_per_block",
+        "coverage_complete",
+        "length_fit",
+        "reasons_plain",
+        CONTENT_KEPT,
+    }
 )
 MAX_SPEED = 2.0
 MIN_DUR = 0.3
@@ -77,6 +89,8 @@ _CHECK_NAMES = (
     "edl_covers_script",
     "cuts_spare_must_keep",
     HOLD_BOUNDED,
+    LINE_ON_TIME,
+    CONTENT_KEPT,
     FIX_OPTIONS_RESPECTED,
     "reasons_plain",
 )
@@ -182,7 +196,8 @@ def one_scene_per_block(
     """AI narration speaks one scene per line, so the picture can follow the voice scene by scene.
 
     A scene may join a neighbour only when it is idle or too short to carry a line (narration limit
-    below MIN_LINE_S). The original voice is the speaker's own grouping, so it is skipped.
+    below MIN_LINE_S). The original voice is the speaker's own grouping, so it is skipped. Runs only
+    with anchored narration off: anchored lines start on their own moments instead (spec B3).
     """
     issues: list[Issue] = []
     if voice == "original" or not scenes:
@@ -571,11 +586,7 @@ def _fitted_cover(
     drops: Sequence[Drop],
     clip_seconds: Mapping[str, float] | None = None,
 ) -> CheckResult:
-    # Imported here: timeline already imports MAX_SPEED from this module.
-    from app.runs.timeline import narrated_units
-
-    clips = {block.block_id: block.est_dur for block in script.blocks} | dict(clip_seconds or {})
-    units = narrated_units(plan.entries, seg_contexts, clips, 0, bounds=segment_bounds(segments), drops=drops)
+    _, units = _narration(script, plan, seg_contexts, clip_seconds, segments, drops)
     by_block: dict[str, list[Span]] = {}
     for unit in units:
         if unit.block_id is None:
@@ -685,7 +696,9 @@ def hold_bounded(
     clips, units = _narration(script, plan, seg_contexts, clip_seconds, segments, drops)
     blocks = {block.block_id: block for block in script.blocks}
     by_target: dict[Agent, list[Issue]] = {}
-    for hold in long_holds(units, plan.entries, seg_contexts, segments):
+    # A line's own hold is line_on_time's to report (with a per-line budget), not this check's.
+    block_units = [unit for unit in units if unit.line is None]
+    for hold in long_holds(block_units, plan.entries, seg_contexts, segments):
         block = blocks.get(hold.block_id)
         covered = [] if scenes is None else scenes_in(scenes, hold.seg_ids)
         clip = clips.get(hold.block_id, 0.0)
@@ -775,7 +788,8 @@ def dead_air(
                 )
             run, tail, after, quiet = 0.0, 0.0, None, []
             if unit is not None and unit.audio == "clip":
-                tail = run = max(0.0, unit.seconds - clips.get(unit.block_id or "", 0.0))
+                spoken = unit.audio_offset + clips.get(unit.audio_key or "", 0.0)
+                tail = run = max(0.0, unit.seconds - spoken)
                 after = unit.block_id
             continue
         run += unit.seconds
@@ -811,11 +825,15 @@ def plays(
 ) -> list[dict[str, object]]:
     """What will play, one row per narrated unit: the line, its clip, its picture and its hold."""
     clips, units = _narration(script, plan, seg_contexts, clip_seconds, segments, drops)
-    lines = {block.block_id: block.text for block in script.blocks}
+    blocks = {block.block_id: block for block in script.blocks}
     rows: list[dict[str, object]] = []
     for unit in units:
         if unit.audio != "clip" or unit.block_id is None:
             continue
+        block = blocks.get(unit.block_id)
+        text = "" if block is None else block.text
+        if block is not None and unit.line is not None and unit.line < len(block.lines):
+            text = block.lines[unit.line].text
         hold = sum(piece.freeze_s for piece in unit.pieces)
         seg_ids = [e.seg_id for e in plan.entries if e.block_id == unit.block_id and e.action != "cut"]
         covered = scenes_in(scenes, seg_ids)
@@ -824,8 +842,8 @@ def plays(
             {
                 "block_id": unit.block_id,
                 "scene": "" if name == "next" else name,
-                "line": lines.get(unit.block_id, ""),
-                "clip_s": round(clips.get(unit.block_id, 0.0), 2),
+                "line": text,
+                "clip_s": round(clips.get(unit.audio_key or "", 0.0), 2),
                 "picture_s": round(unit.seconds - hold, 2),
                 "hold_s": round(hold, 2),
             }
@@ -842,14 +860,103 @@ def _narration(
     drops: Sequence[Drop],
 ) -> tuple[dict[str, float], list["Unit"]]:
     """The AI-voice units as plan_render builds them: measured clips, the estimate for the rest."""
-    from app.runs.timeline import narrated_units  # timeline imports checks
+    from app.runs.timeline import narrate  # timeline imports checks
 
-    clips = {block.block_id: block.est_dur for block in script.blocks} | dict(clip_seconds or {})
     # No frame grid here: the checks judge the plan's seconds, the renderer snaps them.
-    units = narrated_units(
-        plan.entries, seg_contexts, clips, 0.0, bounds=segment_bounds(segments), drops=drops
+    return narrate(
+        script, plan.entries, seg_contexts, clip_seconds, 0.0, bounds=segment_bounds(segments), drops=drops
     )
-    return clips, units
+
+
+def line_on_time(
+    script: Script,
+    plan: EditPlan,
+    seg_contexts: Sequence[SegContext],
+    segments: Sequence[Segment],
+    voice: VoiceMode,
+    voice_wps: float,
+    *,
+    drops: Sequence[Drop],
+    clip_seconds: Mapping[str, float] | None = None,
+) -> CheckResult:
+    """Anchored AI narration: every line starts within a second after its moment, and no line's
+    stretch holds its frame past MAX_HOLD_S. A failure tells the writer how short the line must be."""
+    issues: list[Issue] = []
+    if voice != "ai":
+        return _script(LINE_ON_TIME, issues)
+    from app.runs import anchoring  # anchoring imports timeline, which imports this module
+    from app.runs.timeline import clip_estimates, voiced_lines
+
+    voiced = voiced_lines(script, plan.entries)
+    clips = clip_estimates(script, voiced, voice_wps) | dict(clip_seconds or {})
+    blocks = {block.block_id: block for block in script.blocks}
+    for block_id, lines in voiced.items():
+        group = [e for e in plan.entries if e.block_id == block_id and e.action != "cut"]
+        seconds = [clips.get(anchoring.line_key(block_id, k), 0.0) for k in range(len(lines))]
+        try:
+            placed = anchoring.place_block(
+                lines,
+                seconds,
+                block_id,
+                group,
+                seg_contexts,
+                0.0,
+                all_entries=plan.entries,
+                bounds=segment_bounds(segments),
+                drops=drops,
+            )
+        except ValueError:
+            continue  # not placeable: the block plays its one clip, judged by hold_bounded
+        notes = anchoring.line_on_time(placed, voice_wps, [len(line.text.split()) for line in lines])
+        if not notes:
+            continue
+        block = blocks[block_id]
+        issues.append(
+            _issue(
+                LINE_ON_TIME,
+                block_id,
+                block.source_span,
+                "A line runs past the moment it describes, so the picture freezes.",
+                evidence="; ".join(f"Line {_line_quote(lines, note)}" for note in notes),
+                fix="; ".join(notes),
+            )
+        )
+    return _script(LINE_ON_TIME, issues)
+
+
+def _line_quote(lines: Sequence["Line"], note: str) -> str:
+    """'2: "Then pick Export."' for a note about line 2."""
+    number = note.split(":", 1)[0].removeprefix("line ").strip()
+    index = int(number) - 1 if number.isdigit() else -1
+    text = lines[index].text if 0 <= index < len(lines) else ""
+    return f'{number}: "{text}"'
+
+
+def content_kept(rewrites: Sequence[tuple[ScriptBlock, ScriptBlock, Sequence[str]]]) -> CheckResult:
+    """Soft: rewritten lines still say the earlier text's key terms and on-screen names.
+
+    ``rewrites``: (the block before, the block with its new lines, the terms to look for). A block
+    whose lines keep less than ``anchoring.CONTENT_KEPT`` of the terms its earlier text said is flagged.
+    """
+    from app.runs import anchoring
+
+    issues: list[Issue] = []
+    for before, after, terms in rewrites:
+        share, missing = anchoring.content_kept(before.text, after.text, terms)
+        if share >= anchoring.CONTENT_KEPT - 1e-9:
+            continue
+        quoted = ", ".join(f'"{term}"' for term in missing)
+        issues.append(
+            _issue(
+                CONTENT_KEPT,
+                after.block_id,
+                after.source_span,
+                f"The new lines leave out {len(missing)} of the names this part used to say.",
+                evidence=f"Kept {share:.0%}; left out: {quoted}",
+                fix=f"Say {quoted} again where it shows on screen.",
+            )
+        )
+    return _script(CONTENT_KEPT, issues)
 
 
 def segment_bounds(segments: Sequence[Segment]) -> dict[str, Span]:
@@ -860,7 +967,10 @@ def segment_bounds(segments: Sequence[Segment]) -> dict[str, Span]:
 def matching_clips(
     spoken: Script, candidate: Script, clips: Mapping[str, float] | None
 ) -> dict[str, float] | None:
-    """Keep a measured length only while the line text is still the text that was spoken."""
+    """Keep a measured length only while the line text is still the text that was spoken.
+
+    A line clip (``block_id#k``) is kept while the block's line ``k`` still reads the same.
+    """
     if not clips:
         return None
     text = {block.block_id: block.text for block in spoken.blocks}
@@ -869,6 +979,13 @@ def matching_clips(
         for block in candidate.blocks
         if block.block_id in clips and text.get(block.block_id) == block.text
     }
+    old_lines = {block.block_id: [line.text for line in block.lines] for block in spoken.blocks}
+    for block in candidate.blocks:
+        before = old_lines.get(block.block_id, [])
+        for k, line in enumerate(block.lines):
+            key = f"{block.block_id}#{k}"
+            if key in clips and k < len(before) and before[k] == line.text:
+                kept[key] = clips[key]
     return kept or None
 
 
@@ -973,8 +1090,12 @@ def _script_results(
     voice: VoiceMode,
     scenes: Sequence[Scene],
 ) -> list[CheckResult]:
+    # Anchored narration replaces one scene per block with lines on moments; off, today's checks run.
+    scene_check = (
+        [] if get_settings().anchored_narration else [one_scene_per_block(script, scenes, voice=voice)]
+    )
     return [
-        one_scene_per_block(script, scenes, voice=voice),
+        *scene_check,
         no_repetition(script, voice),
         key_terms_kept(script, transcript.key_terms, words, scenes=scenes),
         coverage_order(script, segments),
@@ -1026,6 +1147,9 @@ def _edit_results(
             pauses=pauses,
             scenes=scenes,
             clip_seconds=clip_seconds,
+        ),
+        line_on_time(
+            script, plan, seg_contexts, segments, voice, voice_wps, drops=drops, clip_seconds=clip_seconds
         ),
     ]
 

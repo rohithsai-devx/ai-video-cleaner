@@ -17,7 +17,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import RetryPolicy
 
 from app.agent.nodes.orchestrator import orchestrator
-from app.agent.nodes.script_writer import script_writer
+from app.agent.nodes.script_writer import line_writer, script_writer
 from app.agent.nodes.spot_writer import spot_writer
 from app.agent.nodes.transcript_context import transcript_context
 from app.agent.nodes.video_editor import video_editor
@@ -33,11 +33,13 @@ from app.contracts.pipeline import (
     EditPlan,
     EDLEntry,
     EDLEntryPatch,
+    Event,
     Fix,
     FixOptions,
     FixPatch,
     Issue,
     Keyframe,
+    Line,
     PreprocessResult,
     Script,
     ScriptBlock,
@@ -53,6 +55,8 @@ from app.runs.checks import VOICE_WPS
 
 _CHECKPOINT_TYPES = (
     AgentState,
+    Event,
+    Line,
     Attempt,
     Issue,
     PreprocessResult,
@@ -103,10 +107,12 @@ def build_graph(saver: MemorySaver | None = None) -> CompiledStateGraph[Any, Any
     builder.add_node("transcript_context", transcript_context, retry_policy=_RETRY)
     builder.add_node("script_writer", script_writer, retry_policy=_RETRY)
     builder.add_node("video_editor", video_editor, retry_policy=_RETRY)
+    builder.add_node("line_writer", line_writer, retry_policy=_RETRY)
     builder.add_node("spot_writer", spot_writer, retry_policy=_RETRY)
     builder.add_edge(START, "orchestrator")
     for name in ("vlm_context", "transcript_context", "script_writer", "video_editor"):
         builder.add_edge(name, "orchestrator")
+    builder.add_edge("line_writer", "spot_writer")
     builder.add_edge("spot_writer", END)
     if saver is None:
         return builder.compile()
@@ -164,9 +170,12 @@ def invoke(
     on_update: Callable[[str, dict[str, Any]], None] | None = None,
     reviewer: Bundle | None = None,
     speak: Callable[[str], float] | None = None,
+    speak_line: Callable[[str], float] | None = None,
 ) -> dict[str, Any]:
     config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
-    context = Ctx(bundle=bundle, workspace_id=workspace_id, reviewer=reviewer, speak=speak)
+    context = Ctx(
+        bundle=bundle, workspace_id=workspace_id, reviewer=reviewer, speak=speak, speak_line=speak_line
+    )
     if on_update is None:
         raw = graph.invoke(
             state,

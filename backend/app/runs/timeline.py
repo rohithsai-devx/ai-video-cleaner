@@ -10,6 +10,9 @@ spans go. Code only applies those decisions to both tracks the same way:
   is trimmed (never below ``min_dur`` or past a ``must_keep`` span), extended into source of its
   own segments that nothing else claims, slowed, and only then holds its last frame; the clip is
   padded with silence when the picture is longer. Every block starts with its own picture.
+- Anchored AI voice (``anchored_narration``): a block with lines plays one clip per line, each
+  starting just after the moment it describes (``anchoring.place_block``). A block whose lines
+  cannot be placed falls back to its one clip, as above.
 
 Cut points snap to the mezzanine's frame grid so the audio is cut where a frame starts.
 """
@@ -19,9 +22,20 @@ from dataclasses import dataclass
 from typing import Literal
 
 from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import Drop, EDLEntry, Proposal, SegContext, Segment, Span, timeline_duration
-from app.runs.checks import MAX_SPEED
+from app.contracts.pipeline import (
+    Drop,
+    EDLEntry,
+    Line,
+    Proposal,
+    Script,
+    SegContext,
+    Segment,
+    Span,
+    timeline_duration,
+)
+from app.runs.checks import MAX_SPEED, VOICE_WPS
 from app.runs.packet import context_idle
+from app.shared.config import get_settings
 
 # Narration is slowed at most this far (picture at 0.85x) before the last piece holds a frame.
 MIN_SPEED = 0.85
@@ -47,16 +61,26 @@ class Unit:
     """Picture pieces and the one sound that plays with them, for exactly ``seconds``.
 
     ``source``: the recording's own audio over the same span (one piece, same speed).
-    ``clip``: the narration clip of ``block_id``. ``silence``: nothing spoken.
+    ``clip``: the narration clip of ``block_id``, or of its line ``line`` when set, starting
+    ``audio_offset`` seconds into the unit. ``silence``: nothing spoken.
     """
 
     pieces: list[Piece]
     audio: AudioSource
     block_id: str | None = None
+    line: int | None = None  # anchored narration: the block's line this unit speaks
+    audio_offset: float = 0.0  # silence before the clip starts (a line's lead-in)
 
     @property
     def seconds(self) -> float:
         return sum(piece.seconds for piece in self.pieces)
+
+    @property
+    def audio_key(self) -> str | None:
+        """The clip this unit plays: the block's, or ``block_id#line`` for a line."""
+        if self.block_id is None or self.line is None:
+            return self.block_id
+        return f"{self.block_id}#{self.line}"
 
 
 def original_units(entries: Sequence[EDLEntry], drops: Sequence[Drop], fps: float) -> list[Unit]:
@@ -81,11 +105,14 @@ def narrated_units(
     *,
     bounds: Mapping[str, Span],
     drops: Sequence[Drop],
+    lines: Mapping[str, Sequence[Line]] | None = None,
 ) -> list[Unit]:
     """One unit per narrated block (its clip over its fitted entries); silence under the rest.
 
     ``bounds`` (segment id -> source span) and ``drops`` say where a short picture may grow: only
     inside its own segment, never into another entry (kept or cut), a drop, or an idle segment.
+    ``lines`` (``voiced_lines``): blocks placed one unit per line, with each line's clip seconds in
+    ``clip_seconds`` under ``block_id#k``. A block whose lines cannot be placed plays its one clip.
     """
     by_seg = {ctx.seg_id: ctx for ctx in contexts}
     claimed = [entry.src for entry in entries] + [drop.span for drop in drops]
@@ -99,6 +126,13 @@ def narrated_units(
         while index < len(kept) and block_id is not None and kept[index].block_id == block_id:
             group.append(kept[index])
             index += 1
+        if block_id is not None and lines and block_id in lines:
+            placed = _placed(
+                block_id, lines[block_id], group, entries, contexts, clip_seconds, fps, bounds, drops
+            )
+            if placed is not None:
+                units.extend(placed)
+                continue
         clip = clip_seconds.get(block_id) if block_id is not None else None
         if clip is None or clip <= 0:
             units.append(Unit(pieces=_pieces(group, fps), audio="silence"))
@@ -106,6 +140,106 @@ def narrated_units(
         fitted = _fit_group(group, by_seg, clip, bounds, claimed)
         units.append(Unit(pieces=_pieces(fitted, fps), audio="clip", block_id=block_id))
     return units
+
+
+def _placed(
+    block_id: str,
+    lines: Sequence[Line],
+    group: Sequence[EDLEntry],
+    entries: Sequence[EDLEntry],
+    contexts: Sequence[SegContext],
+    clip_seconds: Mapping[str, float],
+    fps: float,
+    bounds: Mapping[str, Span],
+    drops: Sequence[Drop],
+) -> list[Unit] | None:
+    """The block's per-line units, or None when its lines cannot be placed on this picture."""
+    from app.runs.anchoring import line_key, place_block  # anchoring imports this module
+
+    seconds = [clip_seconds.get(line_key(block_id, k)) for k in range(len(lines))]
+    if any(s is None or s <= 0 for s in seconds):
+        return None
+    try:
+        placed = place_block(
+            lines,
+            [float(s) for s in seconds if s is not None],
+            block_id,
+            group,
+            contexts,
+            fps,
+            all_entries=entries,
+            bounds=bounds,
+            drops=drops,
+        )
+    except ValueError:
+        return None
+    return placed.units
+
+
+def voiced_lines(
+    script: Script, entries: Sequence[EDLEntry], *, anchored: bool | None = None
+) -> dict[str, list[Line]]:
+    """The blocks that speak one clip per line: anchored narration on, the block has lines, its kept
+    picture is one run of entries (a block split by another block's picture keeps one clip), and
+    its lines still place on that picture (a hand edit that cut a moment's picture keeps one clip).
+
+    The single source for which clips a version needs: a block not listed here needs its own clip.
+    """
+    if anchored is None:
+        anchored = get_settings().anchored_narration
+    if not anchored:
+        return {}
+    from app.runs.anchoring import placeable  # anchoring imports this module
+
+    runs: dict[str, int] = {}
+    previous: str | None = None
+    for entry in sorted(entries, key=lambda e: e.src[0]):
+        if entry.action == "cut":
+            continue
+        if entry.block_id is not None and entry.block_id != previous:
+            runs[entry.block_id] = runs.get(entry.block_id, 0) + 1
+        previous = entry.block_id
+    return {
+        block.block_id: list(block.lines)
+        for block in script.blocks
+        if block.lines
+        and runs.get(block.block_id) == 1
+        and placeable(block.lines, [e for e in entries if e.block_id == block.block_id and e.action != "cut"])
+    }
+
+
+def clip_estimates(
+    script: Script, lines: Mapping[str, Sequence[Line]], wps: float = VOICE_WPS
+) -> dict[str, float]:
+    """Seconds for clips not measured yet: each block's estimate, and each voiced line's words at ``wps``."""
+    from app.runs.anchoring import estimate_s, line_key
+
+    out = {block.block_id: block.est_dur for block in script.blocks}
+    for block_id, block_lines in lines.items():
+        for k, line in enumerate(block_lines):
+            out[line_key(block_id, k)] = estimate_s(line.text, wps)
+    return out
+
+
+def narrate(
+    script: Script,
+    entries: Sequence[EDLEntry],
+    contexts: Sequence[SegContext],
+    clip_seconds: Mapping[str, float] | None,
+    fps: float,
+    *,
+    bounds: Mapping[str, Span],
+    drops: Sequence[Drop],
+) -> tuple[dict[str, float], list[Unit]]:
+    """The AI-voice units for a script: measured clips where they exist, estimates for the rest.
+
+    Every reader of AI-voice timing goes through here (render, preview, checks, script lines), so
+    they all see the same units. Returns the clip seconds used, by clip key, and the units.
+    """
+    lines = voiced_lines(script, entries)
+    clips = clip_estimates(script, lines) | dict(clip_seconds or {})
+    units = narrated_units(entries, contexts, clips, fps, bounds=bounds, drops=drops, lines=lines)
+    return clips, units
 
 
 def _fit_group(
@@ -239,9 +373,14 @@ def plan_render(
     entries = proposal.edit_plan.entries
     if voice == "ai":
         # measured clip lengths where they exist, the script's estimate for clips still to come
-        clips = {block.block_id: block.est_dur for block in proposal.script.blocks} | dict(clip_seconds or {})
         bounds = {seg.seg_id: (seg.start, seg.end) for seg in segments}
-        return narrated_units(
-            entries, proposal.seg_contexts, clips, fps, bounds=bounds, drops=proposal.transcript_ctx.drops
-        )
+        return narrate(
+            proposal.script,
+            entries,
+            proposal.seg_contexts,
+            clip_seconds,
+            fps,
+            bounds=bounds,
+            drops=proposal.transcript_ctx.drops,
+        )[1]
     return original_units(entries, proposal.transcript_ctx.drops, fps)

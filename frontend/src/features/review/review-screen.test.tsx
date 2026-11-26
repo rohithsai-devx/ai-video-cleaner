@@ -84,6 +84,7 @@ describe("review voice updates", () => {
         {
           pieces: [{ src: [0, 10], speed: 1, freeze_s: 0 }],
           audio: "clip",
+          audio_offset: 0,
           block_id: "b1",
           seconds: 10,
         },

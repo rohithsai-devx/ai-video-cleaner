@@ -11,7 +11,7 @@ import httpx
 import pytest
 from psycopg.types.json import Jsonb
 
-from app.contracts.pipeline import Issue, Proposal
+from app.contracts.pipeline import Issue, Proposal, Script
 from app.pipeline import stages, worker
 from app.pipeline.engines import AgentOutput
 from app.pipeline.relay import Task
@@ -255,6 +255,8 @@ async def test_preview_units_follow_plan_render_and_missing_clips_are_null(
             "audio": unit.audio,
             "block_id": unit.block_id,
             "seconds": unit.seconds,
+            "clip_key": unit.audio_key if unit.audio == "clip" else None,
+            "audio_offset": unit.audio_offset,
         }
         for unit in plan_render(proposal, voice="ai", fps=30.0, segments=[])
     ]
@@ -328,7 +330,8 @@ async def test_undo_restores_the_base_version_as_a_new_version(
     assert r.status_code == 200, r.text
     restored = r.json()["proposal"]
     assert restored["version"] == 3 and restored["source"] == "user"
-    assert restored["script"] == FIXTURE["script"] and restored["edit_plan"] == FIXTURE["edit_plan"]
+    assert Script.model_validate(restored["script"]) == Script.model_validate(FIXTURE["script"])
+    assert restored["edit_plan"] == FIXTURE["edit_plan"]
 
 
 async def test_a_retried_fix_after_a_failure_gets_its_own_task(

@@ -24,6 +24,8 @@ from app.runs import checks as code_checks
 from app.runs.packet import Scene, packet_for, render_scenes
 
 REVIEWER_CHECK = code_checks.REVIEWER_CHECK
+# A settled draft goes to the line writer (anchored AI narration; a no-op otherwise), then spot_writer.
+FINISH = "line_writer"
 _TURN_NODES = ("script_writer", "video_editor")
 EDITOR_TURNS = 2  # turns the writer must leave for the editor
 STUCK_GAIN = 0.1  # a reviewed turn that raises the best p_yes by no more than this made no progress
@@ -261,7 +263,7 @@ def _accept(
     if state.stage == "script":
         return _edit_after_script(state, {"checks": _with_advice(results, log, state), "attempts_log": log})
     return Command(
-        goto="spot_writer",
+        goto=FINISH,
         update={"stage": "done", "checks": _with_advice(results, log, state), "attempts_log": log},
     )
 
@@ -278,7 +280,7 @@ def _ship_stuck(
     if node == "script_writer":
         return _edit_after_script(state, update)  # a stuck script stage moves on to the editor
     update["stage"] = "done"
-    return Command(goto="spot_writer", update=update)
+    return Command(goto=FINISH, update=update)
 
 
 def _spoken_line_changed(script: Script | None, rounds: list[Attempt]) -> bool:
@@ -402,7 +404,7 @@ def _redo(
                 update={"drops": [drop for drop in chosen_ctx.drops if drop.kind in allowed]}
             )
         if state.stage == "edit":
-            return Command(goto="spot_writer", update=update)
+            return Command(goto=FINISH, update=update)
         if state.script is not None:
             update["stage"] = "edit"
             return Command(goto="video_editor", update=update)
@@ -415,7 +417,7 @@ def _redo(
         state.stage == "script" or state.edit_plan is None or shipped.script != state.script
     ):
         return _edit_after_script(state, update)
-    return Command(goto="spot_writer", update=update)
+    return Command(goto=FINISH, update=update)
 
 
 def _ship(
