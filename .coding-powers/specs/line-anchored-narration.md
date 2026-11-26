@@ -226,3 +226,29 @@ This is specced here so the shape is agreed. **Do not start it in the Phase A se
 - **Backend:** `cd backend && uv run pyright app && uv run ruff check app ../evals && uv run pytest -q tests ../evals/tests`. Stop the local dev worker and API first; they share the DB with the tests.
 - **Evals typing:** `cd evals && uv run --project ../backend pyright anchor_trial.py`.
 - **Frontend** (Phase B only): `cd frontend && npm run check`.
+
+## Phase B go (owner, 2026-11-26) and amendments from Phase A
+
+The owner chose to go ahead with Phase B even though Phase A missed one bar condition: Excel `mean_miss` was 2.66 s against the 1.5 s bar. See `evals/renders/_anchor/2026-11-26/report.md`.
+
+Amendments to Phase B:
+
+- **B0. A switch.**
+  - Add the setting `anchored_narration: bool = True` in `app/shared/config.py`.
+  - When it is false, AI voice runs exactly today's path. That means no events, no lines, one clip per block, and `narrated_units` unchanged.
+  - Test both values.
+- **B4 voice.** Trim each line clip's trailing silence to 0.15 s before its length is measured, as the trial did. Phase A found that the TTS adds 0.5–1.3 s of silence to every clip.
+- **B3 writer.**
+  - Word budgets run to the next moment the writer *uses*, not the next one offered (Phase A deviation 2).
+  - **Keep content:** the lines must keep the facts and key terms of the block's current text. They must not shrink to captions ("Correct!").
+  - Add a soft finding, `content_kept`: the share of the previous text's key terms and named on-screen things that the lines still say, flagged below 0.9.
+- **B3 naming.** For a segment-start candidate, the "before" frame is the last *kept* frame of the previous kept entry, not the previous source sample. Phase A found that segment starts were almost always named "no change".
+- **Carry over Phase A's deviations 3–7:**
+  - `line_on_time` also fails a stretch that holds more than 1 s;
+  - an intro with no picture before its moment is rejected;
+  - picture before the first used moment, with no intro, plays silent;
+  - a speed-up is capped by the segment's own `max_speed`;
+  - a block with no narratable moment keeps today's unit and clip.
+- **B6.**
+  - Rerun the Phase A trial videos through the real pipeline path, not the trial script, and report the sync metric next to Phase A's anchored numbers.
+  - The 24-case eval stays on hold.
