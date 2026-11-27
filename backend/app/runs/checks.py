@@ -583,7 +583,8 @@ def edl_covers_script(
 ) -> CheckResult:
     """Every block keeps picture the fitter can play.
 
-    AI voice uses that fitted picture: speed reset to 1, a cuttable span trimmed, a shortfall held.
+    AI voice uses that fitted picture: the editor's speed kept (capped), a cuttable span trimmed
+    at either end, a shortfall held.
     It fails when a block has no picture, or a must-keep span would be cut. The original voice only
     needs some kept picture, because picture and sound are cut together.
     """
@@ -867,10 +868,18 @@ def script_timing(
         ]
         if not picture or clip <= 0:
             continue
-        most = _picture_range(picture, seg_contexts, bounds=bounds, drops=drops)[1]
-        # The editor may leave out any scene with no must_keep moment, so only those count as kept.
-        kept = [e for e in picture if (ctx := contexts.get(e.seg_id)) is not None and ctx.must_keep]
-        least = _picture_range(kept, seg_contexts, bounds=bounds, drops=drops)[0] if kept else 0.0
+        from app.runs.timeline import picture_range  # timeline imports this module
+
+        bid = block.block_id
+        most = picture_range(bid, picture, seg_contexts, bounds=bounds, drops=drops)[1]
+        # The editor may leave out any scene with no must_keep moment, so only those count as kept,
+        # and may speed any of them up to its cap: the least picture is at the fastest allowed speed.
+        kept = [
+            e.model_copy(update={"speed": MAX_SPEED})
+            for e in picture
+            if (ctx := contexts.get(e.seg_id)) is not None and ctx.must_keep
+        ]
+        least = picture_range(bid, kept, seg_contexts, bounds=bounds, drops=drops)[0] if kept else 0.0
         rate = _rate(block, measured, voice_wps)
         said = f"{'Measured' if measured is not None else 'About'} {_s(clip)} s"
         if clip > most + MAX_HOLD_S + 1e-9:
@@ -902,50 +911,6 @@ def _rate(block: ScriptBlock | None, measured: float | None, voice_wps: float) -
     if measured is not None and measured > 0 and words:
         return words / measured
     return voice_wps
-
-
-def _picture_range(
-    entries: Sequence[EDLEntry],
-    contexts: Sequence[SegContext],
-    *,
-    bounds: Mapping[str, Span],
-    drops: Sequence[Drop],
-) -> tuple[float, float]:
-    """LANE-A STUB: replace at merge with ``app.runs.timeline.picture_range`` (Lane R, spec R1),
-    which has this signature and meaning.
-
-    Seconds of picture a block's kept ``entries`` can play: (least, most). Least is after every
-    allowed trim (a cuttable span down to its ``min_dur`` and its must_keep moments, from either
-    end) at the fastest allowed speed; most is each span grown into unclaimed source of its own
-    non-idle segment, slowed to MIN_SPEED.
-    """
-    from app.runs.packet import context_idle
-    from app.runs.timeline import MIN_SPEED  # timeline imports this module
-
-    by_seg = {ctx.seg_id: ctx for ctx in contexts}
-    claimed = [entry.src for entry in entries] + [drop.span for drop in drops]
-    least = most = 0.0
-    for entry in entries:
-        if entry.action == "cut":
-            continue
-        start, end = entry.src
-        span = end - start
-        ctx = by_seg.get(entry.seg_id)
-        keep, speed = span, 1.0
-        if ctx is not None:
-            if ctx.cuttable:
-                musts = [(max(a, start), min(b, end)) for a, b in ctx.must_keep if a < end and b > start]
-                held = max(b for _, b in musts) - min(a for a, _ in musts) if musts else 0.0
-                keep = min(span, max(ctx.min_dur, held))
-            speed = max(1.0, min(ctx.max_speed, MAX_SPEED))
-        least += keep / speed
-        bound = bounds.get(entry.seg_id)
-        if ctx is not None and bound is not None and not context_idle(ctx):
-            others = [other for other in claimed if other != entry.src]
-            end = min([bound[1]] + [a for a, _ in others if a >= end - 1e-9])
-            start = max([bound[0]] + [b for _, b in others if b <= start + 1e-9])
-        most += max(end - start, span) / MIN_SPEED
-    return least, most
 
 
 def _segments_under(unit: "Unit", segments: Sequence[Segment]) -> list[str]:
