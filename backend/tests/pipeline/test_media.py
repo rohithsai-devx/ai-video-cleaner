@@ -1130,8 +1130,8 @@ async def test_ai_voice_muxes_the_spoken_clip(
 def test_clip_key_hashes_the_resolved_voice_and_the_line() -> None:
     storage = _Mem()
     key = media.clip_uri(storage, _RUN.id, "coral", "alpha")
-    digest = hashlib.sha256(b"coral\nalpha").hexdigest()
-    assert key == f"gs://b/runs/{_RUN.id}/voice/{digest}.wav"
+    digest = hashlib.sha256(b"coral\nblock\nalpha").hexdigest()
+    assert key == f"gs://b/runs/{_RUN.id}/voice/block-{digest}.wav"
     assert media.clip_uri(storage, _RUN.id, "sage", "alpha") != key
 
 

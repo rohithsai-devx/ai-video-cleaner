@@ -5,8 +5,8 @@ keyed by the resolved provider voice and the line, so a block whose text did not
 The wav is written first and a JSON sidecar with the measured duration last; the sidecar marks it done.
 
 Anchored narration (``timeline.voiced_lines``) speaks one clip per line instead of one per block. A
-line clip has its own key space (its trailing pause is trimmed, so it is not the block's clip even
-when the texts match) and is found under the clip key ``block_id#k``.
+line clip has its own key space (apart from the block's clip even when the texts match; both are
+stored with their trailing pause trimmed) and is found under the clip key ``block_id#k``.
 """
 
 import asyncio
@@ -35,11 +35,20 @@ def resolve_voice(voice_id: str | None) -> str:
     return voice_id or get_settings().openai_speech_voice
 
 
+def speakable(text: str) -> bool:
+    """Whether a text has anything to voice. Empty or blank text is never sent to TTS."""
+    return bool(text.strip())
+
+
 def clip_uri(storage: GcsStorage, run_id: UUID, voice_id: str, text: str) -> str:
-    """Content-addressed clip key: the resolved provider voice and the line, so equal lines share a clip."""
-    digest = hashlib.sha256(f"{voice_id}\n{text}".encode()).hexdigest()
+    """Content-addressed key of a block's clip (tail-trimmed): the resolved provider voice and the text.
+
+    Block clips are trimmed since 2026-11; untrimmed ones (``voice/<sha of voice, text>.wav``) live
+    under the old key and are never reused, so an older run's preview speaks each block once more.
+    """
+    digest = hashlib.sha256(f"{voice_id}\nblock\n{text}".encode()).hexdigest()
     folder = storage.mezz_uri(run_id).removesuffix("pre/mezz.mp4")
-    return f"{folder}voice/{digest}.wav"
+    return f"{folder}voice/block-{digest}.wav"
 
 
 def line_clip_uri(storage: GcsStorage, run_id: UUID, voice_id: str, text: str) -> str:
@@ -65,6 +74,8 @@ def clip_targets(
 ) -> list[ClipTarget]:
     """Every clip this version plays: each voiced block's lines, every other block's own clip.
 
+    A block with empty text has no clip: the timeline plays its picture under silence.
+
     ``blocks`` also asks for these blocks' own clips (render's fallback for lines it could not place).
     """
     voiced = voiced_lines(proposal.script, proposal.edit_plan.entries)
@@ -76,7 +87,7 @@ def clip_targets(
             for k, line in enumerate(lines):
                 uri = line_clip_uri(storage, run_id, voice_id, line.text)
                 out.append(ClipTarget(f"{block.block_id}#{k}", block.block_id, line.text, uri, True))
-        if not lines or block.block_id in extra:
+        if (not lines or block.block_id in extra) and speakable(block.text):
             uri = clip_uri(storage, run_id, voice_id, block.text)
             out.append(ClipTarget(block.block_id, block.block_id, block.text, uri, False))
     return out

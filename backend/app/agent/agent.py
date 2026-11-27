@@ -50,7 +50,7 @@ from app.contracts.pipeline import (
     TranscriptContext,
     Word,
 )
-from app.providers.errors import NodeRetriesExhausted, ProviderError
+from app.providers.errors import NodeRetriesExhausted, ProviderError, TransportError
 from app.runs.checks import VOICE_WPS
 
 _CHECKPOINT_TYPES = (
@@ -82,7 +82,13 @@ _CHECKPOINT_TYPES = (
 
 
 def _retryable(exc: Exception) -> bool:
-    return isinstance(exc, ProviderError) and exc.retryable and not isinstance(exc, NodeRetriesExhausted)
+    """Errors worth an instant node rerun. A TransportError reaching here was already waited out
+    with backoff (``retry.retry_transport``); rerunning at once would only hit the same outage."""
+    return (
+        isinstance(exc, ProviderError)
+        and exc.retryable
+        and not isinstance(exc, (NodeRetriesExhausted, TransportError))
+    )
 
 
 _RETRY = RetryPolicy(

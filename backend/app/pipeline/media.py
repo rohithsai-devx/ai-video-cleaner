@@ -24,7 +24,8 @@ from uuid import UUID
 from app.contracts.enums import VoiceMode
 from app.contracts.pipeline import Keyframe, PreprocessResult, Proposal, Segment, Word
 from app.pipeline.segment import segment
-from app.providers.errors import ProviderError
+from app.providers.errors import ProviderError, TransportError
+from app.providers.retry import retry_transport
 from app.runs.lifecycle import RunRef
 from app.runs.timeline import Unit, plan_render
 from app.runs.voice_clips import (
@@ -36,6 +37,7 @@ from app.runs.voice_clips import (
     read_clip,
     resolve_voice,
     sidecar,
+    speakable,
 )
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.storage import GcsStorage
@@ -245,7 +247,9 @@ async def preprocess(
             compressed = work / "audio.mp3"
             await _ffmpeg("-i", str(wav), "-b:a", "24k", str(compressed))
             # Zero words means no speech; the agent then writes the script from the video alone.
-            words = await asyncio.to_thread(transcribe, compressed)
+            words = await asyncio.to_thread(
+                retry_transport, lambda: transcribe(compressed), what="transcription"
+            )
         peaks_uri = storage.peaks_uri(run.id)
         peaks = waveform_peaks(wav)
         samples = await sample_frames(mezz, work / "frames")
@@ -327,6 +331,17 @@ async def frame_changes(frames: Path, count: int, width: int, height: int) -> li
     return [round(change, 6) for change in changes]
 
 
+def silent_wav(rate: int = 24000) -> bytes:
+    """A mono 16-bit wav with no samples: the clip of a block that has nothing to say."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(b"")
+    return out.getvalue()
+
+
 def wav_seconds(audio: bytes) -> float:
     """A wav's length from the payload it carries (a streamed header's sizes can be placeholders)."""
     with wave.open(io.BytesIO(audio)) as wf:
@@ -338,7 +353,7 @@ def wav_seconds(audio: bytes) -> float:
 
 
 def trim_tail(audio: bytes) -> tuple[bytes, float]:
-    """A line clip without the pause after its last word beyond ``TAIL_S``, and its length.
+    """A clip (a block's or a line's) without the pause after its last word beyond ``TAIL_S``, and its length.
 
     Falls back to the clip as spoken when ffmpeg cannot read it or trims it to nothing.
     """
@@ -366,7 +381,7 @@ def trim_tail(audio: bytes) -> tuple[bytes, float]:
     )
     original = wav_seconds(audio)
     if done.returncode != 0 or not done.stdout:
-        log.warning("could not trim a line clip: %s", done.stderr.decode(errors="replace")[-500:])
+        log.warning("could not trim a voice clip: %s", done.stderr.decode(errors="replace")[-500:])
         return audio, original
     try:
         seconds = wav_seconds(done.stdout)
@@ -398,32 +413,48 @@ def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
 def speak_block(
     storage: GcsStorage, run_id: UUID, voice_id: str | None, speaker: Speaker, text: str
 ) -> float:
-    """Store one AI line and return its measured seconds. A sidecar already there is the same clip.
+    """Store one block's clip, its trailing pause trimmed, and return its measured seconds. A sidecar
+    already there is the same clip.
 
     The wav is written first and the duration sidecar last, the same order as ``ensure_clips``.
     """
-    voice = resolve_voice(voice_id)
-    uri = clip_uri(storage, run_id, voice, text)
-    side = sidecar(uri)
-    if storage.exists_sync(side):
-        return float(json.loads(storage.download_bytes(side))["duration_s"])
-    wav, duration = speaker(text)
-    storage.put_bytes(uri, wav, "audio/wav")
-    storage.put_bytes(side, json.dumps({"duration_s": duration}).encode(), "application/json")
-    return duration
+    return _store_spoken(storage, clip_uri(storage, run_id, resolve_voice(voice_id), text), speaker, text)
 
 
 def speak_line(storage: GcsStorage, run_id: UUID, voice_id: str | None, speaker: Speaker, text: str) -> float:
     """Store one anchored line's clip, its trailing pause trimmed, and return its measured seconds."""
-    uri = line_clip_uri(storage, run_id, resolve_voice(voice_id), text)
+    return _store_spoken(
+        storage, line_clip_uri(storage, run_id, resolve_voice(voice_id), text), speaker, text
+    )
+
+
+def _store_spoken(storage: GcsStorage, uri: str, speaker: Speaker, text: str) -> float:
+    """The clip at ``uri``, spoken and tail-trimmed when it is not stored yet; its measured seconds.
+
+    Empty text is never sent to TTS (a 400 there killed a run): it measures 0 s, which the
+    timeline plays as silence. Transport errors are waited out (``retry_transport``).
+    """
+    if not speakable(text):
+        return 0.0
     side = sidecar(uri)
     if storage.exists_sync(side):
         return float(json.loads(storage.download_bytes(side))["duration_s"])
-    wav, _ = speaker(text)
-    wav, duration = trim_tail(wav)
+    wav, duration = trimmed(*retry_transport(lambda: speaker(text), what="speech"))
     storage.put_bytes(uri, wav, "audio/wav")
     storage.put_bytes(side, json.dumps({"duration_s": duration}).encode(), "application/json")
     return duration
+
+
+def trimmed(wav: bytes, spoken_s: float) -> tuple[bytes, float]:
+    """A spoken clip as stored: its trailing pause trimmed (``trim_tail``), for blocks and lines alike.
+
+    A payload that is not a readable wav is kept as spoken, with the speaker's measured seconds.
+    """
+    try:
+        wav_seconds(wav)
+    except (wave.Error, ValueError, EOFError):
+        return wav, spoken_s
+    return trim_tail(wav)
 
 
 async def ensure_clips(
@@ -439,8 +470,9 @@ async def ensure_clips(
     """Synthesize only the clips that are missing. Wav first, then the sidecar that marks it done.
 
     Keyed by clip key (``voice_clips.clip_targets``): a block's own clip, or ``block_id#k`` for each
-    line of an anchored block (its trailing pause trimmed first). ``blocks`` also asks for these
-    blocks' own clips. ``record_failures`` (the review voice task): a clip whose speech still fails
+    line of an anchored block; every clip's trailing pause is trimmed first (``trimmed``), as in
+    ``speak_block`` and ``speak_line``. A block with empty text has no target. ``blocks`` also asks
+    for these blocks' own clips. ``record_failures`` (the review voice task): a clip whose speech still fails
     after its three tries gets a failure marker next to its key and the next clip goes on; preview
     lists its block in ``failed_blocks``. Render leaves it off, so a missing clip fails the render.
     """
@@ -459,8 +491,7 @@ async def ensure_clips(
                 failed.append(exc)
                 await _mark_failed(storage, uri, exc)
                 continue
-            if target.line:
-                wav, duration = await asyncio.to_thread(trim_tail, wav)
+            wav, duration = await asyncio.to_thread(trimmed, wav, duration)
             await storage.put(uri, wav, "audio/wav")
             await storage.put(sidecar(uri), json.dumps({"duration_s": duration}).encode(), "application/json")
             ref = ClipRef(uri=uri, duration_s=duration)
@@ -545,12 +576,18 @@ def _seconds(clips: Mapping[str, ClipRef]) -> dict[str, float]:
 
 
 async def _speak(speaker: Speaker, text: str) -> tuple[bytes, float]:
+    """One clip from TTS. Transport errors are waited out (``retry_transport``), then raised; other
+    retryable errors get three tries with a short backoff. Empty text is never sent: it is silence."""
+    if not speakable(text):
+        return silent_wav(), 0.0
     error: ProviderError | None = None
     for attempt in range(_SPEAK_ATTEMPTS):
         if attempt:
             await asyncio.sleep(_SPEAK_BACKOFF_S * 2 ** (attempt - 1))
         try:
-            return await asyncio.to_thread(speaker, text)
+            return await asyncio.to_thread(retry_transport, lambda: speaker(text), what="speech")
+        except TransportError:
+            raise
         except ProviderError as exc:
             if not exc.retryable:
                 raise

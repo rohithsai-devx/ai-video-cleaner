@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from langgraph.runtime import Runtime
@@ -21,7 +22,8 @@ from app.contracts.pipeline import (
     TranscriptContext,
 )
 from app.providers.bundle import Call
-from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError
+from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError, TransportError
+from app.providers.retry import retry_transport
 from app.runs.checks import SOFT_CHECKS, matching_clips, plays
 from app.runs.packet import packet_for
 
@@ -345,15 +347,18 @@ def repair_feedback(error: InvalidResponse, schema: str) -> str:
 
 
 def call_with_repair[T](node: str, operation: Callable[[InvalidResponse | None], T], max_attempts: int) -> T:
+    """Up to ``max_attempts`` calls; an ``InvalidResponse`` goes back to the model at once as repair
+    feedback. Transport errors are waited out with backoff inside each attempt (``retry_transport``);
+    one that outlasts that budget ends the node, since another attempt would only wait again."""
     repair = None
     for attempt in range(max_attempts):
         try:
-            return operation(repair)
+            return retry_transport(partial(operation, repair), what=node)
         except ProviderError as exc:
             if not exc.retryable:
                 raise
-            if attempt == max_attempts - 1:
-                raise NodeRetriesExhausted(node, max_attempts, exc) from exc
+            if isinstance(exc, TransportError) or attempt == max_attempts - 1:
+                raise NodeRetriesExhausted(node, attempt + 1, exc) from exc
             if isinstance(exc, InvalidResponse):
                 repair = exc
     raise ValueError("max_attempts must be positive")
@@ -393,6 +398,20 @@ class TranscriptPatch(BaseModel):
 def merge_script(draft: BaseModel, patch: BaseModel) -> BaseModel:
     assert isinstance(draft, Script) and isinstance(patch, ScriptPatch)
     changes = {block.block_id: block.text for block in patch.blocks}
+    before = {block.block_id: block.text for block in draft.blocks}
+    blanked = [
+        block_id
+        for block_id, text in changes.items()
+        if not text.strip() and before.get(block_id, "").strip()
+    ]
+    if blanked:
+        # An emptied block has nothing to voice (premiere-720 died on TTS 400 empty_string); the
+        # repair loop hands this back to the writer instead.
+        raise InvalidResponse(
+            f"Blocks {', '.join(blanked)} were given empty text. Every block you change needs "
+            "narration; to say less, shorten the text instead of emptying it.",
+            patch.model_dump_json(),
+        )
     blocks = []
     for block in draft.blocks:
         text = changes.get(block.block_id)
