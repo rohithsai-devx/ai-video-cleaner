@@ -6,10 +6,13 @@ spans go. Code only applies those decisions to both tracks the same way:
 
 - Original voice: every kept source span is cut from the picture *and* the audio at the same
   times, so voice and picture stay in sync by construction. Drops come out of both tracks.
-- AI voice: each script block's narration clip plays over that block's kept entries. The picture
-  is trimmed (never below ``min_dur`` or past a ``must_keep`` span), extended into source of its
-  own segments that nothing else claims, slowed, and only then holds its last frame; the clip is
-  padded with silence when the picture is longer. Every block starts with its own picture.
+- AI voice: each script block's narration clip plays over that block's kept entries, at the
+  editor's speed (capped by the segment's ``max_speed`` and ``MAX_SPEED``). The picture is trimmed
+  at its end, then its start (never below ``min_dur`` played seconds or past a ``must_keep``
+  span), extended into source of its own segments that nothing else claims, slowed, and only then
+  holds its last frame; the clip is padded with silence when the picture is longer. Every block
+  starts with its own picture. ``picture_range`` gives the shortest and longest a block's
+  picture can play.
 - Anchored AI voice (``anchored_narration``): a block with lines plays one clip per line, each
   starting just after the moment it describes (``anchoring.place_block``). A block whose lines
   cannot be placed falls back to its one clip, as above.
@@ -17,6 +20,7 @@ spans go. Code only applies those decisions to both tracks the same way:
 Cut points snap to the mezzanine's frame grid so the audio is cut where a frame starts.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -214,7 +218,8 @@ def clip_estimates(
     """Seconds for clips not measured yet: each block's estimate, and each voiced line's words at ``wps``."""
     from app.runs.anchoring import estimate_s, line_key
 
-    out = {block.block_id: block.est_dur for block in script.blocks}
+    # A block with nothing to say has no clip (``voice_clips.speakable``): its picture plays silent.
+    out = {block.block_id: block.est_dur if block.text.strip() else 0.0 for block in script.blocks}
     for block_id, block_lines in lines.items():
         for k, line in enumerate(block_lines):
             out[line_key(block_id, k)] = estimate_s(line.text, wps)
@@ -242,6 +247,37 @@ def narrate(
     return clips, units
 
 
+def picture_range(
+    block_id: str,
+    entries: Sequence[EDLEntry],
+    contexts: Sequence[SegContext],
+    *,
+    bounds: Mapping[str, Span],
+    drops: Sequence[Drop],
+) -> tuple[float, float]:
+    """The played seconds a block's picture can span, as ``(min_s, max_s)``, before a frame holds.
+
+    ``min_s``: each kept entry of the block trimmed as far as ``_fit`` may (never below
+    ``min_dur`` or past a ``must_keep``) at its capped speed. ``max_s``: the untrimmed entries
+    grown into all the unclaimed source ``_extend`` may use, played at ``MIN_SPEED``. A clip
+    between the two plays without a held frame or trailing silence. The block's kept entries are
+    taken as one group (a block split by another block's picture fits each run on its own).
+    """
+    by_seg = {ctx.seg_id: ctx for ctx in contexts}
+    group = [
+        e for e in sorted(entries, key=lambda e: e.src[0]) if e.action != "cut" and e.block_id == block_id
+    ]
+    if not group:
+        return 0.0, 0.0
+    shortest = [_fit(entry, by_seg.get(entry.seg_id), 0.0) for entry in group]
+    min_s = sum(timeline_duration(e.src, e.speed) for e in shortest)
+    claimed = [entry.src for entry in entries] + [drop.span for drop in drops]
+    whole = [_fit(entry, by_seg.get(entry.seg_id), math.inf) for entry in group]
+    grown = _extend(group, whole, by_seg, math.inf, bounds, claimed)
+    max_s = sum(e.src[1] - e.src[0] for e in grown) / MIN_SPEED
+    return min_s, max_s
+
+
 def _fit_group(
     group: list[EDLEntry],
     by_seg: Mapping[str, SegContext],
@@ -250,21 +286,23 @@ def _fit_group(
     claimed: Sequence[Span] = (),
 ) -> list[EDLEntry]:
     """Share the clip's length across the block's entries by span, then fit each to its share."""
-    total = sum(entry.src[1] - entry.src[0] for entry in group)
+    played = [(e.src[1] - e.src[0]) / fit_speed(e, by_seg.get(e.seg_id)) for e in group]
+    total = sum(played)
     if total <= 0:
         return group
+    # each entry's share of the clip by the seconds it plays at its speed
     fitted = [
-        _fit(entry, by_seg.get(entry.seg_id), clip * (entry.src[1] - entry.src[0]) / total) for entry in group
+        _fit(entry, by_seg.get(entry.seg_id), clip * p / total)
+        for entry, p in zip(group, played, strict=True)
     ]
     if bounds:
         fitted = _extend(group, fitted, by_seg, clip, bounds, claimed)
-    # Narration is never sped up or cut: if the picture still runs short, slow every piece evenly
-    # down to MIN_SPEED, then hold the last frame for whatever slowing cannot cover.
+    # Narration is never sped up or cut: if the picture still runs short, slow the pieces evenly
+    # (from the editor's speeds) down to MIN_SPEED, then hold the last frame for the rest.
     picture = sum(timeline_duration(e.src, e.speed, e.freeze_s) for e in fitted)
     if 0 < picture < clip:
-        speed = max(picture / clip, MIN_SPEED)
-        fitted = [e.model_copy(update={"speed": speed}) for e in fitted]
-        shortfall = clip - picture / speed
+        fitted = _slow(fitted, clip)
+        shortfall = clip - sum(timeline_duration(e.src, e.speed, e.freeze_s) for e in fitted)
         if shortfall > 1e-9:
             last = fitted[-1]
             fitted[-1] = last.model_copy(update={"freeze_s": last.freeze_s + shortfall})
@@ -272,6 +310,31 @@ def _fit_group(
         last = fitted[-1]
         fitted[-1] = last.model_copy(update={"freeze_s": last.freeze_s + clip})
     return fitted
+
+
+def _slow(fitted: list[EDLEntry], clip: float) -> list[EDLEntry]:
+    """Scale every speed by one factor so the picture plays ``clip`` seconds, none below MIN_SPEED.
+
+    A piece that would fall below MIN_SPEED stays at it and the others slow further; once every
+    piece is at MIN_SPEED the picture is as long as it gets and the caller holds a frame.
+    """
+    lengths = [e.src[1] - e.src[0] for e in fitted]
+    floored: set[int] = set()
+    factor = 1.0
+    while True:
+        fixed = sum(lengths[i] / MIN_SPEED for i in floored)
+        free = sum(
+            n / e.speed for i, (n, e) in enumerate(zip(lengths, fitted, strict=True)) if i not in floored
+        )
+        if free <= 1e-12 or clip - fixed <= 1e-12:
+            break
+        factor = min(1.0, free / (clip - fixed))
+        low = {i for i, e in enumerate(fitted) if i not in floored and e.speed * factor < MIN_SPEED - 1e-12}
+        if not low:
+            break
+        floored |= low
+    speeds = [MIN_SPEED if i in floored else max(e.speed * factor, MIN_SPEED) for i, e in enumerate(fitted)]
+    return [e.model_copy(update={"speed": s}) for e, s in zip(fitted, speeds, strict=True)]
 
 
 def _extend(
@@ -286,9 +349,10 @@ def _extend(
 
     A trim only shrinks, so the source an entry gave up stays its own; everything another entry
     (kept or cut) or a drop covers is someone else's decision. Idle segments never pad narration:
-    a still screen under speech is a freeze by another name.
+    a still screen under speech is a freeze by another name. The deficit is in played seconds: an
+    entry at 1.5x grows by 1.5 source seconds for each second missing.
     """
-    deficit = clip - sum(e.src[1] - e.src[0] for e in fitted)
+    deficit = clip - sum(timeline_duration(e.src, e.speed) for e in fitted)
     if deficit <= 1e-9:
         return fitted
     grown = list(fitted)
@@ -299,28 +363,45 @@ def _extend(
             continue
         others = [span for span in claimed if span != mine]
         start, end = entry.src
+        rate = entry.speed  # source seconds per played second
         tail = min([bound[1]] + [s for s, _ in others if s >= end - 1e-9])
-        add = max(0.0, min(deficit, tail - end))
-        end, deficit = end + add, deficit - add
+        add = max(0.0, min(deficit * rate, tail - end))
+        end, deficit = end + add, deficit - add / rate
         head = max([bound[0]] + [e for _, e in others if e <= start + 1e-9])
-        add = max(0.0, min(deficit, start - head))
-        start, deficit = start - add, deficit - add
+        add = max(0.0, min(deficit * rate, start - head))
+        start, deficit = start - add, deficit - add / rate
         grown[index] = entry.model_copy(update={"src": (start, end)})
         if deficit <= 1e-9:
             break
     return grown
 
 
+def fit_speed(entry: EDLEntry, ctx: SegContext | None) -> float:
+    """The speed an AI-voice entry plays at: the editor's, capped by its segment's and MAX_SPEED, and
+    never below MIN_SPEED (slowing further is the fitter's call, and it stops there too)."""
+    speed = entry.speed if entry.speed > 0 else 1.0
+    caps = [MAX_SPEED] + ([ctx.max_speed] if ctx is not None and ctx.max_speed > 0 else [])
+    return max(MIN_SPEED, min([speed, *caps]))
+
+
 def _fit(entry: EDLEntry, ctx: SegContext | None, target: float) -> EDLEntry:
-    """Trim a cuttable span toward its share of the narration, never below min_dur or must_keep."""
+    """Trim a cuttable span toward ``target`` played seconds, keeping the entry's capped speed.
+
+    ``min_dur`` is played seconds (the analyst's "shortest the picture can play"), so at 1.5x the
+    span keeps at least 1.5 x min_dur source seconds. The end is trimmed first, then the start;
+    neither past a ``must_keep`` span.
+    """
     start, end = entry.src
-    span = end - start
-    if ctx is not None and ctx.cuttable and span > target:
-        keep_to = max(
-            (k_end for k_start, k_end in ctx.must_keep if k_start < end and k_end > start), default=start
-        )
-        end = min(end, max(start + max(ctx.min_dur, target), keep_to))
-    return entry.model_copy(update={"src": (start, end), "speed": 1.0, "freeze_s": 0.0, "action": "keep"})
+    speed = fit_speed(entry, ctx)
+    need = target * speed  # source seconds
+    if ctx is not None and ctx.cuttable and end - start > need:
+        need = max(ctx.min_dur * speed, need)
+        keeps = [(k0, k1) for k0, k1 in ctx.must_keep if k0 < end and k1 > start]
+        keep_from = min((k0 for k0, _ in keeps), default=end)
+        keep_to = max((k1 for _, k1 in keeps), default=start)
+        end = min(end, max(start + need, keep_to))
+        start = max(start, min(end - need, keep_from))
+    return entry.model_copy(update={"src": (start, end), "speed": speed, "freeze_s": 0.0, "action": "keep"})
 
 
 def _pieces(entries: Sequence[EDLEntry], fps: float) -> list[Piece]:

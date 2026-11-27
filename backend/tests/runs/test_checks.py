@@ -299,15 +299,15 @@ def test_edl_covers_script_passes_when_the_fitter_holds_an_uncuttable_scene() ->
     )
 
 
-def test_edl_covers_script_treats_a_reset_speed_as_the_same_picture() -> None:
-    # Speed 2 and speed 1 of 0–4 s both fit a 2 s line to the same 0–2 s picture.
+def test_edl_covers_script_passes_a_kept_speed_and_a_trimmed_span() -> None:
+    # A 2 s line fits 0–4 s at the editor's 2x, or 0–2 s trimmed at 1x: both cover the block.
     ctx = _ctx().model_copy(update={"cuttable": True, "min_dur": 0.3, "max_dur": 4.0})
     script = Script(blocks=[_block(est_dur=2.0)])
     fast = EditPlan(entries=[_entry(src=(0.0, 4.0), action="speed", speed=2.0, freeze_s=0.5)])
     normal = EditPlan(entries=[_entry(src=(0.0, 4.0), action="keep", speed=1.0, freeze_s=0.0)])
     fast_units = narrated_units(fast.entries, [ctx], {"b1": 2.0}, 0, bounds={}, drops=[])
     normal_units = narrated_units(normal.entries, [ctx], {"b1": 2.0}, 0, bounds={}, drops=[])
-    assert [(p.src, p.speed, p.freeze_s) for p in fast_units[0].pieces] == [((0.0, 2.0), 1.0, 0.0)]
+    assert [(p.src, p.speed, p.freeze_s) for p in fast_units[0].pieces] == [((0.0, 4.0), 2.0, 0.0)]
     assert [(p.src, p.speed, p.freeze_s) for p in normal_units[0].pieces] == [((0.0, 2.0), 1.0, 0.0)]
     assert edl_covers_script(script, fast, "ai", [ctx], segments=[], drops=[]).passed is True
     assert edl_covers_script(script, normal, "ai", [ctx], segments=[], drops=[]).passed is True

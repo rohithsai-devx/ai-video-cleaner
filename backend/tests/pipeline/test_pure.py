@@ -97,7 +97,7 @@ def test_ai_voice_pairs_each_block_with_its_clip_and_pads_or_holds() -> None:
 def test_ai_voice_trim_never_drops_a_must_keep_span() -> None:
     ctx = _ctx(1, cuttable=True, span=10, must_keep=[(5.0, 7.0)])
     [unit] = narrated_units([_keep(10)], [ctx], {"b": 3.0}, fps=10, bounds={}, drops=[])
-    assert unit.pieces[0].src == (0.0, 7.0)
+    assert unit.pieces[0].src == (4.0, 7.0)  # end trimmed to the must_keep, then the start toward 3 s
 
 
 def test_ai_voice_entries_without_a_block_play_silence() -> None:
