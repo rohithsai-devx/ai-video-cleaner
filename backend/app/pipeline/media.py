@@ -278,7 +278,7 @@ async def preprocess(
             height=info.height,
             words=words,
             keyframes=keyframes,
-            segments=segment(keyframes, end_s=info.duration, epsilon=_SCENE),
+            segments=segment(keyframes, end_s=info.duration, epsilon=_SCENE, words=words),
         )
 
 

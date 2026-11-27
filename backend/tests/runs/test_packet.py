@@ -173,3 +173,22 @@ def test_prompt_preserves_exact_source_times_and_segment_ids() -> None:
     rendered = render_scenes(build_packet(_pre([], [segment]), CONTEXTS, None))
     assert "seg_id=seg_01" in rendered
     assert "source=0.123–9.846 s" in rendered
+
+
+def test_an_idle_scene_with_speech_still_shows_what_was_said() -> None:
+    """S2: speech never disappears from the writer's view, whoever judged the scene idle."""
+    words = [*WORDS, Word(w="um", start=24.2, end=24.4), Word(w="waiting", start=24.5, end=25.0)]
+    transcript = TRANSCRIPT.model_copy(
+        update={"drops": [*TRANSCRIPT.drops, Drop(span=(24.2, 24.4), kind="filler", reason="filler")]}
+    )
+    contexts = [*CONTEXTS, _ctx("seg_03", idle=True)]  # the analyst's idle verdict
+    text = render_scenes(build_packet(_pre(words, SEGMENTS), contexts, transcript))
+    assert text.endswith(
+        "SCENE 3 · 0:24–0:26 · seg_id=seg_03 · source=24.000–26.000 s · IDLE (will be cut)\n"
+        '  SAID (speaker, highest authority): "waiting"\n'
+        '    removed as filler: "um"'
+    )
+    # a code-idle scene (no context) with speech shows it too; the SAID field can still be left out
+    coded = build_packet(_pre(words, SEGMENTS), CONTEXTS, transcript)
+    assert coded[2].limits.idle and 'SAID (speaker, highest authority): "waiting"' in render_scenes(coded)
+    assert "SAID" not in render_scenes(coded[2:], fields=("limits",))
