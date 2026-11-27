@@ -15,9 +15,7 @@ fix_options:
   filler: true
   retakes: true
   slow_parts: true
-must_go:
-- - 142.085
-  - 142.456
+must_go: []
 must_keep:
 - - 78.331
   - 107.221

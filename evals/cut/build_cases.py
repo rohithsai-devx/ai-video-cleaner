@@ -44,6 +44,8 @@ _EVALS = Path(__file__).resolve().parents[1]
 _LICENSE = "KIXLAB GuideBench, CC BY 4.0, https://huggingface.co/datasets/kixlab/GuideBench"
 _FIX_OPTIONS = {"pauses": True, "filler": True, "retakes": True, "slow_parts": True}
 _DRAFT_MODEL = "gpt-6-luna"
+# A label the window clips below this length is dropped, not proposed as a must-have.
+_MIN_SLIVER_S = 1.0
 # GUIDE task files are ``<App>_<Group>_Task_<N>.md``; the app may contain "_" (Google_Sheets).
 # Video ids extend that stem: ``Google_Sheets_A_Task_1_8_12_2025_10_24_06``.
 _TASK_FILE = re.compile(r"^(?P<stem>(?P<app>.+)_[A-Z]_Task_\d+)\.md$")
@@ -131,8 +133,13 @@ def clip_candidates(
     shifted_labels: list[Label] = []
     for item in labels:
         span = shift_overlap(item.start, item.end, window.start_s, window.end_s)
-        if span is not None:
-            shifted_labels.append(Label(span[0], span[1], item.label))
+        if span is None:
+            continue
+        # A label the window cut down to a sliver says little about the clip: drop it.
+        clipped = span[1] - span[0] < item.end - item.start
+        if clipped and span[1] - span[0] < _MIN_SLIVER_S:
+            continue
+        shifted_labels.append(Label(span[0], span[1], item.label))
     shifted_sentences: list[Sentence] = []
     for sentence in sentences:
         # Only sentences wholly inside the window: one clipped at a boundary would look shorter
@@ -142,7 +149,13 @@ def clip_candidates(
         span = shift_overlap(sentence.start, sentence.end, window.start_s, window.end_s)
         if span is not None:
             shifted_sentences.append(Sentence(span[0], span[1], sentence.text))
-    return propose_candidates(shifted_labels, shifted_sentences, brief.title, brief.paragraph)
+    return propose_candidates(
+        shifted_labels,
+        shifted_sentences,
+        brief.title,
+        brief.paragraph,
+        clip_end_s=window.end_s - window.start_s,
+    )
 
 
 def apply_draft(candidates: Candidates, reply: Mapping[str, Any]) -> Candidates:

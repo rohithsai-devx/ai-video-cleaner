@@ -19,6 +19,8 @@ _MIN_SIDE_S = 20
 _MIN_WORK_S = 2.0  # one labelled work moment; GUIDE labels are a few seconds each
 _PAUSE_S = 3.0
 _SHORT_SENTENCE_S = 0.4
+# A short sentence this close to the clip's end is usually a word cut by the window, not a stumble.
+_END_GUARD_S = 0.5
 _REPEAT_WORDS = 4
 _TERM_LETTERS = 4
 _SET_LIMIT = 24
@@ -34,6 +36,7 @@ _STOPWORDS = frozenset(
     what when where which while will with within without would your yours
     task tasks step steps please using used user users following follow complete
     completed sure able first second third next find create going
+    look give show take keep start open click change thing things really something okay
     """.split()
 )
 
@@ -190,6 +193,7 @@ def propose_candidates(
     sentences: Sequence[Sentence],
     brief_title: str,
     brief_paragraph: str,
+    clip_end_s: float | None = None,
 ) -> Candidates:
     """Draft must-haves from clip-relative labels, the transcript, and the brief.
 
@@ -214,13 +218,20 @@ def propose_candidates(
         words = _first_words(sentence.text)
         repeat = words is not None and words == previous
         short = sentence.end - sentence.start < _SHORT_SENTENCE_S
+        if short and clip_end_s is not None and clip_end_s - sentence.end < _END_GUARD_S:
+            short = False
         if (repeat or short) and sentence.end > sentence.start:
             span = (sentence.start, sentence.end)
             if span not in must_go:
                 must_go.append(span)
         previous = words
 
-    transcript = " ".join(sentence.text for sentence in sentences)
+    # A term heard only inside a span that must go (an ad, a wait) is not narration to keep.
+    transcript = " ".join(
+        sentence.text
+        for sentence in sentences
+        if not any(start <= sentence.start and sentence.end <= end for start, end in must_go)
+    )
     must_say = _terms(brief_title, brief_paragraph, transcript)
     return Candidates(tuple(must_go), tuple(must_keep), must_say)
 

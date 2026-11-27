@@ -178,8 +178,9 @@ def evaluate(case: CaseInput) -> CaseGates:
 
 
 # Gates that judge the cut itself. When must_keep fails, the cut has dropped what must stay, so these
-# verdicts on it say little, and reporting them as failures would hide the real one.
-_CUT_GATES: frozenset[str] = frozenset({"freeze", "repeated_phrase", "must_go"})
+# verdicts on it say little, and reporting them as failures would hide the real one. Freeze is not one:
+# a held frame is a render fault whatever was cut, and hiding it undercounted freezes.
+_CUT_GATES: frozenset[str] = frozenset({"repeated_phrase", "must_go"})
 
 
 def _cut_gates_n_a_when_must_keep_fails(gates: tuple[GateResult, ...]) -> tuple[GateResult, ...]:
@@ -282,8 +283,19 @@ def must_say_gate(
         blob = "\n".join(texts).casefold()
     else:
         blob = " ".join(_playing_words(words, map_units(units))).casefold()
-    missing = [term for term in terms if term.casefold() not in blob]
+    missing = [term for term in terms if not _says(term, blob)]
     return GateResult("must_say", not missing, {"missing": list(missing)})
+
+
+# Endings a spoken term may take: "question" counts for "questions" and the other way round.
+_ENDINGS = "(?:s|es|ed|ing)?"
+
+
+def _says(term: str, blob: str) -> bool:
+    """Whole-word match on the term or its stem, so a plural or tense change still counts."""
+    word = term.casefold().strip()
+    stem = re.sub(r"(?:es|s)$", "", word) if len(word) > 4 else word
+    return any(re.search(rf"\b{re.escape(form)}{_ENDINGS}\b", blob) for form in {word, stem})
 
 
 def measure_output(path: Path | None) -> _Measured:

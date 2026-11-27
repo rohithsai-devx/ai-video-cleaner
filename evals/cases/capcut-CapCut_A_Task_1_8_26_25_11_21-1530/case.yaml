@@ -19,6 +19,5 @@ must_go: []
 must_keep:
 - - 90.102
   - 106.653
-must_say:
-- improve
+must_say: []
 notes: Cut the waiting and the restarts; keep the work and the checks.

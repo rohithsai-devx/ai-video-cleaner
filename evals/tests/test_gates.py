@@ -97,8 +97,8 @@ def test_later_gates_still_run_when_delivery_fails() -> None:
     assert verdict.first_failed == "delivery"
     assert verdict.would_block is True
     passed = {gate.name: gate.passed for gate in verdict.gates}
-    # must_keep fails here, so the cut-reading gates are n/a (None), not failures.
-    assert passed["freeze"] is None
+    # must_keep fails here, so the cut-reading gates are n/a (None), not failures. Freeze still reports.
+    assert passed["freeze"] is not None
     assert passed["dead_air"] is False
     assert passed["loudness"] is False
     assert passed["must_go"] is None
@@ -248,7 +248,7 @@ def test_baseline_deltas_are_printed_and_the_baseline_file_is_kept(
     assert baseline.read_bytes() == before
 
 
-def test_failed_must_keep_makes_cut_gates_n_a_and_a_freeze_alone_still_fails(
+def test_failed_must_keep_still_reports_a_freeze(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     probe = gates_module._Probe(has_video=True, has_audio=True, duration_s=10.0, error=None)
@@ -264,10 +264,10 @@ def test_failed_must_keep_makes_cut_gates_n_a_and_a_freeze_alone_still_fails(
     held = [Unit(pieces=[Piece(src=(0.0, 2.0), freeze_s=1.5)], audio="clip", block_id="b1")]
     keep_missed = evaluate(CaseInput(case_id="c", clip_s=10.0, units=held, must_keep=[(5.0, 9.0)]))
     statuses = {gate.name: gate.status for gate in keep_missed.gates}
-    assert statuses["freeze"] == "n/a"
+    assert statuses["freeze"] == "fail"
     assert statuses["must_keep"] == "fail"
     assert keep_missed.passed is False
-    assert keep_missed.first_failed == "must_keep"
+    assert keep_missed.first_failed == "freeze"
     freeze_only = evaluate(CaseInput(case_id="c", clip_s=10.0, units=held))
     assert {gate.name: gate.status for gate in freeze_only.gates}["freeze"] == "fail"
     assert freeze_only.first_failed == "freeze"
@@ -465,3 +465,10 @@ def _write_mp4(path: Path, seconds: float, *, silent: bool) -> None:
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr[-2000:])
+
+
+def test_must_say_matches_whole_words_and_word_forms() -> None:
+    texts = ["Here's the first question about animations."]
+    assert must_say_gate(["questions", "animation"], "ai", texts, [], []).passed is True
+    # Substrings inside other words do not count.
+    assert must_say_gate(["cat"], "ai", ["concatenate the cells"], [], []).detail["missing"] == ["cat"]

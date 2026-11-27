@@ -20,6 +20,5 @@ must_go:
 must_keep:
 - - 45.608
   - 68.238
-must_say:
-- music
+must_say: []
 notes: Cut the waiting and the restarts; keep the work and the checks.

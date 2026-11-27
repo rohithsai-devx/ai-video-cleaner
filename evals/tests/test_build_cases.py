@@ -159,3 +159,30 @@ def test_sentence_cut_by_the_window_edge_is_not_a_short_must_go() -> None:
     labels = [select.Label(10.0, 130.0, "Performing Actions")]
     found = build_cases.clip_candidates(window, labels, sentences, brief)
     assert found.must_go == ()
+
+
+def test_must_say_skips_terms_heard_only_in_a_must_go_span() -> None:
+    found = select.propose_candidates(
+        [select.Label(10.0, 20.0, "Waiting and Monitoring")],
+        [select.Sentence(12, 14, "music licensing reimagined"), select.Sentence(30, 32, "export the frame")],
+        "Music export",
+        "",
+    )
+    assert found.must_say == ("export",)
+
+
+def test_short_sentence_at_clip_end_is_not_a_must_go() -> None:
+    sentences = [select.Sentence(5.0, 5.3, "Um."), select.Sentence(142.08, 142.45, "ALT")]
+    found = select.propose_candidates([], sentences, "", "", clip_end_s=142.47)
+    assert found.must_go == ((5.0, 5.3),)
+
+
+def test_label_clipped_to_a_sliver_by_the_window_is_dropped() -> None:
+    window = select.Window(video_id="v", start_s=10.0, end_s=130.0, wasted_s=0.0, work_s=120.0, score=1.0)
+    brief = build_cases.Brief("Figma", "Export", "", "", "Figma_A_Task_1")
+    labels = [
+        select.Label(20.0, 40.0, "Performing Actions"),
+        select.Label(129.3, 140.0, "Performing Actions"),  # 0.7 s left inside the window
+    ]
+    found = build_cases.clip_candidates(window, labels, [], brief)
+    assert found.must_keep == ((10.0, 30.0),)

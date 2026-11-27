@@ -21,5 +21,4 @@ must_keep:
   - 21.164
 must_say:
 - text
-- give
 notes: Cut the waiting and the restarts; keep the work and the checks.
