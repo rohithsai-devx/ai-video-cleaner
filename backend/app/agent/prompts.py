@@ -105,6 +105,11 @@ the timed words someone said while recording their screen.
 
 Return the steps in the order they were said, the key terms worth keeping in the final
 script, and the filler spans (ums, restarts, false starts) that a clean script should drop.
+Key terms are the specific names a viewer would miss if the script left them out: features,
+menus, buttons, functions, files, products and the values the task depends on, each spelled as
+said. Leave out everyday words any narration of the task would use anyway (actions such as
+clicking or deleting, generic nouns such as text or box), stray letters, and
+phrases that are just how the speaker talks. A few precise terms beat many general ones.
 Give each step a short chapter title of one to four plain words.
 Drop reasons are shown to the viewer; describe each in one short plain sentence.
 The drops must be spans of the words you were given, not new text.

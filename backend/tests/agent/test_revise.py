@@ -17,9 +17,11 @@ from app.agent.state import Ctx
 from app.contracts.pipeline import (
     Attempt,
     BlockPatch,
+    CheckResult,
     EditPlan,
     FixOptions,
     Issue,
+    IssueItem,
     Proposal,
     Script,
     TranscriptContext,
@@ -415,6 +417,92 @@ def test_best_attempt_wins_at_the_cap_not_the_last() -> None:
     ]
     assert best(log).n == 2
     assert best([*log[:2], Attempt(n=3, draft={}, issues=[], score=0.9)]).n == 2  # earlier wins ties
+
+
+def _attempts(rows: list[tuple[int, str, float, float | None]]) -> list[Attempt]:
+    return [Attempt(n=n, draft={"draft": d}, issues=[], score=sc, p_yes=p) for n, d, sc, p in rows]
+
+
+def test_best_ranks_a_draft_by_its_worst_known_score_excel_570() -> None:
+    """excel-570: n=2 passed the script stage (0.999, p 0.72) but the same draft failed hold_bounded
+    once a plan existed (n=3, n=5: 0.908). n=4 was never seen failing, so it ships."""
+    log = _attempts(
+        [(1, "a", 0.799, None), (2, "b", 0.999, 0.72), (3, "b", 0.908091, None), (4, "c", 0.999, 0.58)]
+        + [(5, "b", 0.908091, None)]
+    )
+    assert best(log).n == 4
+
+
+def test_best_ranks_a_draft_by_its_worst_known_score_premiere_450() -> None:
+    log = _attempts(
+        [
+            (1, "a", 1.0, 0.08),
+            (2, "b", 1.0, 0.72),
+            (3, "b", 0.9, None),
+            (4, "c", 1.0, 0.28),
+            (5, "b", 0.9, None),
+        ]
+    )
+    assert best(log).n == 4
+
+
+def test_a_seeds_unscored_marker_does_not_sink_the_same_draft() -> None:
+    log = [Attempt(n=0, draft={"v": 1}, issues=[], score=-1.0), *_attempts([(1, "x", 0.5, None)])]
+    log.append(Attempt(n=2, draft={"v": 1}, issues=[], score=0.9))
+    assert best(log).n == 2
+
+
+def _key_terms_failed(terms: list[str]) -> CheckResult:
+    grouped = Issue(
+        issue_id="kt",
+        where="script",
+        span=(0.0, 4.0),
+        problem="The narration never says terms the speaker said, in 2 parts.",
+        source="check",
+        check="key_terms_kept",
+        items=[
+            IssueItem(where="b1", span=(0.0, 2.0), detail=", ".join(terms[:4])),
+            IssueItem(where="b2", span=(2.0, 4.0), detail=", ".join(terms[4:])),
+        ],
+    )
+    return CheckResult(name="key_terms_kept", passed=False, target="script_writer", issues=[grouped])
+
+
+def _logged(command: Any) -> list[Attempt]:
+    assert isinstance(command.update, dict)
+    return command.update["attempts_log"]["script_writer"]
+
+
+def test_missing_key_terms_ride_along_on_a_writer_redo_capped_at_five() -> None:
+    from app.agent.nodes.orchestrator import _redo
+
+    hold = _issue("b1", "The picture freezes for 2.6 s while the narration finishes.")
+    results = [
+        CheckResult(name="hold_bounded", passed=False, target="script_writer", issues=[hold]),
+        _key_terms_failed(["t1", "t2", "t3", "t4", "t5", "t6", "t7"]),
+    ]
+    state = _state(script=good_script(clip()), seg_contexts=[fresh_segment()], stage="script")
+    command = _redo(state, "script_writer", [hold], results, None, _runtime(None))
+    (attempt,) = _logged(command)
+    assert attempt.issues[0] == hold
+    (terms,) = [issue for issue in attempt.issues if issue.check == "key_terms_kept"]
+    assert [item.detail for item in terms.items] == ["t1, t2, t3, t4", "t5"]
+    # a scoped Fix with AI may not reword other blocks, so no terms ride along there
+    scoped = _redo(
+        state.model_copy(update={"fix_scope": ["b1"]}), "script_writer", [hold], results, None, _runtime(None)
+    )
+    assert [issue.check for issue in _logged(scoped)[-1].issues] == [None]
+
+
+def test_stuck_does_not_pick_a_draft_known_to_fail_later() -> None:
+    from app.agent.nodes.orchestrator import _stuck
+
+    reviewed = _attempts([(2, "a", 0.999, 0.6), (3, "b", 0.999, 0.62), (4, "c", 0.999, 0.61)])
+    chosen = _stuck(reviewed)
+    assert chosen is not None and chosen.n == 3
+    # draft b also failed a plan-stage check (unreviewed, so it does not break the reviewed streak)
+    chosen = _stuck([*_attempts([(1, "b", 0.9, None)]), *reviewed])
+    assert chosen is not None and chosen.n == 4
 
 
 def test_capped_writer_ships_its_best_script() -> None:

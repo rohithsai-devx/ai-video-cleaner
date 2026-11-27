@@ -109,7 +109,8 @@ def test_c1_a_hold_with_spare_picture_goes_to_the_video_editor() -> None:
 def test_c1_a_hold_without_spare_picture_goes_to_the_script_writer() -> None:
     (result,) = _run(*_tight_case(), {"b2": 5.0})
     assert (result.passed, result.target, result.ref_id) == (False, "script_writer", "b2")
-    assert result.issues[0].fix == "Measured 5 s for 2.4 s of picture; cut about 4 words."
+    # 2.65 s hold, aimed TIMING_MARGIN_S (1 s) past MAX_HOLD_S: 2.65 s at this clip's own 0.8 words/s
+    assert result.issues[0].fix == "Measured 5 s for 2.4 s of picture; cut about 3 words."
 
 
 def test_c1_mixed_holds_emit_one_result_per_target() -> None:

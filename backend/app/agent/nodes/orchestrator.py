@@ -210,7 +210,11 @@ def _has_turn(log: dict[str, list[Attempt]], target: str, ctx: Ctx, *, logging: 
 
 
 def _stuck(rounds: list[Attempt]) -> Attempt | None:
-    """The highest-p_yes reviewed turn when the last two reviewed turns made no progress, else None."""
+    """The best reviewed turn when the last two reviewed turns made no progress, else None.
+
+    Best is the highest p_yes, except that a draft some later check scored lower than at its review
+    (the same draft, failing once a plan exists) ranks below every draft not known to fail.
+    """
     streak: list[Attempt] = []
     for attempt in reversed(rounds):
         if attempt.n <= 0 or attempt.p_yes is None:
@@ -223,7 +227,8 @@ def _stuck(rounds: list[Attempt]) -> Attempt | None:
         return None
     if max(p) < STUCK_FLOOR:
         return None
-    return streak[p.index(max(p))]
+    worst = worst_scores(rounds)
+    return max(streak, key=lambda attempt: (worst[id(attempt)] >= attempt.score - 1e-9, attempt.p_yes or 0.0))
 
 
 def _draft(state: AgentState, node: str) -> BaseModel | None:
@@ -298,9 +303,39 @@ def _spoken_line_changed(script: Script | None, rounds: list[Attempt]) -> bool:
 def best(log: list[Attempt]) -> Attempt:
     """Most hard checks passed, then fewest soft findings (both in score), then p_yes.
 
-    The earlier attempt wins a tie (quality across rounds is not monotonic).
+    A draft is ranked by its worst known score: the same draft logged at the script stage and again
+    once a plan exists failed whatever the later checks found, so it never outranks a draft that
+    was only ever seen passing. The earlier attempt wins a tie (quality across rounds is not
+    monotonic).
     """
-    return max(log, key=lambda attempt: (attempt.score, -1.0 if attempt.p_yes is None else attempt.p_yes))
+    worst = worst_scores(log)
+    return max(
+        log,
+        key=lambda attempt: (worst[id(attempt)], -1.0 if attempt.p_yes is None else attempt.p_yes),
+    )
+
+
+def worst_scores(log: list[Attempt]) -> dict[int, float]:
+    """Each attempt's worst known score (by ``id``) across the attempts with the same draft.
+
+    A seed's -1.0 means "not scored", not a failure: it neither lowers the draft's score nor is
+    raised by it. An empty draft is no draft and never groups with another.
+    """
+    known: dict[str, float] = {}
+    for attempt in log:
+        if attempt.draft and attempt.score >= 0:
+            key = _draft_key(attempt.draft)
+            known[key] = min(known.get(key, attempt.score), attempt.score)
+    return {
+        id(attempt): known.get(_draft_key(attempt.draft), attempt.score)
+        if attempt.draft and attempt.score >= 0
+        else attempt.score
+        for attempt in log
+    }
+
+
+def _draft_key(draft: dict[str, Any]) -> str:
+    return json.dumps(draft, sort_keys=True)
 
 
 def _edit_after_script(state: AgentState, update: dict[str, Any]) -> Command[Any]:
@@ -381,6 +416,8 @@ def _redo(
     p_yes: float | None,
     runtime: Runtime[Ctx],
 ) -> Command[Any]:
+    if target == "script_writer" and state.fix_scope is None:
+        issues = [*issues, *_key_terms_along(results, issues)]
     log = _log_with(state, target, issues, results, p_yes)
     update: dict[str, Any] = {"attempts_log": log, "checks": _with_advice(results, log, state)}
     if _has_turn(log, target, runtime.context):
@@ -418,6 +455,19 @@ def _redo(
     ):
         return _edit_after_script(state, update)
     return Command(goto=FINISH, update=update)
+
+
+def _key_terms_along(results: list[CheckResult], issues: list[Issue]) -> list[Issue]:
+    """Missing key terms (soft, never a redo on their own) ride along on a writer redo something
+    else triggered, capped so they do not crowd out the feedback that triggered it."""
+    if any(issue.check == code_checks.KEY_TERMS_KEPT for issue in issues):
+        return []
+    return [
+        code_checks.key_terms_for_writer(issue)
+        for result in results
+        if result.name == code_checks.KEY_TERMS_KEPT and not result.passed
+        for issue in result.issues
+    ]
 
 
 def _ship(

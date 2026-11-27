@@ -35,6 +35,7 @@ from app.runs.checks import (
     scene_packet,
 )
 from app.runs.needs_you import issues_of
+from app.runs.packet import ScenePacket
 from app.runs.timeline import narrated_units
 
 
@@ -523,7 +524,7 @@ def test_kept_speech_and_screen_terms_are_one_vocabulary() -> None:
     missing = key_terms_kept(script, ["C++"], words, scenes=scenes)
     assert missing.passed is False
     (dropped,) = missing.issues
-    assert dropped.problem == "The narration drops C++, which the speaker said or the screen shows here."
+    assert dropped.problem == "The narration never says C++, which the speaker said here."
     assert [(item.where, item.detail) for item in dropped.items] == [("b1", "C++")]
     twenty = nothing_invented(Script(blocks=[_block(text="Plan 20")]), words, contexts, scenes=scenes)
     assert twenty.passed is False
@@ -658,7 +659,7 @@ def _nav_ctx(seg_id: str, nav: list[str], *, headings: list[str] | None = None) 
     return _ctx(seg_id, [*nav, f"Body text {seg_id}"]).model_copy(update={"headings": headings or []})
 
 
-def test_key_terms_only_in_the_site_navigation_are_not_asked_for() -> None:
+def test_key_terms_only_on_screen_are_not_asked_for() -> None:
     nav = ["Solutions", "Products", "Pricing"]
     segments = [_seg(f"s{i}", active=True, start=4.0 * i) for i in range(3)]
     # The nav bar shows on two of three pages, so the packet's every-scene chrome rule keeps it.
@@ -676,8 +677,8 @@ def test_key_terms_only_in_the_site_navigation_are_not_asked_for() -> None:
     result = key_terms_kept(script, ["Solutions", "Products", "Pricing", "Acme"], words, scenes=scenes)
 
     (issue,) = result.issues
-    # Pricing is a heading (content), Acme is said; Solutions and Products are only the nav bar.
-    assert [(item.where, item.detail) for item in issue.items] == [("b0", "Pricing, Acme")]
+    # Only speech counts (spec A3): Acme is said; the nav bar and the Pricing heading are only shown.
+    assert [(item.where, item.detail) for item in issue.items] == [("b0", "Acme")]
 
 
 def test_three_blocks_dropping_terms_yield_one_soft_issue_with_three_entries() -> None:
@@ -709,3 +710,52 @@ def test_three_blocks_dropping_terms_yield_one_soft_issue_with_three_entries() -
     assert "3 parts" in issue.problem and "b0" not in issue.problem
     (card,) = issues_of([result])
     assert card.blocking is False and len(card.items) == 3
+
+
+def _said_in(blocks: int, words: list[Word]) -> tuple[list[ScriptBlock], ScenePacket]:
+    segments = [_seg(f"s{i}", active=True, start=4.0 * i) for i in range(blocks)]
+    scenes = _scenes([_ctx(f"s{i}", []) for i in range(blocks)], segments, words)
+    return [
+        _block(block_id=f"b{i}", seg_ids=[f"s{i}"], source_span=(4.0 * i, 4.0 * i + 4.0))
+        for i in range(blocks)
+    ], scenes
+
+
+def test_a_key_term_said_in_one_part_and_narrated_in_another_is_kept() -> None:
+    words = [Word(w="Ledger", start=1.0, end=1.4)]
+    (first, second), scenes = _said_in(2, words)
+    script = Script(
+        blocks=[
+            first.model_copy(update={"text": "Open it."}),
+            second.model_copy(update={"text": "The ledger opens."}),
+        ]
+    )
+    assert key_terms_kept(script, ["Ledger"], words, scenes=scenes).passed is True
+
+
+def test_a_key_term_in_another_word_form_is_kept_and_each_term_is_asked_once() -> None:
+    words = [
+        Word(w="conditional", start=0.5, end=0.9), Word(w="formatting", start=1.0, end=1.4),
+        Word(w="color", start=1.5, end=1.8), Word(w="scales", start=1.9, end=2.2),
+        Word(w="Animations", start=2.3, end=2.8), Word(w="C", start=3.0, end=3.1),
+    ]  # fmt: skip
+    (block,), scenes = _said_in(1, words)
+    script = Script(blocks=[block.model_copy(update={"text": "Format it with a color scale, then C."})])
+    terms = ["conditional formatting", "Color Scales", "Animations", "animation", "C++"]
+    (issue,) = key_terms_kept(script, terms, words, scenes=scenes).issues
+    # Only half of "conditional formatting" is narrated; the two animation forms are one term; C++
+    # is never said (C is not C++).
+    assert [item.detail for item in issue.items] == ["conditional formatting, Animations"]
+
+
+def test_the_writer_gets_at_most_five_missing_key_terms() -> None:
+    from app.runs.checks import key_terms_for_writer
+
+    terms = ["ab", "cd", "ef", "gh", "ij", "kl", "mn"]
+    starts = [0.5, 1.0, 1.5, 2.0, 4.5, 5.0, 5.5]  # four said in the first part, three in the second
+    words = [Word(w=term, start=start, end=start + 0.2) for term, start in zip(terms, starts, strict=True)]
+    blocks, scenes = _said_in(2, words)
+    (issue,) = key_terms_kept(Script(blocks=blocks), terms, words, scenes=scenes).issues
+    capped = key_terms_for_writer(issue)
+    assert [item.detail for item in capped.items] == ["ab, cd, ef, gh", "ij"]
+    assert capped.issue_id == issue.issue_id

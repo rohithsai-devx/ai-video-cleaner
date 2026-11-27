@@ -45,6 +45,11 @@ FIX_OPTIONS_RESPECTED = "fix_options_respected"
 HOLD_BOUNDED = "hold_bounded"
 DEAD_AIR = "dead_air"
 DEAD_AIR_S = 5.0  # the longest silence the AI voice may leave (the eval's dead_air gate)
+# Timing hints aim this far inside a limit, not exactly at it (a line cut to the limit came back
+# just over it, turn after turn).
+TIMING_MARGIN_S = 1.0
+# Agent-only, script stage: a line no picture of its scenes could carry (too long or too short).
+SCRIPT_TIMING = "script_timing"
 LINE_ON_TIME = "line_on_time"
 CONTENT_KEPT = "content_kept"
 # Findings that never block approve, a Fix with AI or a spot fix: evidence for the writer, not limits.
@@ -73,6 +78,9 @@ _QUOTE = re.compile(r'"([^"]+)"')
 _WORD = re.compile(r"[\w']+")
 _SENTENCE_END = re.compile(r"[.!?]+")
 _PHRASE_WORDS = 5
+_PLAIN_TERM = re.compile(r"[\w' -]+")  # words only: a stem match never stands in for "C++"
+KEY_TERMS_KEPT = "key_terms_kept"
+KEY_TERMS_FOR_WRITER = 5  # missing key terms that ride along on a writer redo
 _INTERNAL_ID = re.compile(r"\b(?:seg|block|step|frame)_\w+\b", re.IGNORECASE)
 _CHECK_NAMES = (
     "script_references",
@@ -83,6 +91,7 @@ _CHECK_NAMES = (
     "coverage_order",
     "coverage_complete",
     DEAD_AIR,
+    SCRIPT_TIMING,
     "nothing_invented",
     "clean_only",
     EDL_VALID,
@@ -267,20 +276,30 @@ def key_terms_kept(
     *,
     scenes: Sequence[Scene] | None = None,
 ) -> CheckResult:
-    """Soft: one grouped issue for the run, listing per block the key terms its narration drops.
+    """Soft: the key terms the speaker said that the whole script never says, in any word form.
 
-    Terms that appear only in site navigation or app chrome are not content and are not asked for.
+    Coverage is over the script, not per block: a term said in one part and narrated in another is
+    kept. Only speech counts (screen text is the analyst's, and the transcript analyst already chose
+    which spoken terms matter). One grouped issue, one item per block where its terms were first said.
     """
-    navigation = _navigation_terms(key_terms, scenes) if scenes is not None else set()
-    terms = [term for term in key_terms if term not in navigation]
+    narration = "\n".join(block.text for block in script.blocks)
     items: list[IssueItem] = []
     evidence: list[str] = []
+    asked: set[tuple[str, ...]] = set()
     for block in script.blocks:
         if scenes is not None:
-            spoken = _vocabulary(scenes_in(scenes, block.seg_ids))
+            spoken = "\n".join(
+                scene.speech.text for scene in scenes_in(scenes, block.seg_ids) if scene.speech is not None
+            )
         else:
             spoken = _span_text(words, block.source_span)
-        missing = [term for term in terms if _has_term(term, spoken) and not _has_term(term, block.text)]
+        missing: list[str] = []
+        for term in key_terms:
+            key = tuple(_stems(term)) or (term.casefold(),)
+            if key in asked or not _said(term, spoken) or _said(term, narration):
+                continue
+            asked.add(key)
+            missing.append(term)
         if missing:
             span = (round(block.source_span[0], 3), round(block.source_span[1], 3))
             items.append(IssueItem(where=block.block_id, span=span, detail=", ".join(missing)))
@@ -288,16 +307,16 @@ def key_terms_kept(
     if not items:
         return _script("key_terms_kept", [])
     if len(items) == 1:
-        problem = f"The narration drops {items[0].detail}, which the speaker said or the screen shows here."
+        problem = f"The narration never says {items[0].detail}, which the speaker said here."
     else:
-        problem = f"The narration drops terms the speaker said or the screen shows, in {len(items)} parts."
+        problem = f"The narration never says terms the speaker said, in {len(items)} parts."
     issue = _issue(
         "key_terms_kept",
         KEY_TERMS_WHERE,
         (items[0].span[0], items[-1].span[1]),
         problem,
         evidence="\n".join(evidence)[:400],
-        fix="Keep these terms where they come up.",
+        fix="Say these terms where they come up.",
     )
     issue = issue.model_copy(
         update={
@@ -311,34 +330,46 @@ def key_terms_kept(
     return _script("key_terms_kept", [issue])
 
 
-def _navigation_terms(key_terms: list[str], scenes: Sequence[Scene]) -> set[str]:
-    """Key terms that are only site navigation or app chrome: never said, never a heading, label or
-    action, and on screen in at least half of the scenes that show text (a menu that stays put).
+def key_terms_for_writer(issue: Issue, limit: int = KEY_TERMS_FOR_WRITER) -> Issue:
+    """The grouped key-term issue cut to its first ``limit`` terms, so it rides along on a redo
+    without crowding out the feedback that triggered it."""
+    items: list[IssueItem] = []
+    left = limit
+    for item in issue.items:
+        terms = item.detail.split(", ")[:left]
+        if not terms:
+            break
+        items.append(item.model_copy(update={"detail": ", ".join(terms)}))
+        left -= len(terms)
+    return issue.model_copy(update={"items": items})
 
-    Builds on the packet's chrome rule (text in every busy scene is already gone from screen_text),
-    which misses a nav bar that a few pages lack.
-    """
-    shown = [scene for scene in scenes if scene.screen.screen_text]
-    if len(shown) < 2:
-        return set()
-    content = "\n".join(
-        part
-        for scene in scenes
-        for part in (
-            scene.speech.text if scene.speech is not None else "",
-            scene.screen.label,
-            *scene.screen.actions,
-            *scene.screen.headings,
-        )
-    )
-    out: set[str] = set()
-    for term in key_terms:
-        if _has_term(term, content):
-            continue
-        seen = sum(_has_term(term, "\n".join(scene.screen.screen_text)) for scene in shown)
-        if seen * 2 >= len(shown):
-            out.add(term)
-    return out
+
+def _said(term: str, text: str) -> bool:
+    """``_has_term``, or the same words in another form ("formatting" says "format")."""
+    if _has_term(term, text):
+        return True
+    if _NUMBER.fullmatch(term) or _URL.fullmatch(term) or not _PLAIN_TERM.fullmatch(term):
+        return False
+    wanted = _stems(term)
+    said = _stems(text)
+    n = len(wanted)
+    return n > 0 and any(said[i : i + n] == wanted for i in range(len(said) - n + 1))
+
+
+def _stems(text: str) -> list[str]:
+    return [_stem(token) for token in _WORD.findall(text)]
+
+
+def _stem(token: str) -> str:
+    """A light, rule-based word stem: enough that plural, -ing and -ed forms of one word compare equal."""
+    word = token.casefold().removesuffix("'s")
+    for suffix, replacement in (("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", ""), ("e", "")):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            word = word[: len(word) - len(suffix)] + replacement
+            break
+    if len(word) > 3 and word[-1] == word[-2] and word[-1] not in "aeiou":
+        word = word[:-1]  # formatt(ing) -> format
+    return word
 
 
 def coverage_order(
@@ -488,7 +519,7 @@ def _contains_internal_copy(text: str) -> bool:
 # A user who cuts a must_keep span in review means it; only the agent is held to it.
 # dead_air is the same: a user who deletes lines in review means the quiet. reasons_plain no longer
 # runs; it stays here so old stored rows stay hidden.
-AGENT_ONLY_CHECKS = frozenset({"reasons_plain", "cuts_spare_must_keep", DEAD_AIR})
+AGENT_ONLY_CHECKS = frozenset({"reasons_plain", "cuts_spare_must_keep", DEAD_AIR, SCRIPT_TIMING})
 
 
 def plain_copy(text: str, fallback: str) -> str:
@@ -714,7 +745,8 @@ def hold_bounded(
         else:
             target = "script_writer"
             measured = clip_seconds is not None and hold.block_id in clip_seconds
-            words = math.ceil(excess * voice_wps - 1e-9) or 1
+            rate = _rate(block, clip if measured else None, voice_wps)
+            words = math.ceil((excess + TIMING_MARGIN_S) * rate - 1e-9) or 1
             fix = (
                 f"{'Measured' if measured else 'About'} {_s(clip)} s for "
                 f"{_s(max(0.0, clip - hold.hold_s))} s of picture; cut about {words} words."
@@ -765,7 +797,7 @@ def dead_air(
             if run > DEAD_AIR_S + 1e-9 and owner is not None and owner not in flagged:
                 flagged.add(owner)
                 block = blocks.get(owner)
-                words = math.ceil((run - DEAD_AIR_S) * voice_wps - 1e-9) or 1
+                words = math.ceil((run - DEAD_AIR_S + TIMING_MARGIN_S) * voice_wps - 1e-9) or 1
                 unsaid = [] if scenes is None else scenes_in(scenes, list(dict.fromkeys(quiet)))
                 if run - tail > tail and quiet:
                     # Mostly picture no line covers: a longer line elsewhere would only freeze its own
@@ -795,6 +827,125 @@ def dead_air(
         run += unit.seconds
         quiet.extend(_segments_under(unit, segments))
     return _script(DEAD_AIR, issues)
+
+
+def script_timing(
+    script: Script,
+    segments: Sequence[Segment],
+    seg_contexts: Sequence[SegContext],
+    voice: VoiceMode,
+    voice_wps: float,
+    *,
+    drops: Sequence[Drop],
+    clip_seconds: Mapping[str, float] | None = None,
+) -> CheckResult:
+    """Agent only, script stage (before any plan): a line that no edit of its scenes could carry.
+
+    Conservative so it never contradicts the plan-stage checks: it fires only when a block's clip
+    outlasts the most picture its scenes can give (all of it, slowed to the fitter's limit) by more
+    than MAX_HOLD_S, or falls short of the least picture they must keep (the scenes with a must_keep
+    moment, after allowed trims, at the fastest allowed speed) by more than DEAD_AIR_S. The fix
+    names seconds and words at the block's measured voice rate, aiming TIMING_MARGIN_S inside the
+    limit.
+    """
+    issues: list[Issue] = []
+    if voice != "ai" or voice_wps <= 0:
+        return _script(SCRIPT_TIMING, issues)
+    from app.runs.holds import MAX_HOLD_S  # holds -> timeline -> checks
+
+    bounds = segment_bounds(segments)
+    contexts = {ctx.seg_id: ctx for ctx in seg_contexts}
+    for block in script.blocks:
+        if not block.text.strip():
+            continue
+        measured = clip_seconds.get(block.block_id) if clip_seconds else None
+        clip = measured if measured is not None else len(block.text.split()) / voice_wps
+        picture = [
+            EDLEntry(seg_id=seg_id, src=bounds[seg_id], action="keep", block_id=block.block_id, reasoning="")
+            for seg_id in dict.fromkeys(block.seg_ids)
+            if seg_id in bounds
+        ]
+        if not picture or clip <= 0:
+            continue
+        most = _picture_range(picture, seg_contexts, bounds=bounds, drops=drops)[1]
+        # The editor may leave out any scene with no must_keep moment, so only those count as kept.
+        kept = [e for e in picture if (ctx := contexts.get(e.seg_id)) is not None and ctx.must_keep]
+        least = _picture_range(kept, seg_contexts, bounds=bounds, drops=drops)[0] if kept else 0.0
+        rate = _rate(block, measured, voice_wps)
+        said = f"{'Measured' if measured is not None else 'About'} {_s(clip)} s"
+        if clip > most + MAX_HOLD_S + 1e-9:
+            over = clip - most
+            words = math.ceil((over - MAX_HOLD_S + TIMING_MARGIN_S) * rate - 1e-9) or 1
+            problem = f"This line is {_s(over)} s longer than any picture its scenes can show."
+            fix = (
+                f"{said} of narration; its scenes give at most {_s(most)} s of picture even slowed, "
+                f"so the picture would freeze about {_s(over)} s. Cut about {words} words."
+            )
+        elif clip < least - DEAD_AIR_S - 1e-9:
+            under = least - clip
+            words = math.ceil((under - DEAD_AIR_S + TIMING_MARGIN_S) * rate - 1e-9) or 1
+            problem = f"This line is {_s(under)} s shorter than the picture its scenes must keep."
+            fix = (
+                f"{said} of narration; its scenes keep at least {_s(least)} s of picture, so the "
+                f"voice would go quiet about {_s(under)} s. Add about {words} words about what "
+                "happens on screen."
+            )
+        else:
+            continue
+        issues.append(_issue(SCRIPT_TIMING, block.block_id, block.source_span, problem, fix=fix))
+    return _script(SCRIPT_TIMING, issues)
+
+
+def _rate(block: ScriptBlock | None, measured: float | None, voice_wps: float) -> float:
+    """Words per second of this block's own clip when it was measured, else the voice's rate."""
+    words = 0 if block is None else len(block.text.split())
+    if measured is not None and measured > 0 and words:
+        return words / measured
+    return voice_wps
+
+
+def _picture_range(
+    entries: Sequence[EDLEntry],
+    contexts: Sequence[SegContext],
+    *,
+    bounds: Mapping[str, Span],
+    drops: Sequence[Drop],
+) -> tuple[float, float]:
+    """LANE-A STUB: replace at merge with ``app.runs.timeline.picture_range`` (Lane R, spec R1),
+    which has this signature and meaning.
+
+    Seconds of picture a block's kept ``entries`` can play: (least, most). Least is after every
+    allowed trim (a cuttable span down to its ``min_dur`` and its must_keep moments, from either
+    end) at the fastest allowed speed; most is each span grown into unclaimed source of its own
+    non-idle segment, slowed to MIN_SPEED.
+    """
+    from app.runs.packet import context_idle
+    from app.runs.timeline import MIN_SPEED  # timeline imports this module
+
+    by_seg = {ctx.seg_id: ctx for ctx in contexts}
+    claimed = [entry.src for entry in entries] + [drop.span for drop in drops]
+    least = most = 0.0
+    for entry in entries:
+        if entry.action == "cut":
+            continue
+        start, end = entry.src
+        span = end - start
+        ctx = by_seg.get(entry.seg_id)
+        keep, speed = span, 1.0
+        if ctx is not None:
+            if ctx.cuttable:
+                musts = [(max(a, start), min(b, end)) for a, b in ctx.must_keep if a < end and b > start]
+                held = max(b for _, b in musts) - min(a for a, _ in musts) if musts else 0.0
+                keep = min(span, max(ctx.min_dur, held))
+            speed = max(1.0, min(ctx.max_speed, MAX_SPEED))
+        least += keep / speed
+        bound = bounds.get(entry.seg_id)
+        if ctx is not None and bound is not None and not context_idle(ctx):
+            others = [other for other in claimed if other != entry.src]
+            end = min([bound[1]] + [a for a, _ in others if a >= end - 1e-9])
+            start = max([bound[0]] + [b for _, b in others if b <= start + 1e-9])
+        most += max(end - start, span) / MIN_SPEED
+    return least, most
 
 
 def _segments_under(unit: "Unit", segments: Sequence[Segment]) -> list[str]:
@@ -1056,6 +1207,15 @@ def script_checks(state: AgentState, scenes: Sequence[Scene]) -> list[CheckResul
             state.seg_contexts,
             state.voice,
             scenes,
+        ),
+        script_timing(
+            state.script,
+            state.pre.segments,
+            state.seg_contexts,
+            state.voice,
+            state.voice_wps,
+            drops=state.transcript_ctx.drops,
+            clip_seconds=state.clip_seconds or None,
         ),
         fix_options_respected(state, state.source),
     ]
