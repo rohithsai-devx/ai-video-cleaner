@@ -262,7 +262,7 @@ Both pipelines are plain Python workers with no agent decisions. Preprocessing t
 | `ingest` | `ffprobe`; transcode WebM to an H.264 MP4 at a constant frame rate (source fps kept); extract mono 16 kHz WAV | `mezz_uri`, `audio_uri`, duration, fps, size | CPU |
 | `transcribe` | Speech-to-text with **word timestamps** via the `Transcriber` provider | `words[]` | IO |
 | `sample_frames` | Keyframes at a 1 fps baseline **plus** extra frames where the frame difference spikes; JPEGs to GCS; a difference score per frame | `keyframes[]` | CPU |
-| `segment` | Boundaries at speech pauses ≥ `pause_ms` combined with scene changes; length clamped to 2–15 s; `active = max diff > ε`; static segments labelled `idle` | `segments[]` | CPU |
+| `segment` | Boundaries at scene changes (diff > ε), then, in order, speech pauses ≥ 3 s, screen events (`change` ≥ 0.01) and the edges of still stretches ≥ 5 s (`change` < 0.001), each only where both pieces stay ≥ 3 s and the count stays ≤ min(2× the scene-and-split count, duration / 5); length clamped to 2–15 s; `active = max diff > ε`; a still segment with no speech is labelled `idle` in code, every other one goes to the analyst | `segments[]` | CPU |
 
 `transcribe` and `sample_frames` run in parallel after `ingest`. The result is one `PreprocessResult`, stored on the run (`runs.pre`), and it becomes the graph's input. `pause_ms` and `ε` are values to tune on real recordings.
 

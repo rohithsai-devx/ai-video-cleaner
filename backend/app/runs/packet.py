@@ -159,17 +159,17 @@ def _render(number: int, scene: Scene, fields: Sequence[SceneField], budget: flo
         f" · seg_id={scene.seg_id} · source={scene.at[0]:.3f}–{scene.at[1]:.3f} s"
     )
     if scene.limits.idle:
-        return f"{head} · IDLE (will be cut)"
+        # The picture is cut, but what was said stays visible: the writer may carry it into a
+        # neighbouring block. An idle scene with no speech renders as one line, as before.
+        idle = [f"{head} · IDLE (will be cut)"]
+        if "said" in fields and scene.speech is not None:
+            idle += _said(scene.speech)
+        return "\n".join(idle)
     if scene.step:
         head += f' · step "{scene.step}"'
     lines = [head]
     if "said" in fields:
-        if scene.speech is None:
-            lines.append("  SAID: nothing")
-        else:
-            lines.append(f'  SAID (speaker, highest authority): "{scene.speech.text}"')
-            if scene.speech.removed:
-                lines.append(f'    removed as filler: "{" · ".join(scene.speech.removed)}"')
+        lines += _said(scene.speech) if scene.speech is not None else ["  SAID: nothing"]
     if "did" in fields and scene.screen.actions:
         lines.append(f"  DID (from the screen): {' → '.join(scene.screen.actions)}")
     if "on_screen" in fields:
@@ -187,6 +187,13 @@ def _render(number: int, scene: Scene, fields: Sequence[SceneField], budget: flo
         about = _secs(limits.narration[1])
         lines.append(f"  PACE (soft): about {about} s of picture; section budget {_secs(budget)} s")
     return "\n".join(lines)
+
+
+def _said(speech: SceneSpeech) -> list[str]:
+    lines = [f'  SAID (speaker, highest authority): "{speech.text}"']
+    if speech.removed:
+        lines.append(f'    removed as filler: "{" · ".join(speech.removed)}"')
+    return lines
 
 
 def _speech(words: Sequence[Word], drops: Sequence[Drop]) -> SceneSpeech | None:

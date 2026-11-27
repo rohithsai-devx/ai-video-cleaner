@@ -1,7 +1,7 @@
 """Lane P: the screen analyst decides idle; code skips only frames that did not change at all."""
 
 from app.agent.nodes.vlm_context import NOISE_FLOOR, unchanged_context
-from app.contracts.pipeline import Keyframe, PreprocessResult, Script, ScriptBlock, SegContext, Segment
+from app.contracts.pipeline import Keyframe, PreprocessResult, Script, ScriptBlock, SegContext, Segment, Word
 from app.runs.checks import coverage_complete
 from app.runs.packet import build_packet, is_idle
 from tests.agent.test_graph import clip
@@ -145,3 +145,32 @@ def test_vlm_prompt_treats_waiting_as_idle() -> None:
 
     assert "Waiting for a window" in VLM_CONTEXT
     assert "idle true and min_dur 0" in VLM_CONTEXT
+
+
+def test_s3_vlm_prompt_keeps_only_the_work_inside_a_mixed_segment() -> None:
+    """S3: must_keep and min_dur cover the work, never the waiting or playback beside it."""
+    from app.agent.prompts import VLM_CONTEXT
+
+    text = " ".join(VLM_CONTEXT.split())
+    assert (
+        "min_dur counts only the work (actions and their results), never time spent waiting for"
+        " something to appear or watching playback or an animation run" in text
+    )
+    assert (
+        "Cover only the work: never a span of waiting, loading or watching playback, even inside a"
+        " segment that also has work." in text
+    )
+    # the instructions still format: no stray braces were added
+    assert "{max_speed}" in VLM_CONTEXT and VLM_CONTEXT.format(max_speed=2.0)
+
+
+def test_s2_a_still_segment_with_speech_goes_to_the_analyst() -> None:
+    """Code labels a segment idle only when its frames did not change and nothing was said in it."""
+    pre = _two_segment_pre().model_copy(update={"words": [Word(w="waiting", start=1.5, end=2.0)]})
+    bundle = Sequenced([_ctx("x", idle=True), _ctx("y", idle=False)], clip())
+    contexts, ran = _run_node(pre, bundle)
+
+    assert ran.log.count("describe") == 2
+    assert ran.describes[0]["hints"]["seg_id"] == "s0"
+    spoken = next(c for c in contexts if c.seg_id == "s0")
+    assert spoken.by == "vlm" and spoken.idle is True  # the analyst's verdict, not code's

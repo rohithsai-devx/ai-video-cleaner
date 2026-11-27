@@ -187,10 +187,15 @@ Describe the segment so an editor can shorten the recording without losing what 
   animation run out. A segment that only waits gets idle true and min_dur 0.
 - min_dur: the shortest the picture can play, in seconds, and still show the step; max_dur: the
   longest it should play. 0 <= min_dur <= max_dur <= the segment length (end - start).
+  min_dur counts only the work (actions and their results), never time spent waiting for
+  something to appear or watching playback or an animation run: a segment that is mostly waiting
+  gets a min_dur of just its seconds of work.
 - max_speed: how fast this segment can play and stay readable: 1.0 for reading or typing, up to
   {max_speed} for waiting or scrolling.
 - must_keep: [start, end] spans in recording seconds, inside the segment, that must stay visible
-  (a result appearing, a click that matters). Empty when nothing is critical.
+  (a result appearing, a click that matters). Empty when nothing is critical. Cover only the work:
+  never a span of waiting, loading or watching playback, even inside a segment that also has
+  work. The editor can cut whatever no must_keep covers, so a span kept by mistake cannot be cut.
 - screen_text: meaningful visible labels, button names, headings and values, exactly as shown. The
   narration may only name things listed here or spoken, so include every term a viewer would need.
   Leave out browser chrome (tabs, address bar, bookmarks) and operating system UI: they are not

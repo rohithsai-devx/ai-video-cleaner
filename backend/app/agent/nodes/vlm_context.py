@@ -1,5 +1,6 @@
-"""One describe per segment whose frames changed. Segments whose frames did not change are labelled
-in code (unchanged_context); every other idle verdict is the analyst's.
+"""One describe per segment whose frames changed or that has speech. Segments whose frames did not
+change and in which nothing was said are labelled in code (unchanged_context); every other idle
+verdict is the analyst's.
 
 Anchored AI narration: after a non-idle segment is described, one more call names the moments code
 found in it (``anchoring.segment_candidates``): a focused prompt with a before/after frame pair per
@@ -177,11 +178,12 @@ def vlm_context(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any]:
     naming = anchored(state)
     previous_kept_end: float | None = None  # where the last non-idle segment ends: the viewer's "before"
     for seg in state.pre.segments:
-        if unchanged(seg, frames):
+        spoken = " ".join(word.w for word in state.pre.words if seg.start <= word.start < seg.end)
+        # A still segment with speech goes to the analyst: whether it matters is its call, not code's.
+        if unchanged(seg, frames) and not spoken:
             contexts.append(unchanged_context(seg))
             continue
         uris = [frames[fid].uri for fid in select_frames(seg.frame_ids, frames)]
-        spoken = " ".join(word.w for word in state.pre.words if seg.start <= word.start < seg.end)
         hints: dict[str, Any] = {"seg_id": seg.seg_id, "start": seg.start, "end": seg.end}
         if lines:
             hints["story"] = "\n".join(lines[-STORY_LINES:])[-STORY_CHARS:]
