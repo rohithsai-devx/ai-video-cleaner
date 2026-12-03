@@ -1,90 +1,91 @@
 {
- "schemaVersion": 2,
- "source": {
-  "commit": "1cc3d12098c34a971696a459b032ca2798bd0f42",
-  "dirty": true,
-  "statusHash": "34ead8e28d3f203418129c9a66dd8ad0e61eed0b16d54c4cdea0596c294fb729",
-  "taskPaths": [
-   "backend/app",
-   "backend/tests",
-   "frontend/src/features/review",
-   "frontend/src/api/generated/schema.d.ts",
-   "backend/openapi.json",
-   "docs/design/hld-lld.md"
-  ],
-  "taskHash": "97bbd104fea25b3ec69a023c8e98f1f1e1c00ee65dce2ec7a927431d6839c2a6",
-  "verifiedAt": "2026-11-04T11:19:53.087Z"
- },
- "active": {
-  "task": "Review freeze: no unsavable agent choice, and no dead-end review screen",
-  "spec": "none (owner-reported defect: review screen froze after Fix with AI)",
-  "decisions": [
-   "Spot fixes are judged by the same recheck a viewer's save runs: source user, review word rate",
-   "A fix that opens a new failing (check, where) pair is dropped; a spot with no fixes is dropped",
-   "issues_of returns one card per issue_id; structural wins on duplicates",
-   "Approve defaults patch entries in place, never collapsing split scenes",
-   "Cards and the blocking count follow the unsaved draft via PreviewDraft {units, issues}",
-   "Every unavailable Render or Fix with AI states one reason and one unblocking action"
-  ],
-  "blockers": [
-   "live-recovery needs the owner: new recording, API + worker + next dev running"
-  ],
-  "nextAction": "Owner browser check of the recovery path on a new recording, then decide the commit split for the uncommitted tree",
-  "paths": [
-   "backend/app",
-   "backend/tests",
-   "frontend/src/features/review",
-   "frontend/src/api/generated/schema.d.ts",
-   "backend/openapi.json",
-   "docs/design/hld-lld.md"
-  ],
-  "nodeIds": [],
-  "edgeIds": [],
-  "factIds": [],
-  "riskIds": []
- },
- "nodes": [],
- "edges": [],
- "queries": [],
- "facts": [
-  {
-   "id": "f1",
-   "text": "Live freeze cause: spot option 10.5 s narration for 7-9.8 s picture; save refused by checks; draft blocked render and Fix with AI",
-   "paths": [
-    "backend/app/agent/nodes/spot_writer.py"
-   ],
-   "status": "current",
-   "verifiedAt": "2026-11-04T11:19:53.087Z"
+  "schemaVersion": 2,
+  "source": {
+    "commit": "229dd79a3c9fca18a59ae1bbba3e26b1d5e50b32",
+    "dirty": true,
+    "statusHash": "e965947311ed638592195f4c76afeba6bf1835b927ce6bdbf97058ae6a9a3783",
+    "taskPaths": [
+      "evals/metrics/sync.py",
+      "evals/sync_eval.py",
+      "evals/tests/test_sync.py",
+      "frontend/src/features/recorder",
+      "frontend/src/api/upload.ts",
+      "backend/app/videos",
+      "backend/app/pipeline",
+      "backend/app/agent/prompts.py",
+      "backend/migrations"
+    ],
+    "taskHash": "7cbac0de599b1947fd81fec73563ff5f78160e8d8ca4464c5d8a738b197e1c33",
+    "verifiedAt": "2026-11-25T08:25:05.682Z"
   },
-  {
-   "id": "f2",
-   "text": "Duplicate issue_id (same problem text, two reviewer rounds) produced a duplicate React key that dropped one card",
-   "paths": [
-    "backend/app/runs/review.py",
-    "frontend/src/features/review/issues-panel.tsx"
-   ],
-   "status": "current",
-   "verifiedAt": "2026-11-04T11:19:53.087Z"
+  "active": {
+    "task": "Benchmark fixes: verify on a 24-case rerun",
+    "spec": ".coding-powers/specs/benchmark-fixes.md",
+    "decisions": [
+      "Eval-side fixes landed separately (8ebe905); product fixes in lanes R, S, A merged at 3a63b22",
+      "Anchored narration stays off until it beats today on a held-out pair",
+      "Narration-ahead-of-picture is out of scope for these fixes; re-measure after the rerun",
+      "Nothing is pushed; the owner decides push/PR"
+    ],
+    "blockers": [],
+    "nextAction": "Stop dev API/worker, rerun evals/run_eval.py on 3a63b22, compare with bench-2026-11-26-2ce4715, re-score sync; see docs/plan/handoff-2026-12-04.md",
+    "paths": [
+      "backend/app/runs/timeline.py",
+      "backend/app/runs/checks.py",
+      "backend/app/pipeline/segment.py",
+      "backend/app/pipeline/media.py",
+      "backend/app/agent/nodes/orchestrator.py",
+      "backend/app/agent/nodes/vlm_context.py",
+      "backend/app/runs/packet.py",
+      "backend/app/providers/retry.py",
+      "backend/app/agent/prompts.py",
+      "evals/"
+    ],
+    "nodeIds": [],
+    "edgeIds": [],
+    "factIds": [
+      "f-metric",
+      "f-cut"
+    ],
+    "riskIds": []
   },
-  {
-   "id": "f3",
-   "text": "_apply_default_fixes rebuilt entries from a seg_id dict, collapsing split scenes at approve",
-   "paths": [
-    "backend/app/runs/review.py"
-   ],
-   "status": "current",
-   "verifiedAt": "2026-11-04T11:19:53.087Z"
-  },
-  {
-   "id": "f4",
-   "text": "recheck applies fix_options_respected only for source=agent; saves pass user",
-   "paths": [
-    "backend/app/runs/checks.py"
-   ],
-   "status": "current",
-   "verifiedAt": "2026-11-04T11:19:53.087Z"
-  }
- ],
- "risks": [],
- "archive": ".coding-powers/context-archive.jsonl"
+  "nodes": [],
+  "edges": [],
+  "queries": [],
+  "facts": [
+    {
+      "id": "f-metric",
+      "text": "Sync scoring is pure in evals/metrics/sync.py. The runner transcribes the render and asks a vision model; it does not read the edit plan.",
+      "paths": [
+        "evals/metrics/sync.py",
+        "evals/sync_eval.py"
+      ],
+      "status": "current",
+      "verifiedAt": "2026-11-25T08:25:00.000Z"
+    },
+    {
+      "id": "f-cut",
+      "text": "Preprocess probes the raw object, then transcodes it. videos.raw_uri stays the full upload. Video updates are column grants.",
+      "paths": [
+        "backend/app/pipeline/media.py",
+        "backend/migrations/02_rls.sql"
+      ],
+      "status": "current",
+      "verifiedAt": "2026-11-25T08:25:00.000Z"
+    }
+  ],
+  "risks": [
+    {
+      "id": "r-worktree",
+      "text": "Both workers share this worktree. A repo-wide format or git checkout can discard the other lane.",
+      "paths": [
+        "evals",
+        "frontend",
+        "backend"
+      ],
+      "status": "current",
+      "verifiedAt": "2026-11-25T08:25:00.000Z"
+    }
+  ],
+  "archive": ".coding-powers/context-archive.jsonl"
 }

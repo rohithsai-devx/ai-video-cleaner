@@ -180,3 +180,14 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Root cause:** `recheck(..., source=...)` only runs `fix_options_respected` for `source="agent"`; `review.save_edit` and `save_fix` pass `"user"`. Spot validation in `agent/nodes/spot_writer.py` rechecked with the default, so a speed-up option was judged as an agent proposal on a run with `slow_parts` off.
 - **Fix:** `_open_pairs` passes `source="user"` and the review API's `VOICE_WPS`, so generation and save judge the same draft by the same numbers. Guarded by `test_a_speed_fix_is_judged_as_the_viewers_choice_not_the_agents`.
 - **Takeaway:** any pre-save validation must use the same `source` and word rate as the save it predicts; the default is the wrong side of that seam.
+
+### Parallel lane agents and the shared database (2026-11-27)
+- **Symptom:** parallel implementer lanes would collide on the one local Postgres if each ran the full backend suite.
+- **Fix:** lanes run unit tests with `uv run pytest --noconftest` and a dummy DB URL; DB-backed tests and `scripts/check_db.py` run once, by the coordinator, after merging. Agent worktrees can start from a stale base: check `git log -1` and reset to the intended commit first. Symlink the gitignored `evals/renders` and `evals/data` into a lane worktree to use `evals/diagnostics/` replays.
+- **Takeaway:** parallel lanes verify offline; the full suite is a post-merge gate.
+
+### A benchmark during a network outage reports false product failures (2026-11-27)
+- **Symptom:** cases fail with `ProviderError: provider request failed`, `NodeRetriesExhausted`, or `nodename nor servname provided`, and quality judges hit `APIConnectionError`.
+- **Root cause:** a DNS/connection outage; the agent used to retry instantly (fixed by `providers/retry.py`, 60 s budget).
+- **Fix:** rerun those cases; `run_eval.py` has no resume, so wrap `run_eval.main` with a runner that returns `None` for finished case ids.
+- **Takeaway:** check the failure's latency (1–20 ms means no connection) before treating a crash as a product bug.

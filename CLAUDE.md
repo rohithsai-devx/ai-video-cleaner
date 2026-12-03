@@ -13,7 +13,7 @@ A Trupeer-style product: a user records their screen in the browser, an AI agent
 
 Phase 3b (providers and the agent) is in progress. The Stepwise post-upload rework is planned in `docs/plan/post-upload/`. See `docs/plan/phases.md`. Phases 1 and 2 are done (CI green on `main`, repo `rohithsai-devx/ai-video-cleaner`). The user-facing product name is **Stepwise**; frontend layout and rules are in `.coding-powers/specs/phase2.md` and enforced by `frontend/scripts/check-layout.mjs`.
 
-**Start here:** read the handoff at `docs/plan/post-upload/handoff-2026-10-28.md`.
+**Start here:** read the latest handoff, `docs/plan/handoff-2026-12-04.md` (narration sync, benchmark fixes; next action: rerun the benchmark). The earlier one is `docs/plan/post-upload/handoff-2026-10-28.md`.
 
 ## Stack
 
