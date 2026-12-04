@@ -26,10 +26,13 @@ describe("safeNext", () => {
 });
 
 describe("authErrorMessage", () => {
-  it("maps 401 to the wrong-credentials copy", () => {
-    expect(authErrorMessage("sign-in", 401)).toBe("Email or password is wrong");
+  it("maps invalid_credentials to the wrong-credentials copy", () => {
+    expect(authErrorMessage("sign-in", "invalid_credentials")).toBe("Email or password is wrong");
   });
-  it("maps 409 on sign-up to an existing account", () => {
-    expect(authErrorMessage("sign-up", 409)).toMatch(/already exists/);
+  it("maps email_taken on sign-up to an existing account", () => {
+    expect(authErrorMessage("sign-up", "email_taken")).toMatch(/already exists/);
+  });
+  it("falls back when the request never reached the API", () => {
+    expect(authErrorMessage("sign-in", null)).toMatch(/Try again/);
   });
 });

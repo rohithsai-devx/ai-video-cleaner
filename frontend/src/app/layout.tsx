@@ -15,7 +15,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${geist.variable} ${geistMono.variable} ${bricolage.variable}`}>
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${geist.variable} ${geistMono.variable} ${bricolage.variable}`}
+    >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try { if (localStorage.getItem("stepwise-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}`,
+          }}
+        />
+      </head>
       <body>
         <Providers>{children}</Providers>
       </body>

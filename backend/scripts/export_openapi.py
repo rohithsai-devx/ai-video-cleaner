@@ -15,8 +15,7 @@ sys.path.insert(0, str(BACKEND))
 
 OUT = BACKEND / "openapi.json"
 
-# Paths the frontend relies on today; the editor API (docs/design/stepwise-editor.md §10) joins in step 3.
-# Path params normalised to {}.
+# Every path in the API tables of docs/design/stepwise-editor.md §10. Path params normalised to {}.
 REQUIRED: set[tuple[str, str]] = {
     ("post", "/auth/signup"),
     ("post", "/auth/signin"),
@@ -27,6 +26,32 @@ REQUIRED: set[tuple[str, str]] = {
     ("post", "/videos/{}/shares"),
     ("get", "/videos/{}/shares"),
     ("get", "/s/{}"),
+    ("get", "/me"),
+    ("patch", "/videos/{}"),
+    ("delete", "/videos/{}"),
+    ("get", "/videos/{}/events"),
+    ("post", "/videos/{}/input-events"),
+    ("get", "/workspaces/{}/preferences"),
+    ("put", "/workspaces/{}/preferences"),
+    ("get", "/voices"),
+    ("get", "/videos/{}/draft"),
+    ("patch", "/videos/{}/draft"),
+    ("post", "/videos/{}/draft/undo"),
+    ("post", "/videos/{}/draft/redo"),
+    ("post", "/videos/{}/draft/checkout"),
+    ("get", "/videos/{}/versions"),
+    ("post", "/videos/{}/versions"),
+    ("get", "/versions/{}"),
+    ("post", "/videos/{}/chats"),
+    ("get", "/videos/{}/chats"),
+    ("post", "/chats/{}/messages"),
+    ("get", "/chats/{}/events"),
+    ("get", "/chats/{}/stream"),
+    ("post", "/turns/{}/stop"),
+    ("post", "/videos/{}/renders"),
+    ("get", "/renders/{}"),
+    ("get", "/jobs/{}"),
+    ("post", "/jobs/{}/cancel"),
 }
 
 

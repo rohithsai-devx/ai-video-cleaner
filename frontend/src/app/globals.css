@@ -2,6 +2,9 @@
 
 @theme {
   --color-canvas: #fafafa;
+  --color-on-action: #ffffff;
+  --color-action: #6551d3;
+  --color-action-hover: #5946c2;
   --color-surface: #ffffff;
   --color-sunken: #f3f3f3;
   --color-line: #eaeaea;
@@ -25,6 +28,29 @@
   --color-flag: #f5c26b;
   --color-flag-soft: #fff8ec;
 
+  /* Editor, from the owner-approved prototype. Use as bg-ed-panel, text-ed-muted, border-ed-line… */
+  --color-ed-page: #0b0c0f;
+  --color-ed-chrome: #111317;
+  --color-ed-panel: #14161b;
+  --color-ed-raised: #1a1d23;
+  --color-ed-hover: #21252d;
+  --color-ed-line: #252a33;
+  --color-ed-line2: #313744;
+  --color-ed-text: #e6e8ec;
+  --color-ed-muted: #8b919c;
+  --color-ed-dim: #949aa7;
+  --color-ed-accent: #8b7cff;
+  --color-ed-accent2: #b3a8ff;
+  --color-ed-ok: #5fd39a;
+  --color-ed-warn: #f0b35a;
+  --color-ed-danger: #ff6b6b;
+  --color-ed-video: #3b4f78;
+  --color-ed-video-hi: #5875b3;
+  --color-ed-voice: #5a3f7a;
+  --color-ed-voice-hi: #8a62bb;
+  --color-ed-cap: #2f5a55;
+  --color-ed-cap-hi: #4a9088;
+
   --radius-xl: 12px;
   --radius-2xl: 16px;
   --radius-3xl: 24px;
@@ -32,6 +58,88 @@
   --font-sans: var(--font-geist), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --font-display: var(--font-bricolage), var(--font-geist), sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  --color-canvas: var(--color-ed-page);
+  --color-surface: var(--color-ed-panel);
+  --color-sunken: var(--color-ed-raised);
+  --color-line: var(--color-ed-line);
+  --color-line-strong: var(--color-ed-line2);
+  --color-ink: var(--color-ed-text);
+  --color-ink-2: #c0c6d1;
+  --color-muted: #a3aab7;
+  --color-faint: #949aa7;
+  --color-link: #b3a8ff;
+  --color-accent: #b3a8ff;
+  --color-accent-strong: #c5baff;
+  --color-accent-soft: #292345;
+  --color-success: #75dba6;
+  --color-success-soft: #172e25;
+  --color-warning: #f0c17a;
+  --color-warning-soft: #352819;
+  --color-danger: #ff9995;
+  --color-danger-soft: #3b2023;
+  --color-flag: #7e592a;
+  --color-flag-soft: #352819;
+  --color-player: #111317;
+  --color-action: #6b55df;
+  --color-action-hover: #755fe7;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-canvas: #f5f5f9;
+  --color-surface: #fff;
+  --color-sunken: #ececf4;
+  --color-line: #dddde8;
+  --color-line-strong: #c9cada;
+  --color-ink: #20212c;
+  --color-ink-2: #45465a;
+  --color-muted: #545569;
+  --color-faint: #67687e;
+  --color-link: #5640be;
+  --color-accent: #6551d3;
+  --color-accent-strong: #5946c2;
+  --color-accent-soft: #eae5ff;
+  --color-success: #176044;
+  --color-success-soft: #def3e8;
+  --color-warning: #754711;
+  --color-warning-soft: #fff1db;
+  --color-danger: #a22532;
+  --color-danger-soft: #fce7e8;
+  --color-flag: #cd9b54;
+  --color-flag-soft: #fff1db;
+  --color-ed-page: #f5f5f9;
+  --color-ed-chrome: #fafaff;
+  --color-ed-panel: #fff;
+  --color-ed-raised: #f0eff8;
+  --color-ed-hover: #e9e6f5;
+  --color-ed-line: #dddde8;
+  --color-ed-line2: #c9cada;
+  --color-ed-text: #20212c;
+  --color-ed-muted: #545569;
+  --color-ed-dim: #67687e;
+  --color-ed-accent: #6551d3;
+  --color-ed-accent2: #5946c2;
+  --color-ed-ok: #176044;
+  --color-ed-warn: #754711;
+  --color-ed-danger: #a22532;
+  --color-ed-video: #dce6ff;
+  --color-ed-video-hi: #c4d4ff;
+  --color-ed-voice: #e6d8f5;
+  --color-ed-voice-hi: #d7c1ec;
+  --color-ed-cap: #ccebe4;
+  --color-ed-cap-hi: #b9dfd4;
+}
+
+.theme-moon,
+[data-theme="light"] .theme-sun {
+  display: none;
+}
+[data-theme="light"] .theme-moon {
+  display: block;
 }
 
 /* Base rules live in a layer so Tailwind utilities (text-white on a dark link button) can override them. */
@@ -55,7 +163,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-ink);
+    outline: 2px solid var(--color-link);
     outline-offset: 2px;
   }
 }

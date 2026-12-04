@@ -2,13 +2,14 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from psycopg import errors
 
 from app.auth.dependencies import CurrentUser
 from app.auth.schemas import Me, MeUser, MeWorkspace, SignIn, SignUp, Token
 from app.auth.security import hash_password, issue_token, verify_password
 from app.shared.db import anon_tx, set_user, tenant_tx
+from app.shared.errors import problem, unauthorized
 
 router = APIRouter(tags=["auth"])
 
@@ -33,7 +34,7 @@ async def signup(body: SignUp) -> Token:
             await set_user(conn, user_id)
             await conn.execute("select app.create_workspace(%s)", (_workspace_name(body),))
     except errors.UniqueViolation:
-        raise HTTPException(status.HTTP_409_CONFLICT, "email already registered") from None
+        raise problem(status.HTTP_409_CONFLICT, "email_taken", "email already registered") from None
     return issue_token(user_id)
 
 
@@ -46,8 +47,11 @@ async def signin(body: SignIn) -> Token:
         row = await cur.fetchone()
     stored = row["password_hash"] if row else None
     if not await verify_password(stored, body.password) or row is None:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, "invalid email or password", headers={"WWW-Authenticate": "Bearer"}
+        raise problem(
+            status.HTTP_401_UNAUTHORIZED,
+            "invalid_credentials",
+            "invalid email or password",
+            {"WWW-Authenticate": "Bearer"},
         )
     return issue_token(row["user_id"])
 
@@ -63,7 +67,5 @@ async def me(user_id: CurrentUser) -> Me:
         )
         workspaces = await cur.fetchall()
     if user is None:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, "unknown user", headers={"WWW-Authenticate": "Bearer"}
-        )
+        raise unauthorized("unknown user")
     return Me(user=MeUser(**user), workspaces=[MeWorkspace(**w) for w in workspaces])

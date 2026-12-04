@@ -178,6 +178,44 @@ describe("uploadRecording", () => {
     expect(onProgress).toHaveBeenLastCalledWith(1234, 1234);
   });
 
+  it("sends the intent, settings snapshot and capture surface in POST /videos", async () => {
+    const gcs = fakeGcs();
+    const bodies: unknown[] = [];
+    const client = createFetchClient<paths>({
+      baseUrl: "http://api.test",
+      fetch: (async (req: Request) => {
+        const path = new URL(req.url).pathname;
+        const text = await req.text();
+        bodies.push(text ? JSON.parse(text) : null);
+        if (path === "/videos")
+          return Response.json({ video_id: "v1", upload_url: UPLOAD_URL }, { status: 201 });
+        return Response.json({ id: "v1" }, { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const settings = {
+      voice: { mode: "original" as const, voice_id: "coral" },
+      cleanup: { pauses: true, filler: false, retakes: true, slow_parts: false },
+      captions: { enabled: true, style: "bold" as const },
+      style: { zoom: false, cursor_highlight: true, background: true },
+    };
+    await uploadRecording({
+      blob: blobOf(10),
+      title: "Demo",
+      intent: "Onboarding for support",
+      settings,
+      captureSurface: "browser",
+      durationS: 10,
+      client,
+      fetch: gcs.impl,
+    });
+    expect(bodies[0]).toEqual({
+      title: "Demo",
+      intent: "Onboarding for support",
+      settings,
+      capture_surface: "browser",
+    });
+  });
+
   it("sends self spans when the recorder marked the Stepwise tab", async () => {
     const gcs = fakeGcs();
     const api: { path: string; body: unknown }[] = [];

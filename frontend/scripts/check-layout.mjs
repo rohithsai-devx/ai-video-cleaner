@@ -1,16 +1,17 @@
 #!/usr/bin/env node
-// Enforces the frontend layout from .coding-powers/specs/phase2.md. Run from frontend/: node scripts/check-layout.mjs
-// Workers must not edit this file; acceptance A5 pins its sha256.
+// Enforces the frontend layout (CLAUDE.md, docs/design/stepwise-editor.md). Run from frontend/: node scripts/check-layout.mjs
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const SRC = join(ROOT, "src");
 const TOP = new Set(["app", "features", "api", "ui", "lib"]);
-const FEATURES = new Set(["auth", "videos", "recorder", "runs", "review", "shares"]);
+const FEATURES = new Set(["auth", "videos", "recorder", "shares", "editor", "chat", "preferences"]);
 const CODE = /\.(ts|tsx|mts)$/;
 // Only these places talk to the network directly; everything else goes through src/api.
 const FETCH_OK = ["api/", "app/api/", "lib/server/"];
+// The dev-only mock layer (frontend/mocks) is reachable from exactly one file, so step 3 can delete it.
+const MOCKS_OK = "app/mock-gate.tsx";
 
 const errors = [];
 const err = (file, msg) => errors.push(`${file}: ${msg}`);
@@ -65,13 +66,16 @@ for (const abs of walk(SRC).filter((p) => CODE.test(p))) {
     if (top === "features" && itop === "app") err(file, `features do not import app/ (got @/${imp})`);
     if (imp.startsWith("lib/server") && /^\s*["']use client["']/m.test(text)) err(file, "client components cannot import lib/server");
   }
+  if (/(?:from|import)\s*\(?\s*["'](?:\.\.\/)+mocks\//.test(text) && rel !== MOCKS_OK) {
+    err(file, `only ${MOCKS_OK} may import the dev mock layer`);
+  }
   if (/\bfetch\s*\(/.test(text) && !FETCH_OK.some((p) => rel.startsWith(p))) {
     err(file, "call the network through src/api (generated client), not fetch()");
   }
   if (/document\.cookie|localStorage\.\w+\(\s*["'][^"']*token/i.test(text)) {
     err(file, "the session token lives only in the httpOnly cookie");
   }
-  const schemaNames = "Video|VideoCreated|Run|RunSummary|Proposal|ProposalView|Script|ScriptBlock|EditPlan|EDLEntry|SegContext|ShareCreated|SharePublic|Token|RunStatusEvent|RunProposalReadyEvent|RunDoneEvent|RunFailedEvent";
+  const schemaNames = "Video|VideoCreated|ShareCreated|SharePublic|Token|DraftView|EditDocView|EditDoc|Clip|LineView|Op|PlaybackPlan|PlaybackUnit|MediaView|VersionListItem|VersionView|ChatEvent|VideoEvent|Mention|Preferences|Render";
   if (new RegExp(`^\\s*export\\s+(interface|type)\\s+(${schemaNames})\\b`, "m").test(text) && top !== "api") {
     err(file, "API types come from src/api/generated; do not redeclare them");
   }

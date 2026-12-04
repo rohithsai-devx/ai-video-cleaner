@@ -37,7 +37,10 @@ describe("POST /api/auth/signin", () => {
 
   it("passes a 401 through without a cookie", async () => {
     fetchMock.mockResolvedValue(
-      Response.json({ detail: "invalid email or password" }, { status: 401 }),
+      Response.json(
+        { code: "invalid_credentials", message: "invalid email or password" },
+        { status: 401 },
+      ),
     );
     const res = await POST(signin());
     expect(res.status).toBe(401);

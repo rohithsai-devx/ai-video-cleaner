@@ -9,16 +9,26 @@ from pathlib import PurePosixPath
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Body, HTTPException, Query, status
+from fastapi import APIRouter, Body, Query, status
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from app.auth import CurrentUser
+from app.contracts.preferences import Preferences
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.db import Conn, tenant_tx
-from app.shared.errors import not_found
+from app.shared.errors import NOT_BUILT, not_built, not_found, problem
 from app.shared.storage import GcsStorage, StorageDep
-from app.videos.schemas import Page, Video, VideoCreate, VideoCreated, VideoUploaded
+from app.videos.schemas import (
+    InputEventsCreate,
+    Page,
+    Video,
+    VideoCreate,
+    VideoCreated,
+    VideoEvent,
+    VideoUpdate,
+    VideoUploaded,
+)
 
 router = APIRouter(tags=["videos"])
 log = logging.getLogger(__name__)
@@ -45,6 +55,9 @@ def to_video(row: dict[str, Any], playback_url: str | None = None, poster_url: s
         updated_at=row["updated_at"],
         playback_url=playback_url,
         poster_url=poster_url,
+        intent=row.get("intent"),
+        settings=Preferences.model_validate(row["settings"]) if row.get("settings") else None,
+        capture_surface=row.get("capture_surface"),
     )
 
 
@@ -78,10 +91,11 @@ async def create_video(body: VideoCreate, user_id: CurrentUser, storage: Storage
         )
         ws = await cur.fetchone()
         if ws is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "user has no workspace")
+            raise problem(status.HTTP_409_CONFLICT, "no_workspace", "user has no workspace")
         cur = await conn.execute(
-            "insert into videos (workspace_id, owner_id, title) values (%s, app.uid(), %s) returning id",
-            (ws["id"], body.title),
+            "insert into videos (workspace_id, owner_id, title, intent, settings, capture_surface)"
+            " values (%s, app.uid(), %s, %s, %s, %s) returning id",
+            (ws["id"], body.title, body.intent, Jsonb(body.settings.model_dump()), body.capture_surface),
         )
         row = await cur.fetchone()
         assert row is not None
@@ -105,8 +119,9 @@ async def confirm_upload(
 ) -> Video:
     meta = body or VideoUploaded()
     if meta.duration_s is not None and meta.duration_s > MAX_RECORDING_SECONDS:
-        raise HTTPException(
+        raise problem(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "too_long",
             f"recording is longer than {MAX_RECORDING_SECONDS} seconds",
         )
     uri = storage.raw_uri(video_id)
@@ -144,9 +159,9 @@ async def confirm_upload(
     if row is None:
         raise not_found()
     if not present:
-        raise HTTPException(status.HTTP_409_CONFLICT, "upload not found in storage")
+        raise problem(status.HTTP_409_CONFLICT, "upload_missing", "upload not found in storage")
     if not updated and row["status"] != "uploaded":
-        raise HTTPException(status.HTTP_409_CONFLICT, f"video is {row['status']}, not uploading")
+        raise problem(status.HTTP_409_CONFLICT, "wrong_status", f"video is {row['status']}, not uploading")
     return await video_with_playback(storage, row)
 
 
@@ -159,7 +174,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         ts, _, vid = base64.urlsafe_b64decode(cursor.encode()).decode().partition("|")
         return datetime.fromisoformat(ts), UUID(vid)
     except (ValueError, binascii.Error, UnicodeDecodeError):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid cursor") from None
+        raise problem(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_cursor", "invalid cursor") from None
 
 
 @router.get("/videos")
@@ -199,3 +214,27 @@ async def get_video(video_id: UUID, user_id: CurrentUser, storage: StorageDep) -
     if row is None:
         raise not_found()
     return await video_with_playback(storage, row)
+
+
+# --- editor-era routes (docs/design/stepwise-editor.md §10): contracts only until build step 3 ---
+
+
+@router.patch("/videos/{video_id}", responses=NOT_BUILT)
+async def update_video(video_id: UUID, body: VideoUpdate, user_id: CurrentUser) -> Video:
+    raise not_built()
+
+
+@router.delete("/videos/{video_id}", status_code=status.HTTP_204_NO_CONTENT, responses=NOT_BUILT)
+async def delete_video(video_id: UUID, user_id: CurrentUser) -> None:
+    raise not_built()
+
+
+@router.get("/videos/{video_id}/events", response_model=VideoEvent, responses=NOT_BUILT)
+async def video_events(video_id: UUID, user_id: CurrentUser) -> None:
+    """Server-sent events: each frame is `event: <type>`, `data: <VideoEvent>`."""
+    raise not_built()
+
+
+@router.post("/videos/{video_id}/input-events", status_code=status.HTTP_204_NO_CONTENT, responses=NOT_BUILT)
+async def add_input_events(video_id: UUID, body: InputEventsCreate, user_id: CurrentUser) -> None:
+    raise not_built()

@@ -1,6 +1,8 @@
 import type { Client } from "openapi-fetch";
 import { fetchClient } from "./client";
+import { transportFetch } from "./transport";
 import type { paths } from "./generated/schema";
+import type { PreferencesInput, Video } from "./types";
 
 /**
  * Resumable upload of a finished recording straight to the GCS session URL.
@@ -39,7 +41,7 @@ export async function putResumable(
   blob: Blob,
   opts: PutResumableOptions = {},
 ): Promise<void> {
-  const doFetch = opts.fetch ?? globalThis.fetch.bind(globalThis);
+  const doFetch = opts.fetch ?? transportFetch;
   const chunkSize = opts.chunkSize ?? CHUNK_SIZE;
   const maxRetries = opts.maxRetries ?? 5;
   const delay = opts.retryDelayMs ?? defaultDelay;
@@ -117,6 +119,12 @@ export type UploadRecordingInput = {
   /** Retry backoff for the poster upload (tests pass zero). */
   posterRetryDelayMs?: (attempt: number) => number;
   title: string;
+  /** What the video is for, in the user's words (the agent's brief). */
+  intent?: string | null;
+  /** The pre-record choices snapshot stored on the video. */
+  settings?: PreferencesInput;
+  /** displaySurface of the shared track: browser (tab), window or monitor. */
+  captureSurface?: Video["capture_surface"];
   durationS: number;
   width?: number;
   height?: number;
@@ -138,7 +146,14 @@ export async function uploadRecording(input: UploadRecordingInput): Promise<{ vi
   const client = input.client ?? fetchClient;
   let session = input.session;
   if (!session) {
-    const created = await client.POST("/videos", { body: { title: input.title } });
+    const created = await client.POST("/videos", {
+      body: {
+        title: input.title,
+        ...(input.intent ? { intent: input.intent } : {}),
+        ...(input.settings ? { settings: input.settings } : {}),
+        ...(input.captureSurface ? { capture_surface: input.captureSurface } : {}),
+      },
+    });
     if (!created.data) throw new Error("Could not start the upload");
     session = {
       videoId: created.data.video_id,

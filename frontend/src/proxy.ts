@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/lib/server/cookie-name";
 
 // Optimistic gate only: the API still authorizes every request with the token.
-const APP_ROUTES = ["/library", "/record", "/videos", "/runs"];
+const APP_ROUTES = ["/library", "/record", "/videos"];
 const AUTH_ROUTES = ["/sign-in", "/sign-up"];
 
 function under(pathname: string, roots: string[]): boolean {
@@ -25,12 +25,5 @@ export function proxy(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  matcher: [
-    "/library/:path*",
-    "/record/:path*",
-    "/videos/:path*",
-    "/runs/:path*",
-    "/sign-in",
-    "/sign-up",
-  ],
+  matcher: ["/library/:path*", "/record/:path*", "/videos/:path*", "/sign-in", "/sign-up"],
 };

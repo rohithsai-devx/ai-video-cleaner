@@ -53,7 +53,7 @@ async def test_raw_share_plays_the_upload_and_cleaned_share_is_not_available_yet
 
     cleaned = await api.post(path, json={"kind": "cleaned"}, headers=h)
     assert cleaned.status_code == 409, cleaned.text
-    assert cleaned.json()["detail"]["code"] == "cleaned_not_available"
+    assert cleaned.json()["code"] == "cleaned_not_available"
 
     raw = await api.post(path, json={"kind": "raw"}, headers=h)
     assert raw.status_code == 201, raw.text
@@ -82,4 +82,4 @@ async def test_raw_share_requires_uploaded_object(api: httpx.AsyncClient, publis
     response = await api.post(path, json={"kind": "raw"}, headers=h)
 
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "raw_not_available"
+    assert response.json()["code"] == "raw_not_available"

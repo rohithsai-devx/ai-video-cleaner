@@ -1,3 +1,4 @@
+import { ThemeToggle } from "@/ui/theme-toggle";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -59,6 +60,7 @@ export default async function PublicSharePage({ params }: { params: Promise<{ sl
         <Link href="/" className="text-sm text-muted no-underline hover:text-ink">
           Record your own
         </Link>
+        <ThemeToggle className="ml-auto" />
       </header>
       <main className="mx-auto flex max-w-[1240px] flex-col gap-4 px-4 py-8 sm:px-8">
         <video

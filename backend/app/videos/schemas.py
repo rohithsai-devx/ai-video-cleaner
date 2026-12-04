@@ -1,28 +1,41 @@
 """Video request and response models."""
 
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 from app.contracts.enums import VideoStatus
+from app.contracts.jobs import Job
+from app.contracts.model import ApiModel
+from app.contracts.preferences import Preferences
+
+CaptureSurface = Literal["browser", "window", "monitor"]  # getDisplayMedia's displaySurface
 
 
-class Page[T](BaseModel):
+class Page[T](ApiModel):
     items: list[T]
     next_cursor: str | None = None
 
 
-class VideoCreate(BaseModel):
+class VideoCreate(ApiModel):
     title: str = Field(default="Untitled recording", min_length=1, max_length=200)
+    intent: str | None = Field(default=None, max_length=2000)  # what this video is for
+    settings: Preferences = Field(default_factory=Preferences)  # snapshot of the pre-record choices
+    capture_surface: CaptureSurface | None = None
 
 
-class VideoCreated(BaseModel):
+class VideoUpdate(ApiModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class VideoCreated(ApiModel):
     video_id: str
     upload_url: str
     poster_upload_url: str | None = None  # null if the poster session could not be opened
 
 
-class VideoUploaded(BaseModel):
+class VideoUploaded(ApiModel):
     """Optional metadata the recorder knows at upload time; all fields may be omitted."""
 
     duration_s: float | None = Field(default=None, gt=0)
@@ -51,7 +64,7 @@ class VideoUploaded(BaseModel):
         return self
 
 
-class Video(BaseModel):
+class Video(ApiModel):
     id: str
     workspace_id: str
     title: str
@@ -65,3 +78,70 @@ class Video(BaseModel):
     playback_url: str | None = None
     poster_url: str | None = None
     original_download_url: str | None = None
+    intent: str | None = None
+    settings: Preferences | None = None  # null for recordings made before preferences existed
+    capture_surface: CaptureSurface | None = None
+    error: str | None = None  # why processing failed, when status is failed
+    head_version_n: int | None = None  # the newest saved version's number; null before v1
+
+
+class InputEventIn(ApiModel):
+    t: float = Field(ge=0)  # recording seconds
+    kind: Literal["click", "scroll", "key"]
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    button: Literal["left", "right", "middle"] | None = None
+
+
+class InputEventsCreate(ApiModel):
+    """Exact input events from a capture source; v1 writes vision events server-side instead."""
+
+    source: Literal["extension", "desktop"]
+    events: list[InputEventIn] = Field(min_length=1, max_length=5000)
+
+
+# --- video-level stream (GET /videos/{id}/events): non-chat updates ---
+
+
+class VideoStatusData(ApiModel):
+    status: VideoStatus
+    stage: str | None = None  # a readable step while processing, e.g. "Transcribing"
+
+
+class VideoStatusEvent(ApiModel):
+    type: Literal["video.status"]
+    data: VideoStatusData
+
+
+class DraftChangedData(ApiModel):
+    rev: int
+    by: Literal["agent", "user"]
+
+
+class DraftChangedEvent(ApiModel):
+    type: Literal["draft.changed"]
+    data: DraftChangedData
+
+
+class AudioReadyData(ApiModel):
+    line_id: str
+    dur: float
+    url: str
+
+
+class AudioReadyEvent(ApiModel):
+    type: Literal["audio.ready"]
+    data: AudioReadyData
+
+
+class JobUpdatedEvent(ApiModel):
+    """A render, voice or preprocess job changed status or progress (design §10 Jobs)."""
+
+    type: Literal["job.updated"]
+    data: Job
+
+
+VideoEvent = Annotated[
+    VideoStatusEvent | DraftChangedEvent | AudioReadyEvent | JobUpdatedEvent,
+    Field(discriminator="type"),
+]

@@ -30,21 +30,21 @@ export function AuthForm({ mode, next }: { mode: AuthMode; next?: string }) {
     setPending(true);
     setError(null);
     try {
-      const { response } =
+      const { response, error: body } =
         mode === "sign-in"
           ? await fetchClient.POST("/auth/signin", { body: { email, password } })
           : await fetchClient.POST("/auth/signup", {
               body: { email, password, name: String(form.get("name") ?? "").trim() || null },
             });
       if (!response.ok) {
-        setError(authErrorMessage(mode, response.status));
+        setError(authErrorMessage(mode, body?.code ?? null));
         setPending(false);
         return;
       }
       router.replace(destination);
       router.refresh();
     } catch {
-      setError(authErrorMessage(mode, 0));
+      setError(authErrorMessage(mode, null));
       setPending(false);
     }
   }
@@ -56,7 +56,7 @@ export function AuthForm({ mode, next }: { mode: AuthMode; next?: string }) {
       className="flex w-full max-w-[380px] flex-col gap-5"
     >
       <div className="flex flex-col gap-2">
-        <h1 className="font-display text-5xl font-medium tracking-tight text-ink">{copy.title}</h1>
+        <h1 className="font-sans text-3xl font-semibold tracking-tight text-ink">{copy.title}</h1>
         <p className="text-[15px] leading-relaxed text-muted">
           Record your screen, let the agent tidy it, share a clean video.
         </p>

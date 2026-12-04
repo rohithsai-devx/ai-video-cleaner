@@ -1,0 +1,23 @@
+[
+  {
+    "id": "coral",
+    "label": "Coral",
+    "hint": "Warm, calm",
+    "sample_path": "/voice-samples/coral.mp3",
+    "wps": 3.07
+  },
+  {
+    "id": "ash",
+    "label": "Ash",
+    "hint": "Clear, steady",
+    "sample_path": "/voice-samples/ash.mp3",
+    "wps": 2.94
+  },
+  {
+    "id": "sage",
+    "label": "Sage",
+    "hint": "Neutral, crisp",
+    "sample_path": "/voice-samples/sage.mp3",
+    "wps": 3.29
+  }
+]

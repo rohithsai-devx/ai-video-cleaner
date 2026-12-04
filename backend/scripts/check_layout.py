@@ -12,7 +12,7 @@ APP = BACKEND / "app"
 TESTS = BACKEND / "tests"
 
 # Domains with a router; the editor domains arrive in build step 3 (docs/design/stepwise-editor.md §17).
-DOMAINS = {"auth", "videos", "shares", "edits", "chats", "voice", "renders", "preferences"}
+DOMAINS = {"auth", "videos", "shares", "edits", "chats", "voice", "renders", "preferences", "jobs"}
 # pipeline: plain-code jobs; agent: the Deep Agents loop (step 4); providers: the provider factory
 TOP_LEVEL = DOMAINS | {"shared", "contracts", "pipeline", "agent", "providers", "main.py", "__init__.py"}
 # names that hide what a file holds, or the pre-restructure layer folders

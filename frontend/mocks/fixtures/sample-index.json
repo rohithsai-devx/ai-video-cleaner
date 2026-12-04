@@ -1,0 +1,2554 @@
+{
+  "_fixture": "Mock context index for the sample recording (evals clip google-sheets-Google_Sheets_B_Task_2). words: the cached STT run in evals/data/cache, kept only inside ffmpeg-detected speech; change: the cached 1 fps frame diff; scenes and clicks: written by hand from 1 fps frames (stand-in for the VLM pass and vision click detection).",
+  "video": {
+    "duration": 150.0,
+    "fps": 30.0,
+    "w": 1920,
+    "h": 1080,
+    "surface": "browser"
+  },
+  "timeline": [
+    {
+      "t": 0,
+      "ts": "00:00",
+      "frame": "f0000",
+      "change": 0.0,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 1,
+      "ts": "00:01",
+      "frame": "f0001",
+      "change": 0.0001,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 2,
+      "ts": "00:02",
+      "frame": "f0002",
+      "change": 0.0001,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 3,
+      "ts": "00:03",
+      "frame": "f0003",
+      "change": 0.0001,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 4,
+      "ts": "00:04",
+      "frame": "f0004",
+      "change": 0.0001,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 5,
+      "ts": "00:05",
+      "frame": "f0005",
+      "change": 0.0001,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 6,
+      "ts": "00:06",
+      "frame": "f0006",
+      "change": 0.0001,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 7,
+      "ts": "00:07",
+      "frame": "f0007",
+      "change": 0.0002,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 8,
+      "ts": "00:08",
+      "frame": "f0008",
+      "change": 0.0003,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 9,
+      "ts": "00:09",
+      "frame": "f0009",
+      "change": 0.0007,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 10,
+      "ts": "00:10",
+      "frame": "f0010",
+      "change": 0.0006,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 11,
+      "ts": "00:11",
+      "frame": "f0011",
+      "change": 0.0001,
+      "scene": "s1",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 12,
+      "ts": "00:12",
+      "frame": "f0012",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 13,
+      "ts": "00:13",
+      "frame": "f0013",
+      "change": 0.0006,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "No",
+      "utt": "u1",
+      "clicks": [0, 1]
+    },
+    {
+      "t": 14,
+      "ts": "00:14",
+      "frame": "f0014",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "No This is again",
+      "utt": "u1",
+      "clicks": []
+    },
+    {
+      "t": 15,
+      "ts": "00:15",
+      "frame": "f0015",
+      "change": 0.0011,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "again one resource",
+      "utt": "u1",
+      "clicks": []
+    },
+    {
+      "t": 16,
+      "ts": "00:16",
+      "frame": "f0016",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "it",
+      "utt": "u1",
+      "clicks": []
+    },
+    {
+      "t": 17,
+      "ts": "00:17",
+      "frame": "f0017",
+      "change": 0.0002,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "it Silk Sperry",
+      "utt": "u1",
+      "clicks": []
+    },
+    {
+      "t": 18,
+      "ts": "00:18",
+      "frame": "f0018",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "Sperry 2",
+      "utt": "u1",
+      "clicks": []
+    },
+    {
+      "t": 19,
+      "ts": "00:19",
+      "frame": "f0019",
+      "change": 0.0001,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 20,
+      "ts": "00:20",
+      "frame": "f0020",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 21,
+      "ts": "00:21",
+      "frame": "f0021",
+      "change": 0.0001,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 22,
+      "ts": "00:22",
+      "frame": "f0022",
+      "change": 0.0005,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 23,
+      "ts": "00:23",
+      "frame": "f0023",
+      "change": 0.0002,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 24,
+      "ts": "00:24",
+      "frame": "f0024",
+      "change": 0.0003,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 25,
+      "ts": "00:25",
+      "frame": "f0025",
+      "change": 0.0004,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 26,
+      "ts": "00:26",
+      "frame": "f0026",
+      "change": 0.0002,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 27,
+      "ts": "00:27",
+      "frame": "f0027",
+      "change": 0.0002,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "This one",
+      "utt": "u2",
+      "clicks": []
+    },
+    {
+      "t": 28,
+      "ts": "00:28",
+      "frame": "f0028",
+      "change": 0.0003,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "is from Silk Sperry 2",
+      "utt": "u2",
+      "clicks": []
+    },
+    {
+      "t": 29,
+      "ts": "00:29",
+      "frame": "f0029",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": true,
+      "speech": "2",
+      "utt": "u2",
+      "clicks": []
+    },
+    {
+      "t": 30,
+      "ts": "00:30",
+      "frame": "f0030",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 31,
+      "ts": "00:31",
+      "frame": "f0031",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 32,
+      "ts": "00:32",
+      "frame": "f0032",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 33,
+      "ts": "00:33",
+      "frame": "f0033",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 34,
+      "ts": "00:34",
+      "frame": "f0034",
+      "change": 0.0002,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 35,
+      "ts": "00:35",
+      "frame": "f0035",
+      "change": 0.0004,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 36,
+      "ts": "00:36",
+      "frame": "f0036",
+      "change": 0.0,
+      "scene": "s2",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 37,
+      "ts": "00:37",
+      "frame": "f0037",
+      "change": 0.0006,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 38,
+      "ts": "00:38",
+      "frame": "f0038",
+      "change": 0.0001,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 39,
+      "ts": "00:39",
+      "frame": "f0039",
+      "change": 0.0001,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 40,
+      "ts": "00:40",
+      "frame": "f0040",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 41,
+      "ts": "00:41",
+      "frame": "f0041",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 42,
+      "ts": "00:42",
+      "frame": "f0042",
+      "change": 0.0004,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 43,
+      "ts": "00:43",
+      "frame": "f0043",
+      "change": 0.0029,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 44,
+      "ts": "00:44",
+      "frame": "f0044",
+      "change": 0.003,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 45,
+      "ts": "00:45",
+      "frame": "f0045",
+      "change": 0.0001,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 46,
+      "ts": "00:46",
+      "frame": "f0046",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 47,
+      "ts": "00:47",
+      "frame": "f0047",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 48,
+      "ts": "00:48",
+      "frame": "f0048",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 49,
+      "ts": "00:49",
+      "frame": "f0049",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 50,
+      "ts": "00:50",
+      "frame": "f0050",
+      "change": 0.0001,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 51,
+      "ts": "00:51",
+      "frame": "f0051",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 52,
+      "ts": "00:52",
+      "frame": "f0052",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 53,
+      "ts": "00:53",
+      "frame": "f0053",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 54,
+      "ts": "00:54",
+      "frame": "f0054",
+      "change": 0.0001,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 55,
+      "ts": "00:55",
+      "frame": "f0055",
+      "change": 0.0001,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 56,
+      "ts": "00:56",
+      "frame": "f0056",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 57,
+      "ts": "00:57",
+      "frame": "f0057",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 58,
+      "ts": "00:58",
+      "frame": "f0058",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 59,
+      "ts": "00:59",
+      "frame": "f0059",
+      "change": 0.0002,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 60,
+      "ts": "01:00",
+      "frame": "f0060",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 61,
+      "ts": "01:01",
+      "frame": "f0061",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 62,
+      "ts": "01:02",
+      "frame": "f0062",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 63,
+      "ts": "01:03",
+      "frame": "f0063",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 64,
+      "ts": "01:04",
+      "frame": "f0064",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 65,
+      "ts": "01:05",
+      "frame": "f0065",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 66,
+      "ts": "01:06",
+      "frame": "f0066",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 67,
+      "ts": "01:07",
+      "frame": "f0067",
+      "change": 0.0002,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 68,
+      "ts": "01:08",
+      "frame": "f0068",
+      "change": 0.0,
+      "scene": "s3",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 69,
+      "ts": "01:09",
+      "frame": "f0069",
+      "change": 0.0004,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": [2]
+    },
+    {
+      "t": 70,
+      "ts": "01:10",
+      "frame": "f0070",
+      "change": 0.0033,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 71,
+      "ts": "01:11",
+      "frame": "f0071",
+      "change": 0.0002,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 72,
+      "ts": "01:12",
+      "frame": "f0072",
+      "change": 0.0014,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": [3]
+    },
+    {
+      "t": 73,
+      "ts": "01:13",
+      "frame": "f0073",
+      "change": 0.0009,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 74,
+      "ts": "01:14",
+      "frame": "f0074",
+      "change": 0.0019,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 75,
+      "ts": "01:15",
+      "frame": "f0075",
+      "change": 0.001,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 76,
+      "ts": "01:16",
+      "frame": "f0076",
+      "change": 0.0,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 77,
+      "ts": "01:17",
+      "frame": "f0077",
+      "change": 0.0,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 78,
+      "ts": "01:18",
+      "frame": "f0078",
+      "change": 0.0,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 79,
+      "ts": "01:19",
+      "frame": "f0079",
+      "change": 0.004,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": [4]
+    },
+    {
+      "t": 80,
+      "ts": "01:20",
+      "frame": "f0080",
+      "change": 0.0015,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 81,
+      "ts": "01:21",
+      "frame": "f0081",
+      "change": 0.0012,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 82,
+      "ts": "01:22",
+      "frame": "f0082",
+      "change": 0.0007,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 83,
+      "ts": "01:23",
+      "frame": "f0083",
+      "change": 0.0015,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 84,
+      "ts": "01:24",
+      "frame": "f0084",
+      "change": 0.0016,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 85,
+      "ts": "01:25",
+      "frame": "f0085",
+      "change": 0.0013,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 86,
+      "ts": "01:26",
+      "frame": "f0086",
+      "change": 0.0012,
+      "scene": "s4",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 87,
+      "ts": "01:27",
+      "frame": "f0087",
+      "change": 0.0001,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 88,
+      "ts": "01:28",
+      "frame": "f0088",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 89,
+      "ts": "01:29",
+      "frame": "f0089",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 90,
+      "ts": "01:30",
+      "frame": "f0090",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 91,
+      "ts": "01:31",
+      "frame": "f0091",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 92,
+      "ts": "01:32",
+      "frame": "f0092",
+      "change": 0.0002,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 93,
+      "ts": "01:33",
+      "frame": "f0093",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 94,
+      "ts": "01:34",
+      "frame": "f0094",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 95,
+      "ts": "01:35",
+      "frame": "f0095",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 96,
+      "ts": "01:36",
+      "frame": "f0096",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 97,
+      "ts": "01:37",
+      "frame": "f0097",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 98,
+      "ts": "01:38",
+      "frame": "f0098",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 99,
+      "ts": "01:39",
+      "frame": "f0099",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 100,
+      "ts": "01:40",
+      "frame": "f0100",
+      "change": 0.0002,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 101,
+      "ts": "01:41",
+      "frame": "f0101",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 102,
+      "ts": "01:42",
+      "frame": "f0102",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 103,
+      "ts": "01:43",
+      "frame": "f0103",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 104,
+      "ts": "01:44",
+      "frame": "f0104",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 105,
+      "ts": "01:45",
+      "frame": "f0105",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 106,
+      "ts": "01:46",
+      "frame": "f0106",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 107,
+      "ts": "01:47",
+      "frame": "f0107",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 108,
+      "ts": "01:48",
+      "frame": "f0108",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 109,
+      "ts": "01:49",
+      "frame": "f0109",
+      "change": 0.0002,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 110,
+      "ts": "01:50",
+      "frame": "f0110",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 111,
+      "ts": "01:51",
+      "frame": "f0111",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 112,
+      "ts": "01:52",
+      "frame": "f0112",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 113,
+      "ts": "01:53",
+      "frame": "f0113",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 114,
+      "ts": "01:54",
+      "frame": "f0114",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 115,
+      "ts": "01:55",
+      "frame": "f0115",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 116,
+      "ts": "01:56",
+      "frame": "f0116",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 117,
+      "ts": "01:57",
+      "frame": "f0117",
+      "change": 0.0002,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 118,
+      "ts": "01:58",
+      "frame": "f0118",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 119,
+      "ts": "01:59",
+      "frame": "f0119",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 120,
+      "ts": "02:00",
+      "frame": "f0120",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 121,
+      "ts": "02:01",
+      "frame": "f0121",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 122,
+      "ts": "02:02",
+      "frame": "f0122",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 123,
+      "ts": "02:03",
+      "frame": "f0123",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 124,
+      "ts": "02:04",
+      "frame": "f0124",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 125,
+      "ts": "02:05",
+      "frame": "f0125",
+      "change": 0.0002,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 126,
+      "ts": "02:06",
+      "frame": "f0126",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 127,
+      "ts": "02:07",
+      "frame": "f0127",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 128,
+      "ts": "02:08",
+      "frame": "f0128",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 129,
+      "ts": "02:09",
+      "frame": "f0129",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 130,
+      "ts": "02:10",
+      "frame": "f0130",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 131,
+      "ts": "02:11",
+      "frame": "f0131",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 132,
+      "ts": "02:12",
+      "frame": "f0132",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 133,
+      "ts": "02:13",
+      "frame": "f0133",
+      "change": 0.0,
+      "scene": "s5",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 134,
+      "ts": "02:14",
+      "frame": "f0134",
+      "change": 0.0001,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 135,
+      "ts": "02:15",
+      "frame": "f0135",
+      "change": 0.0017,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": [5]
+    },
+    {
+      "t": 136,
+      "ts": "02:16",
+      "frame": "f0136",
+      "change": 0.0004,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 137,
+      "ts": "02:17",
+      "frame": "f0137",
+      "change": 0.0003,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 138,
+      "ts": "02:18",
+      "frame": "f0138",
+      "change": 0.0019,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 139,
+      "ts": "02:19",
+      "frame": "f0139",
+      "change": 0.0014,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 140,
+      "ts": "02:20",
+      "frame": "f0140",
+      "change": 0.0011,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 141,
+      "ts": "02:21",
+      "frame": "f0141",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 142,
+      "ts": "02:22",
+      "frame": "f0142",
+      "change": 0.0001,
+      "scene": "s6",
+      "speaking": false,
+      "speech": "",
+      "utt": null,
+      "clicks": []
+    },
+    {
+      "t": 143,
+      "ts": "02:23",
+      "frame": "f0143",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": true,
+      "speech": "This",
+      "utt": "u3",
+      "clicks": []
+    },
+    {
+      "t": 144,
+      "ts": "02:24",
+      "frame": "f0144",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": true,
+      "speech": "This one",
+      "utt": "u3",
+      "clicks": []
+    },
+    {
+      "t": 145,
+      "ts": "02:25",
+      "frame": "f0145",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": true,
+      "speech": "one is",
+      "utt": "u3",
+      "clicks": []
+    },
+    {
+      "t": 146,
+      "ts": "02:26",
+      "frame": "f0146",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": true,
+      "speech": "from Silk",
+      "utt": "u3",
+      "clicks": []
+    },
+    {
+      "t": 147,
+      "ts": "02:27",
+      "frame": "f0147",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": true,
+      "speech": "Silk",
+      "utt": "u3",
+      "clicks": []
+    },
+    {
+      "t": 148,
+      "ts": "02:28",
+      "frame": "f0148",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": true,
+      "speech": "Silk",
+      "utt": "u3",
+      "clicks": []
+    },
+    {
+      "t": 149,
+      "ts": "02:29",
+      "frame": "f0149",
+      "change": 0.0,
+      "scene": "s6",
+      "speaking": true,
+      "speech": "Silk Sperry 2 This one is from Silk Sperry 2",
+      "utt": "u3",
+      "clicks": []
+    }
+  ],
+  "frames": {
+    "f0000": {
+      "t": 0.0,
+      "path": "/context/frames/f0000.jpg"
+    },
+    "f0001": {
+      "t": 1.0,
+      "path": "/context/frames/f0001.jpg"
+    },
+    "f0002": {
+      "t": 2.0,
+      "path": "/context/frames/f0002.jpg"
+    },
+    "f0003": {
+      "t": 3.0,
+      "path": "/context/frames/f0003.jpg"
+    },
+    "f0004": {
+      "t": 4.0,
+      "path": "/context/frames/f0004.jpg"
+    },
+    "f0005": {
+      "t": 5.0,
+      "path": "/context/frames/f0005.jpg"
+    },
+    "f0006": {
+      "t": 6.0,
+      "path": "/context/frames/f0006.jpg"
+    },
+    "f0007": {
+      "t": 7.0,
+      "path": "/context/frames/f0007.jpg"
+    },
+    "f0008": {
+      "t": 8.0,
+      "path": "/context/frames/f0008.jpg"
+    },
+    "f0009": {
+      "t": 9.0,
+      "path": "/context/frames/f0009.jpg"
+    },
+    "f0010": {
+      "t": 10.0,
+      "path": "/context/frames/f0010.jpg"
+    },
+    "f0011": {
+      "t": 11.0,
+      "path": "/context/frames/f0011.jpg"
+    },
+    "f0012": {
+      "t": 12.0,
+      "path": "/context/frames/f0012.jpg"
+    },
+    "f0013": {
+      "t": 13.0,
+      "path": "/context/frames/f0013.jpg"
+    },
+    "f0014": {
+      "t": 14.0,
+      "path": "/context/frames/f0014.jpg"
+    },
+    "f0015": {
+      "t": 15.0,
+      "path": "/context/frames/f0015.jpg"
+    },
+    "f0016": {
+      "t": 16.0,
+      "path": "/context/frames/f0016.jpg"
+    },
+    "f0017": {
+      "t": 17.0,
+      "path": "/context/frames/f0017.jpg"
+    },
+    "f0018": {
+      "t": 18.0,
+      "path": "/context/frames/f0018.jpg"
+    },
+    "f0019": {
+      "t": 19.0,
+      "path": "/context/frames/f0019.jpg"
+    },
+    "f0020": {
+      "t": 20.0,
+      "path": "/context/frames/f0020.jpg"
+    },
+    "f0021": {
+      "t": 21.0,
+      "path": "/context/frames/f0021.jpg"
+    },
+    "f0022": {
+      "t": 22.0,
+      "path": "/context/frames/f0022.jpg"
+    },
+    "f0023": {
+      "t": 23.0,
+      "path": "/context/frames/f0023.jpg"
+    },
+    "f0024": {
+      "t": 24.0,
+      "path": "/context/frames/f0024.jpg"
+    },
+    "f0025": {
+      "t": 25.0,
+      "path": "/context/frames/f0025.jpg"
+    },
+    "f0026": {
+      "t": 26.0,
+      "path": "/context/frames/f0026.jpg"
+    },
+    "f0027": {
+      "t": 27.0,
+      "path": "/context/frames/f0027.jpg"
+    },
+    "f0028": {
+      "t": 28.0,
+      "path": "/context/frames/f0028.jpg"
+    },
+    "f0029": {
+      "t": 29.0,
+      "path": "/context/frames/f0029.jpg"
+    },
+    "f0030": {
+      "t": 30.0,
+      "path": "/context/frames/f0030.jpg"
+    },
+    "f0031": {
+      "t": 31.0,
+      "path": "/context/frames/f0031.jpg"
+    },
+    "f0032": {
+      "t": 32.0,
+      "path": "/context/frames/f0032.jpg"
+    },
+    "f0033": {
+      "t": 33.0,
+      "path": "/context/frames/f0033.jpg"
+    },
+    "f0034": {
+      "t": 34.0,
+      "path": "/context/frames/f0034.jpg"
+    },
+    "f0035": {
+      "t": 35.0,
+      "path": "/context/frames/f0035.jpg"
+    },
+    "f0036": {
+      "t": 36.0,
+      "path": "/context/frames/f0036.jpg"
+    },
+    "f0037": {
+      "t": 37.0,
+      "path": "/context/frames/f0037.jpg"
+    },
+    "f0038": {
+      "t": 38.0,
+      "path": "/context/frames/f0038.jpg"
+    },
+    "f0039": {
+      "t": 39.0,
+      "path": "/context/frames/f0039.jpg"
+    },
+    "f0040": {
+      "t": 40.0,
+      "path": "/context/frames/f0040.jpg"
+    },
+    "f0041": {
+      "t": 41.0,
+      "path": "/context/frames/f0041.jpg"
+    },
+    "f0042": {
+      "t": 42.0,
+      "path": "/context/frames/f0042.jpg"
+    },
+    "f0043": {
+      "t": 43.0,
+      "path": "/context/frames/f0043.jpg"
+    },
+    "f0044": {
+      "t": 44.0,
+      "path": "/context/frames/f0044.jpg"
+    },
+    "f0045": {
+      "t": 45.0,
+      "path": "/context/frames/f0045.jpg"
+    },
+    "f0046": {
+      "t": 46.0,
+      "path": "/context/frames/f0046.jpg"
+    },
+    "f0047": {
+      "t": 47.0,
+      "path": "/context/frames/f0047.jpg"
+    },
+    "f0048": {
+      "t": 48.0,
+      "path": "/context/frames/f0048.jpg"
+    },
+    "f0049": {
+      "t": 49.0,
+      "path": "/context/frames/f0049.jpg"
+    },
+    "f0050": {
+      "t": 50.0,
+      "path": "/context/frames/f0050.jpg"
+    },
+    "f0051": {
+      "t": 51.0,
+      "path": "/context/frames/f0051.jpg"
+    },
+    "f0052": {
+      "t": 52.0,
+      "path": "/context/frames/f0052.jpg"
+    },
+    "f0053": {
+      "t": 53.0,
+      "path": "/context/frames/f0053.jpg"
+    },
+    "f0054": {
+      "t": 54.0,
+      "path": "/context/frames/f0054.jpg"
+    },
+    "f0055": {
+      "t": 55.0,
+      "path": "/context/frames/f0055.jpg"
+    },
+    "f0056": {
+      "t": 56.0,
+      "path": "/context/frames/f0056.jpg"
+    },
+    "f0057": {
+      "t": 57.0,
+      "path": "/context/frames/f0057.jpg"
+    },
+    "f0058": {
+      "t": 58.0,
+      "path": "/context/frames/f0058.jpg"
+    },
+    "f0059": {
+      "t": 59.0,
+      "path": "/context/frames/f0059.jpg"
+    },
+    "f0060": {
+      "t": 60.0,
+      "path": "/context/frames/f0060.jpg"
+    },
+    "f0061": {
+      "t": 61.0,
+      "path": "/context/frames/f0061.jpg"
+    },
+    "f0062": {
+      "t": 62.0,
+      "path": "/context/frames/f0062.jpg"
+    },
+    "f0063": {
+      "t": 63.0,
+      "path": "/context/frames/f0063.jpg"
+    },
+    "f0064": {
+      "t": 64.0,
+      "path": "/context/frames/f0064.jpg"
+    },
+    "f0065": {
+      "t": 65.0,
+      "path": "/context/frames/f0065.jpg"
+    },
+    "f0066": {
+      "t": 66.0,
+      "path": "/context/frames/f0066.jpg"
+    },
+    "f0067": {
+      "t": 67.0,
+      "path": "/context/frames/f0067.jpg"
+    },
+    "f0068": {
+      "t": 68.0,
+      "path": "/context/frames/f0068.jpg"
+    },
+    "f0069": {
+      "t": 69.0,
+      "path": "/context/frames/f0069.jpg"
+    },
+    "f0070": {
+      "t": 70.0,
+      "path": "/context/frames/f0070.jpg"
+    },
+    "f0071": {
+      "t": 71.0,
+      "path": "/context/frames/f0071.jpg"
+    },
+    "f0072": {
+      "t": 72.0,
+      "path": "/context/frames/f0072.jpg"
+    },
+    "f0073": {
+      "t": 73.0,
+      "path": "/context/frames/f0073.jpg"
+    },
+    "f0074": {
+      "t": 74.0,
+      "path": "/context/frames/f0074.jpg"
+    },
+    "f0075": {
+      "t": 75.0,
+      "path": "/context/frames/f0075.jpg"
+    },
+    "f0076": {
+      "t": 76.0,
+      "path": "/context/frames/f0076.jpg"
+    },
+    "f0077": {
+      "t": 77.0,
+      "path": "/context/frames/f0077.jpg"
+    },
+    "f0078": {
+      "t": 78.0,
+      "path": "/context/frames/f0078.jpg"
+    },
+    "f0079": {
+      "t": 79.0,
+      "path": "/context/frames/f0079.jpg"
+    },
+    "f0080": {
+      "t": 80.0,
+      "path": "/context/frames/f0080.jpg"
+    },
+    "f0081": {
+      "t": 81.0,
+      "path": "/context/frames/f0081.jpg"
+    },
+    "f0082": {
+      "t": 82.0,
+      "path": "/context/frames/f0082.jpg"
+    },
+    "f0083": {
+      "t": 83.0,
+      "path": "/context/frames/f0083.jpg"
+    },
+    "f0084": {
+      "t": 84.0,
+      "path": "/context/frames/f0084.jpg"
+    },
+    "f0085": {
+      "t": 85.0,
+      "path": "/context/frames/f0085.jpg"
+    },
+    "f0086": {
+      "t": 86.0,
+      "path": "/context/frames/f0086.jpg"
+    },
+    "f0087": {
+      "t": 87.0,
+      "path": "/context/frames/f0087.jpg"
+    },
+    "f0088": {
+      "t": 88.0,
+      "path": "/context/frames/f0088.jpg"
+    },
+    "f0089": {
+      "t": 89.0,
+      "path": "/context/frames/f0089.jpg"
+    },
+    "f0090": {
+      "t": 90.0,
+      "path": "/context/frames/f0090.jpg"
+    },
+    "f0091": {
+      "t": 91.0,
+      "path": "/context/frames/f0091.jpg"
+    },
+    "f0092": {
+      "t": 92.0,
+      "path": "/context/frames/f0092.jpg"
+    },
+    "f0093": {
+      "t": 93.0,
+      "path": "/context/frames/f0093.jpg"
+    },
+    "f0094": {
+      "t": 94.0,
+      "path": "/context/frames/f0094.jpg"
+    },
+    "f0095": {
+      "t": 95.0,
+      "path": "/context/frames/f0095.jpg"
+    },
+    "f0096": {
+      "t": 96.0,
+      "path": "/context/frames/f0096.jpg"
+    },
+    "f0097": {
+      "t": 97.0,
+      "path": "/context/frames/f0097.jpg"
+    },
+    "f0098": {
+      "t": 98.0,
+      "path": "/context/frames/f0098.jpg"
+    },
+    "f0099": {
+      "t": 99.0,
+      "path": "/context/frames/f0099.jpg"
+    },
+    "f0100": {
+      "t": 100.0,
+      "path": "/context/frames/f0100.jpg"
+    },
+    "f0101": {
+      "t": 101.0,
+      "path": "/context/frames/f0101.jpg"
+    },
+    "f0102": {
+      "t": 102.0,
+      "path": "/context/frames/f0102.jpg"
+    },
+    "f0103": {
+      "t": 103.0,
+      "path": "/context/frames/f0103.jpg"
+    },
+    "f0104": {
+      "t": 104.0,
+      "path": "/context/frames/f0104.jpg"
+    },
+    "f0105": {
+      "t": 105.0,
+      "path": "/context/frames/f0105.jpg"
+    },
+    "f0106": {
+      "t": 106.0,
+      "path": "/context/frames/f0106.jpg"
+    },
+    "f0107": {
+      "t": 107.0,
+      "path": "/context/frames/f0107.jpg"
+    },
+    "f0108": {
+      "t": 108.0,
+      "path": "/context/frames/f0108.jpg"
+    },
+    "f0109": {
+      "t": 109.0,
+      "path": "/context/frames/f0109.jpg"
+    },
+    "f0110": {
+      "t": 110.0,
+      "path": "/context/frames/f0110.jpg"
+    },
+    "f0111": {
+      "t": 111.0,
+      "path": "/context/frames/f0111.jpg"
+    },
+    "f0112": {
+      "t": 112.0,
+      "path": "/context/frames/f0112.jpg"
+    },
+    "f0113": {
+      "t": 113.0,
+      "path": "/context/frames/f0113.jpg"
+    },
+    "f0114": {
+      "t": 114.0,
+      "path": "/context/frames/f0114.jpg"
+    },
+    "f0115": {
+      "t": 115.0,
+      "path": "/context/frames/f0115.jpg"
+    },
+    "f0116": {
+      "t": 116.0,
+      "path": "/context/frames/f0116.jpg"
+    },
+    "f0117": {
+      "t": 117.0,
+      "path": "/context/frames/f0117.jpg"
+    },
+    "f0118": {
+      "t": 118.0,
+      "path": "/context/frames/f0118.jpg"
+    },
+    "f0119": {
+      "t": 119.0,
+      "path": "/context/frames/f0119.jpg"
+    },
+    "f0120": {
+      "t": 120.0,
+      "path": "/context/frames/f0120.jpg"
+    },
+    "f0121": {
+      "t": 121.0,
+      "path": "/context/frames/f0121.jpg"
+    },
+    "f0122": {
+      "t": 122.0,
+      "path": "/context/frames/f0122.jpg"
+    },
+    "f0123": {
+      "t": 123.0,
+      "path": "/context/frames/f0123.jpg"
+    },
+    "f0124": {
+      "t": 124.0,
+      "path": "/context/frames/f0124.jpg"
+    },
+    "f0125": {
+      "t": 125.0,
+      "path": "/context/frames/f0125.jpg"
+    },
+    "f0126": {
+      "t": 126.0,
+      "path": "/context/frames/f0126.jpg"
+    },
+    "f0127": {
+      "t": 127.0,
+      "path": "/context/frames/f0127.jpg"
+    },
+    "f0128": {
+      "t": 128.0,
+      "path": "/context/frames/f0128.jpg"
+    },
+    "f0129": {
+      "t": 129.0,
+      "path": "/context/frames/f0129.jpg"
+    },
+    "f0130": {
+      "t": 130.0,
+      "path": "/context/frames/f0130.jpg"
+    },
+    "f0131": {
+      "t": 131.0,
+      "path": "/context/frames/f0131.jpg"
+    },
+    "f0132": {
+      "t": 132.0,
+      "path": "/context/frames/f0132.jpg"
+    },
+    "f0133": {
+      "t": 133.0,
+      "path": "/context/frames/f0133.jpg"
+    },
+    "f0134": {
+      "t": 134.0,
+      "path": "/context/frames/f0134.jpg"
+    },
+    "f0135": {
+      "t": 135.0,
+      "path": "/context/frames/f0135.jpg"
+    },
+    "f0136": {
+      "t": 136.0,
+      "path": "/context/frames/f0136.jpg"
+    },
+    "f0137": {
+      "t": 137.0,
+      "path": "/context/frames/f0137.jpg"
+    },
+    "f0138": {
+      "t": 138.0,
+      "path": "/context/frames/f0138.jpg"
+    },
+    "f0139": {
+      "t": 139.0,
+      "path": "/context/frames/f0139.jpg"
+    },
+    "f0140": {
+      "t": 140.0,
+      "path": "/context/frames/f0140.jpg"
+    },
+    "f0141": {
+      "t": 141.0,
+      "path": "/context/frames/f0141.jpg"
+    },
+    "f0142": {
+      "t": 142.0,
+      "path": "/context/frames/f0142.jpg"
+    },
+    "f0143": {
+      "t": 143.0,
+      "path": "/context/frames/f0143.jpg"
+    },
+    "f0144": {
+      "t": 144.0,
+      "path": "/context/frames/f0144.jpg"
+    },
+    "f0145": {
+      "t": 145.0,
+      "path": "/context/frames/f0145.jpg"
+    },
+    "f0146": {
+      "t": 146.0,
+      "path": "/context/frames/f0146.jpg"
+    },
+    "f0147": {
+      "t": 147.0,
+      "path": "/context/frames/f0147.jpg"
+    },
+    "f0148": {
+      "t": 148.0,
+      "path": "/context/frames/f0148.jpg"
+    },
+    "f0149": {
+      "t": 149.0,
+      "path": "/context/frames/f0149.jpg"
+    }
+  },
+  "utterances": [
+    {
+      "id": "u1",
+      "start": 13.82,
+      "end": 18.76,
+      "text": "No This is again one resource it Silk Sperry 2"
+    },
+    {
+      "id": "u2",
+      "start": 27.12,
+      "end": 29.22,
+      "text": "This one is from Silk Sperry 2"
+    },
+    {
+      "id": "u3",
+      "start": 143.02,
+      "end": 149.92,
+      "text": "This one is from Silk Sperry 2 This one is from Silk Sperry 2"
+    }
+  ],
+  "words": [
+    {
+      "w": "No",
+      "start": 13.82,
+      "end": 14.5
+    },
+    {
+      "w": "This",
+      "start": 14.58,
+      "end": 14.74
+    },
+    {
+      "w": "is",
+      "start": 14.74,
+      "end": 14.86
+    },
+    {
+      "w": "again",
+      "start": 14.86,
+      "end": 15.26
+    },
+    {
+      "w": "one",
+      "start": 15.26,
+      "end": 15.54
+    },
+    {
+      "w": "resource",
+      "start": 15.54,
+      "end": 15.96
+    },
+    {
+      "w": "it",
+      "start": 16.14,
+      "end": 17.36
+    },
+    {
+      "w": "Silk",
+      "start": 17.36,
+      "end": 17.78
+    },
+    {
+      "w": "Sperry",
+      "start": 17.78,
+      "end": 18.06
+    },
+    {
+      "w": "2",
+      "start": 18.06,
+      "end": 18.76
+    },
+    {
+      "w": "This",
+      "start": 27.12,
+      "end": 27.8
+    },
+    {
+      "w": "one",
+      "start": 27.8,
+      "end": 28.0
+    },
+    {
+      "w": "is",
+      "start": 28.0,
+      "end": 28.22
+    },
+    {
+      "w": "from",
+      "start": 28.22,
+      "end": 28.68
+    },
+    {
+      "w": "Silk",
+      "start": 28.68,
+      "end": 28.76
+    },
+    {
+      "w": "Sperry",
+      "start": 28.76,
+      "end": 28.76
+    },
+    {
+      "w": "2",
+      "start": 28.76,
+      "end": 29.22
+    },
+    {
+      "w": "This",
+      "start": 143.02,
+      "end": 144.42
+    },
+    {
+      "w": "one",
+      "start": 144.42,
+      "end": 145.06
+    },
+    {
+      "w": "is",
+      "start": 145.06,
+      "end": 146.0
+    },
+    {
+      "w": "from",
+      "start": 146.0,
+      "end": 146.74
+    },
+    {
+      "w": "Silk",
+      "start": 146.74,
+      "end": 149.18
+    },
+    {
+      "w": "Sperry",
+      "start": 149.18,
+      "end": 149.18
+    },
+    {
+      "w": "2",
+      "start": 149.18,
+      "end": 149.18
+    },
+    {
+      "w": "This",
+      "start": 149.62,
+      "end": 149.66
+    },
+    {
+      "w": "one",
+      "start": 149.66,
+      "end": 149.68
+    },
+    {
+      "w": "is",
+      "start": 149.68,
+      "end": 149.7
+    },
+    {
+      "w": "from",
+      "start": 149.7,
+      "end": 149.72
+    },
+    {
+      "w": "Silk",
+      "start": 149.72,
+      "end": 149.74
+    },
+    {
+      "w": "Sperry",
+      "start": 149.74,
+      "end": 149.9
+    },
+    {
+      "w": "2",
+      "start": 149.9,
+      "end": 149.92
+    }
+  ],
+  "scenes": {
+    "s1": {
+      "start": 0,
+      "end": 12,
+      "label": "Pivot Table 2 tab with the Region pivot table",
+      "actions": [],
+      "headings": ["Region", "SUM of Sales Amount"],
+      "screen_text": ["Sheet1", "Pivot Table 2", "Sales By Category", "Grand Total 11,450"]
+    },
+    "s2": {
+      "start": 12,
+      "end": 37,
+      "label": "Renaming the Pivot Table 2 tab to Sales By Region",
+      "actions": ["double-clicks the Pivot Table 2 tab", "types Sales By Region", "presses Enter"],
+      "headings": ["Region"],
+      "screen_text": ["Pivot Table 2", "Sales By Region"]
+    },
+    "s3": {
+      "start": 37,
+      "end": 69,
+      "label": "Sales By Region sheet, no changes",
+      "actions": ["moves the pointer"],
+      "headings": ["Region"],
+      "screen_text": ["Sales By Region", "East 2780", "North 5,860", "South 1350", "West 1460"]
+    },
+    "s4": {
+      "start": 69,
+      "end": 87,
+      "label": "Sales By Category sheet: selecting totals",
+      "actions": [
+        "clicks the Sales By Category tab",
+        "selects Product Category column",
+        "selects B3 (Electronics 8,910)",
+        "selects Grand Total"
+      ],
+      "headings": ["Product Category", "SUM of Sales Amount"],
+      "screen_text": [
+        "Accessories 340",
+        "Electronics 8,910",
+        "Furniture 2200",
+        "Grand Total 11,450"
+      ]
+    },
+    "s5": {
+      "start": 87,
+      "end": 134,
+      "label": "Sales By Category sheet, idle with B3 selected",
+      "actions": [],
+      "headings": ["Product Category"],
+      "screen_text": ["8,910"]
+    },
+    "s6": {
+      "start": 134,
+      "end": 150,
+      "label": "Selecting the Accessories row",
+      "actions": ["selects A1:A2", "clicks A2 Accessories", "hovers the Zoom toolbar button"],
+      "headings": ["Product Category"],
+      "screen_text": ["Accessories", "Zoom"]
+    }
+  },
+  "clicks": [
+    {
+      "t": 13.2,
+      "x": 0.21,
+      "y": 0.935,
+      "kind": "click",
+      "source": "vision",
+      "confidence": 0.82
+    },
+    {
+      "t": 13.5,
+      "x": 0.21,
+      "y": 0.935,
+      "kind": "click",
+      "source": "vision",
+      "confidence": 0.74
+    },
+    {
+      "t": 69.4,
+      "x": 0.34,
+      "y": 0.935,
+      "kind": "click",
+      "source": "vision",
+      "confidence": 0.88
+    },
+    {
+      "t": 72.1,
+      "x": 0.03,
+      "y": 0.385,
+      "kind": "click",
+      "source": "vision",
+      "confidence": 0.61
+    },
+    {
+      "t": 79.2,
+      "x": 0.165,
+      "y": 0.4,
+      "kind": "click",
+      "source": "vision",
+      "confidence": 0.7
+    },
+    {
+      "t": 135.3,
+      "x": 0.07,
+      "y": 0.37,
+      "kind": "click",
+      "source": "vision",
+      "confidence": 0.66
+    }
+  ],
+  "notes": {
+    "12-37": "The tab name becomes an input box at 15 and reads Sales By Region at 36."
+  }
+}

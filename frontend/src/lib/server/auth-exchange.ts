@@ -19,7 +19,7 @@ export async function exchangeCredentials(
   req: Request,
   upstreamPath: "/auth/signin" | "/auth/signup",
 ): Promise<Response> {
-  if (!isAllowedOrigin(req)) return jsonError(403, "cross-origin request refused");
+  if (!isAllowedOrigin(req)) return jsonError(403, "forbidden", "cross-origin request refused");
 
   let upstream: Response;
   try {
@@ -31,11 +31,11 @@ export async function exchangeCredentials(
     });
   } catch (err) {
     console.error("auth upstream failed", err);
-    return jsonError(502, "API unavailable");
+    return jsonError(502, "unavailable", "API unavailable");
   }
 
   if (!upstream.ok) {
-    // Error bodies carry only `detail`; pass them through for form messages.
+    // Error bodies are `{ code, message }`; pass them through for form messages.
     const body = await upstream.text();
     return new Response(body, {
       status: upstream.status,
@@ -49,7 +49,7 @@ export async function exchangeCredentials(
   const token = readToken(await upstream.json().catch(() => null));
   if (!token) {
     console.error("auth upstream answered without a token");
-    return jsonError(502, "API unavailable");
+    return jsonError(502, "unavailable", "API unavailable");
   }
   const res = new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   setSessionCookie(res, req.url, token.accessToken, token.expiresIn);
@@ -57,7 +57,7 @@ export async function exchangeCredentials(
 }
 
 export function signOut(req: Request): Response {
-  if (!isAllowedOrigin(req)) return jsonError(403, "cross-origin request refused");
+  if (!isAllowedOrigin(req)) return jsonError(403, "forbidden", "cross-origin request refused");
   const res = new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   clearSessionCookie(res, req.url);
   return res;

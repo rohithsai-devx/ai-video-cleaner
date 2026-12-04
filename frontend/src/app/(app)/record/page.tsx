@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { RecordScreen } from "@/features/recorder/record-screen";
+import { RecordFlow } from "./record-flow";
 
 export const metadata: Metadata = { title: "New recording · Stepwise" };
 
 export default function RecordPage() {
-  return <RecordScreen />;
+  return <RecordFlow />;
 }

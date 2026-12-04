@@ -1,9 +1,11 @@
 "use client";
 
+import { ThemeToggle } from "@/ui/theme-toggle";
 import { CaretLeft, Pause, Play, Warning } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import type { PreferencesInput } from "@/api/types";
 import { uploadRecording, type UploadSession } from "@/api/upload";
 import { Button } from "@/ui/button";
 import { ConfirmDialog } from "@/ui/confirm-dialog";
@@ -25,6 +27,7 @@ import {
   selfSpans,
   type SelfSpanEvent,
 } from "./machine";
+import { readCaptureSurface } from "./capture-surface";
 
 type UploadState =
   | { phase: "idle" }
@@ -35,7 +38,19 @@ type UploadState =
 const LIMIT_LABEL = formatClock(MAX_RECORDING_MS);
 const LIMIT_MINUTES = Math.round(MAX_RECORDING_MS / 60_000);
 
-export function RecordScreen() {
+/** The pre-record choices a recording starts with (sent in POST /videos). */
+type RecordingSetup = { intent: string | null; settings: PreferencesInput };
+
+export type RecordScreenProps = {
+  /** The pre-record choices (intent, voice, cleanup, captions, style), shown before sharing starts. */
+  setupPanel?: ReactNode;
+  /** False until the choices have loaded; recording cannot start before then. */
+  setupReady?: boolean;
+  /** Called as recording starts; returns the setup to send with the upload. Must not block. */
+  onStart?: () => RecordingSetup | null;
+};
+
+export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordScreenProps = {}) {
   const router = useRouter();
   const [state, dispatch] = useReducer(recorderReducer, initialRecorderState);
   const [title, setTitle] = useState("Untitled recording");
@@ -58,6 +73,7 @@ export function RecordScreen() {
   const spanClock = useRef(mediaClock());
   const surfaceRef = useRef<string | null>(null);
   const sessionRef = useRef<UploadSession | null>(null);
+  const setupRef = useRef<RecordingSetup | null>(null);
   const posterRef = useRef<Promise<Blob | null>>(Promise.resolve(null));
   // Advances the clock; the interval drives it while visible, recorder chunks while the tab is hidden (timers throttle).
   const clockRef = useRef<() => void>(() => {});
@@ -146,6 +162,9 @@ export function RecordScreen() {
         blob,
         poster,
         title: title.trim() || "Untitled recording",
+        intent: setupRef.current?.intent ?? null,
+        settings: setupRef.current?.settings,
+        captureSurface: readCaptureSurface(surfaceRef.current),
         durationS: durationRef.current,
         width: capture?.width,
         height: capture?.height,
@@ -209,6 +228,7 @@ export function RecordScreen() {
   }, [state.status]);
 
   async function start() {
+    setupRef.current = onStart?.() ?? null;
     dispatch({ type: "START" });
     stopStartedRef.current = false;
     posterRef.current = Promise.resolve(null);
@@ -265,7 +285,7 @@ export function RecordScreen() {
 
   return (
     <div className="min-h-dvh bg-canvas text-ink">
-      <header className="flex h-16 items-center gap-4 border-b border-line bg-surface px-4 sm:px-8">
+      <header className="flex h-16 items-center gap-4 border-b border-line bg-ed-chrome px-4 sm:px-8">
         <Link
           href="/library"
           className="inline-flex items-center gap-2 text-sm text-muted hover:text-ink"
@@ -277,17 +297,30 @@ export function RecordScreen() {
           /
         </span>
         <span className="text-sm font-medium">New recording</span>
+        <ThemeToggle className="ml-auto" />
       </header>
 
       {state.status === "idle" || state.status === "choosing" ? (
-        <main className="mx-auto flex max-w-[1120px] flex-wrap items-start gap-8 px-4 py-12 sm:px-8">
-          <section className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 rounded-3xl border border-line bg-surface p-6 sm:p-8">
-            <div className="flex flex-col gap-1.5">
-              <h1 className="font-display text-4xl">Record your screen</h1>
-              <p className="text-[15px] leading-normal text-muted">
-                Talk through it as you go. Mistakes and pauses are fine, the agent cleans them up.
-              </p>
-            </div>
+        <main className="mx-auto grid max-w-[1120px] items-start gap-8 px-4 py-12 sm:px-8 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="flex flex-col gap-1.5 lg:col-span-2">
+            <h1 className="font-display text-4xl">Record your screen</h1>
+            <p className="text-[15px] leading-normal text-muted">
+              Talk through it as you go. Mistakes and pauses are fine: the agent drafts a cleaned
+              cut for you to review in the editor.
+            </p>
+          </div>
+          {setupPanel ? (
+            <section
+              aria-label="Recording settings"
+              className="min-w-0 rounded-3xl border border-line bg-surface p-6 sm:p-8"
+            >
+              {setupPanel}
+            </section>
+          ) : null}
+          <section
+            aria-label="Record"
+            className="flex min-w-0 flex-col gap-5 rounded-3xl border border-line bg-surface p-6 sm:p-8 lg:sticky lg:top-8"
+          >
             <Field
               label="Title"
               value={title}
@@ -326,7 +359,11 @@ export function RecordScreen() {
               />
               Also capture tab or system audio
             </label>
-            <Button onClick={start} disabled={state.status === "choosing"} className="h-12 gap-2.5">
+            <Button
+              onClick={start}
+              disabled={state.status === "choosing" || !setupReady}
+              className="h-12 gap-2.5"
+            >
               <span className="size-2.5 rounded-full bg-record" aria-hidden />
               {state.status === "choosing" ? "Waiting for Chrome…" : "Choose screen and record"}
             </Button>
@@ -360,11 +397,11 @@ export function RecordScreen() {
               playsInline
               className="size-full object-contain"
             />
-            <span className="absolute left-4 top-4 rounded-md bg-ink/75 px-2 py-1 text-xs text-white">
+            <span className="absolute left-4 top-4 rounded-md bg-black/75 px-2 py-1 text-xs text-white">
               {state.status === "paused" ? "Paused" : "Live preview"}
             </span>
           </div>
-          <div className="flex items-center gap-4 self-center rounded-full bg-ink py-2.5 pl-5 pr-3 text-white">
+          <div className="flex items-center gap-4 self-center rounded-full bg-[#14161b] py-2.5 pl-5 pr-3 text-white">
             <span
               className={`size-2.5 rounded-full bg-record ${state.status === "recording" ? "animate-pulse motion-reduce:animate-none" : ""}`}
               aria-hidden
@@ -380,7 +417,7 @@ export function RecordScreen() {
               type="button"
               onClick={togglePause}
               aria-label={state.status === "recording" ? "Pause" : "Resume"}
-              className="inline-flex size-11 items-center justify-center rounded-full bg-ink-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="inline-flex size-11 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
               {state.status === "recording" ? (
                 <Pause size={16} weight="bold" />
@@ -391,7 +428,7 @@ export function RecordScreen() {
             <button
               type="button"
               onClick={() => dispatch({ type: "STOP" })}
-              className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-medium text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-medium text-[#14161b] hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
               <span className="size-2.5 rounded-sm bg-danger" aria-hidden />
               Stop

@@ -4,19 +4,18 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.auth.security import InvalidTokenError, decode_token
 from app.shared.db import Conn, tenant_tx
+from app.shared.errors import ApiProblem, unauthorized
 
 _bearer = HTTPBearer(auto_error=False)
 
 
-def _unauthorized() -> HTTPException:
-    return HTTPException(
-        status.HTTP_401_UNAUTHORIZED, "invalid or expired token", headers={"WWW-Authenticate": "Bearer"}
-    )
+def _unauthorized() -> ApiProblem:
+    return unauthorized("invalid or expired token")
 
 
 async def current_user_id(

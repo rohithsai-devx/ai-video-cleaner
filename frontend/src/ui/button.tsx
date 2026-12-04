@@ -4,11 +4,11 @@ import { cx } from "./cx";
 type Variant = "primary" | "secondary" | "ghost" | "accent" | "danger";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-ink text-white hover:bg-ink-2",
+  primary: "bg-action text-on-action hover:bg-action-hover",
   secondary: "bg-surface text-ink border border-line-strong hover:bg-canvas",
   ghost: "bg-transparent text-muted hover:text-ink hover:bg-sunken",
-  accent: "bg-accent text-ink hover:bg-accent-strong",
-  danger: "bg-danger text-white hover:bg-danger/90",
+  accent: "bg-action text-on-action hover:bg-action-hover",
+  danger: "bg-danger-soft text-danger border border-danger/35 hover:border-danger",
 };
 
 type Size = "md" | "icon";

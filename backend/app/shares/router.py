@@ -3,13 +3,13 @@
 import secrets
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Response, status
 
 from app.auth import CurrentUser
 from app.contracts.enums import ShareKind
 from app.shared.config import get_settings
 from app.shared.db import anon_tx, tenant_tx
-from app.shared.errors import not_found
+from app.shared.errors import not_found, problem
 from app.shared.storage import StorageDep
 from app.shares.schemas import ShareCreate, ShareCreated, ShareLink, SharePublic
 
@@ -32,14 +32,14 @@ async def create_share(
         if video is None:
             raise not_found()
         if body.kind == "cleaned":  # renders arrive with versions (docs/design/stepwise-editor.md §10)
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                {"code": "cleaned_not_available", "message": "Cleaned videos can't be shared yet."},
+            raise problem(
+                status.HTTP_409_CONFLICT, "cleaned_not_available", "Cleaned videos can't be shared yet."
             )
         if body.kind == "raw" and video["raw_uri"] is None:
-            raise HTTPException(
+            raise problem(
                 status.HTTP_409_CONFLICT,
-                {"code": "raw_not_available", "message": "The original recording is not available to share."},
+                "raw_not_available",
+                "The original recording is not available to share.",
             )
         if body.visibility == "link":
             cur = await conn.execute(
@@ -100,5 +100,5 @@ async def public_share(slug: str, storage: StorageDep) -> SharePublic:
         raise not_found("share")
     playback, poster = await storage.sign(row["uri"], row["poster_uri"])
     if playback is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "share not found")
+        raise not_found("share")
     return SharePublic(title=row["title"], playback_url=playback, poster_url=poster)

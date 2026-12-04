@@ -1,17 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatDuration, statusBadge, statusHint, videoHref } from "./video-status";
+import { formatDuration, statusBadge, videoHref } from "./video-status";
 
 describe("videoHref", () => {
   it("sends every video to its video page", () => {
     expect(videoHref({ id: "v1" })).toBe("/videos/v1");
-  });
-});
-
-describe("statusHint", () => {
-  it("describes each status", () => {
-    expect(statusHint({ status: "uploaded" })).toBe("Original recording");
-    expect(statusHint({ status: "drafting" })).toBe("Agent writing the first draft");
-    expect(statusHint({ status: "failed" })).toBe("Something went wrong");
   });
 });
 

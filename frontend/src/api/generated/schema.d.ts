@@ -38,6 +38,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chats/{chat_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description Saved events with seq > after, oldest first.
+         */
+        get: operations["list_events_chats__chat_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chats/{chat_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Message */
+        post: operations["post_message_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chats/{chat_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Events
+         * @description Server-sent events: frames are `event: <type>`, `id: <seq>` (saved events only), `data: <ChatEvent>`.
+         *     Saved events after Last-Event-ID are replayed first, then live ones follow.
+         */
+        get: operations["stream_events_chats__chat_id__stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["get_job_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Job
+         * @description Idempotent: cancelling a cancelled job returns it again. A job past its point of no return answers
+         *     409 `not_cancellable` with its current status.
+         */
+        post: operations["cancel_job_jobs__job_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me": {
         parameters: {
             query?: never;
@@ -55,6 +151,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/renders/{render_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Render */
+        get: operations["get_render_renders__render_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/s/{slug}": {
         parameters: {
             query?: never;
@@ -64,6 +177,40 @@ export interface paths {
         };
         /** Public Share */
         get: operations["public_share_s__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/turns/{turn_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Turn */
+        post: operations["stop_turn_turns__turn_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/versions/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Version */
+        get: operations["get_version_versions__version_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -101,6 +248,157 @@ export interface paths {
         get: operations["get_video_videos__video_id__get"];
         put?: never;
         post?: never;
+        /** Delete Video */
+        delete: operations["delete_video_videos__video_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Video */
+        patch: operations["update_video_videos__video_id__patch"];
+        trace?: never;
+    };
+    "/videos/{video_id}/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Chats */
+        get: operations["list_chats_videos__video_id__chats_get"];
+        put?: never;
+        /** Create Chat */
+        post: operations["create_chat_videos__video_id__chats_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{video_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Draft */
+        get: operations["get_draft_videos__video_id__draft_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Draft
+         * @description Apply all ops or none, as one new rev (one undo step). Strict compare-and-set on `base_rev`: a user
+         *     write is never rebased (the agent's `apply_ops` tool rebases instead, design §14). `dry_run` writes
+         *     nothing and returns the would-be result.
+         */
+        patch: operations["patch_draft_videos__video_id__draft_patch"];
+        trace?: never;
+    };
+    "/videos/{video_id}/draft/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Checkout
+         * @description Load a version into the draft. Restore = checkout then save; branch = checkout then edit.
+         */
+        post: operations["checkout_videos__video_id__draft_checkout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{video_id}/draft/redo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redo Draft */
+        post: operations["redo_draft_videos__video_id__draft_redo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{video_id}/draft/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Draft */
+        post: operations["undo_draft_videos__video_id__draft_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{video_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Video Events
+         * @description Server-sent events: each frame is `event: <type>`, `data: <VideoEvent>`.
+         */
+        get: operations["video_events_videos__video_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{video_id}/input-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Input Events */
+        post: operations["add_input_events_videos__video_id__input_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{video_id}/renders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Render */
+        post: operations["create_render_videos__video_id__renders_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -142,14 +440,1302 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/videos/{video_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Versions */
+        get: operations["list_versions_videos__video_id__versions_get"];
+        put?: never;
+        /**
+         * Save Version
+         * @description Commit the draft as a version whose parent is the draft's base version.
+         */
+        post: operations["save_version_videos__video_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Voices */
+        get: operations["list_voices_voices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preferences
+         * @description The caller's preferences in this workspace; defaults when they have none saved.
+         */
+        get: operations["get_preferences_workspaces__workspace_id__preferences_get"];
+        /** Put Preferences */
+        put: operations["put_preferences_workspaces__workspace_id__preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
+        /** ApiError */
+        ApiError: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "invalid_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "not_implemented" | "internal" | "unavailable" | "email_taken" | "invalid_credentials" | "no_workspace" | "upload_missing" | "wrong_status" | "too_long" | "invalid_cursor" | "cleaned_not_available" | "raw_not_available" | "stale_rev" | "invalid_op" | "unsaved_changes" | "turn_running" | "not_cancellable";
+            /** Message */
+            message: string;
+        };
+        /** AssistantData */
+        AssistantData: {
+            /** Text */
+            text: string;
+        };
+        /** AssistantEvent */
+        AssistantEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["AssistantData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "assistant";
+        };
+        /** AudioReadyData */
+        AudioReadyData: {
+            /** Dur */
+            dur: number;
+            /** Line Id */
+            line_id: string;
+            /** Url */
+            url: string;
+        };
+        /** AudioReadyEvent */
+        AudioReadyEvent: {
+            data: components["schemas"]["AudioReadyData"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "audio.ready";
+        };
+        /** AudioSet */
+        "AudioSet-Input": {
+            /** Narration Gain Db */
+            narration_gain_db?: number | null;
+            /** Normalize */
+            normalize?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "audio.set";
+            /** Source Gain Db */
+            source_gain_db?: number | null;
+        };
+        /** AudioSet */
+        "AudioSet-Output": {
+            /** Narration Gain Db */
+            narration_gain_db: number | null;
+            /** Normalize */
+            normalize: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "audio.set";
+            /** Source Gain Db */
+            source_gain_db: number | null;
+        };
+        /**
+         * AudioSettings
+         * @description Levels for the recording's own audio and the AI narration; `normalize` brings the mix to the
+         *     loudness target in the effect model (render does it for real; the plan carries the resulting gains).
+         */
+        AudioSettings: {
+            /**
+             * Narration Gain Db
+             * @default 0
+             */
+            narration_gain_db: number;
+            /**
+             * Normalize
+             * @default true
+             */
+            normalize: boolean;
+            /**
+             * Source Gain Db
+             * @default 0
+             */
+            source_gain_db: number;
+        };
+        /** BackgroundPatch */
+        "BackgroundPatch-Input": {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Fill */
+            fill?: string | null;
+            /** Padding */
+            padding?: number | null;
+            /** Radius */
+            radius?: number | null;
+        };
+        /** BackgroundPatch */
+        "BackgroundPatch-Output": {
+            /** Enabled */
+            enabled: boolean | null;
+            /** Fill */
+            fill: string | null;
+            /** Padding */
+            padding: number | null;
+            /** Radius */
+            radius: number | null;
+        };
+        /** BackgroundSettings */
+        BackgroundSettings: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Fill
+             * @default #1b1e24
+             */
+            fill: string;
+            /**
+             * Padding
+             * @default 0.06
+             */
+            padding: number;
+            /**
+             * Radius
+             * @default 12
+             */
+            radius: number;
+        };
+        /**
+         * Blur
+         * @description A redaction box over part of the source frame for a source range (emails, keys, names).
+         */
+        Blur: {
+            /** Id */
+            id: string;
+            rect: components["schemas"]["Rect"];
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /**
+             * Strength
+             * @default 0.6
+             */
+            strength: number;
+        };
+        /** BlurDelete */
+        "BlurDelete-Input": {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "blur.delete";
+        };
+        /** BlurDelete */
+        "BlurDelete-Output": {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "blur.delete";
+        };
+        /** BlurLook */
+        BlurLook: {
+            /**
+             * Corner Radius
+             * @default 0.004
+             */
+            corner_radius: number;
+            /**
+             * Max Radius
+             * @default 0.03
+             */
+            max_radius: number;
+        };
+        /** BlurUpsert */
+        "BlurUpsert-Input": {
+            /** Id */
+            id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "blur.upsert";
+            rect: components["schemas"]["Rect"];
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /**
+             * Strength
+             * @default 0.6
+             */
+            strength: number;
+            /** Temp Id */
+            temp_id?: string | null;
+        };
+        /** BlurUpsert */
+        "BlurUpsert-Output": {
+            /** Id */
+            id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "blur.upsert";
+            rect: components["schemas"]["Rect"];
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /**
+             * Strength
+             * @default 0.6
+             */
+            strength: number;
+            /** Temp Id */
+            temp_id: string | null;
+        };
+        /** CaptionPrefs */
+        "CaptionPrefs-Input": {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Style
+             * @default box
+             * @enum {string}
+             */
+            style: "box" | "bold" | "minimal";
+        };
+        /** CaptionPrefs */
+        "CaptionPrefs-Output": {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Style
+             * @default box
+             * @enum {string}
+             */
+            style: "box" | "bold" | "minimal";
+        };
+        /** CaptionSettings */
+        CaptionSettings: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Position
+             * @default bottom
+             * @enum {string}
+             */
+            position: "bottom" | "top";
+            /**
+             * Style
+             * @default box
+             * @enum {string}
+             */
+            style: "box" | "bold" | "minimal";
+        };
+        /** CaptionStyleSpec */
+        CaptionStyleSpec: {
+            /** Background */
+            background: string | null;
+            /** Color */
+            color: string;
+            /** Font Size */
+            font_size: number;
+            /** Font Weight */
+            font_weight: number;
+            /** Max Chars Per Line */
+            max_chars_per_line: number;
+            /** Outline */
+            outline: string | null;
+            /** Uppercase */
+            uppercase: boolean;
+        };
+        /** CaptionStyles */
+        CaptionStyles: {
+            bold: components["schemas"]["CaptionStyleSpec"];
+            box: components["schemas"]["CaptionStyleSpec"];
+            minimal: components["schemas"]["CaptionStyleSpec"];
+        };
+        /** CaptionsSet */
+        "CaptionsSet-Input": {
+            /** Enabled */
+            enabled?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "captions.set";
+            /** Position */
+            position?: ("bottom" | "top") | null;
+            /** Style */
+            style?: ("box" | "bold" | "minimal") | null;
+        };
+        /** CaptionsSet */
+        "CaptionsSet-Output": {
+            /** Enabled */
+            enabled: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "captions.set";
+            /** Position */
+            position: ("bottom" | "top") | null;
+            /** Style */
+            style: ("box" | "bold" | "minimal") | null;
+        };
+        /** ChatCreated */
+        ChatCreated: {
+            /** Chat Id */
+            chat_id: string;
+        };
+        /** ChatListItem */
+        ChatListItem: {
+            /** Chat Id */
+            chat_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * ChatView
+         * @description What the user was looking at when they sent the message, so "cut this" and "here" resolve without
+         *     asking (research §9). The server adds it to the user turn as text, with the playhead mapped to a source
+         *     time and clip. It always describes the draft: chat edits the draft even while a version is open.
+         */
+        "ChatView-Input": {
+            /** Panel */
+            panel?: ("script" | "media" | "voice" | "captions" | "style") | null;
+            /** Playhead Out T */
+            playhead_out_t: number;
+            /** Selection */
+            selection?: components["schemas"]["ItemSelection"] | components["schemas"]["RangeSelection"] | null;
+        };
+        /**
+         * ChatView
+         * @description What the user was looking at when they sent the message, so "cut this" and "here" resolve without
+         *     asking (research §9). The server adds it to the user turn as text, with the playhead mapped to a source
+         *     time and clip. It always describes the draft: chat edits the draft even while a version is open.
+         */
+        "ChatView-Output": {
+            /** Panel */
+            panel: ("script" | "media" | "voice" | "captions" | "style") | null;
+            /** Playhead Out T */
+            playhead_out_t: number;
+            /** Selection */
+            selection: components["schemas"]["ItemSelection"] | components["schemas"]["RangeSelection"] | null;
+        };
+        /** Checkout */
+        Checkout: {
+            /**
+             * Discard
+             * @default false
+             */
+            discard: boolean;
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
+        /**
+         * CleanupPrefs
+         * @description Categories the agent may clean up. A disabled flag means the agent leaves that category alone.
+         */
+        "CleanupPrefs-Input": {
+            /**
+             * Filler
+             * @default true
+             */
+            filler: boolean;
+            /**
+             * Pauses
+             * @default true
+             */
+            pauses: boolean;
+            /**
+             * Retakes
+             * @default true
+             */
+            retakes: boolean;
+            /**
+             * Slow Parts
+             * @default true
+             */
+            slow_parts: boolean;
+        };
+        /**
+         * CleanupPrefs
+         * @description Categories the agent may clean up. A disabled flag means the agent leaves that category alone.
+         */
+        "CleanupPrefs-Output": {
+            /**
+             * Filler
+             * @default true
+             */
+            filler: boolean;
+            /**
+             * Pauses
+             * @default true
+             */
+            pauses: boolean;
+            /**
+             * Retakes
+             * @default true
+             */
+            retakes: boolean;
+            /**
+             * Slow Parts
+             * @default true
+             */
+            slow_parts: boolean;
+        };
+        /** ClickRing */
+        ClickRing: {
+            /**
+             * Color
+             * @default #ffffff
+             */
+            color: string;
+            /**
+             * Dur S
+             * @default 0.5
+             */
+            dur_s: number;
+            /**
+             * Radius
+             * @default 0.03
+             */
+            radius: number;
+        };
+        /** Clip */
+        Clip: {
+            /**
+             * Freeze S
+             * @default 0
+             */
+            freeze_s: number;
+            /** Id */
+            id: string;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+        };
+        /** ClipAdd */
+        "ClipAdd-Input": {
+            /** Index */
+            index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.add";
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /** Temp Id */
+            temp_id?: string | null;
+        };
+        /** ClipAdd */
+        "ClipAdd-Output": {
+            /** Index */
+            index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.add";
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /** Temp Id */
+            temp_id: string | null;
+        };
+        /** ClipDelete */
+        "ClipDelete-Input": {
+            /** Clip Id */
+            clip_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.delete";
+        };
+        /** ClipDelete */
+        "ClipDelete-Output": {
+            /** Clip Id */
+            clip_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.delete";
+        };
+        /** ClipMove */
+        "ClipMove-Input": {
+            /** Clip Id */
+            clip_id: string;
+            /** Index */
+            index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.move";
+        };
+        /** ClipMove */
+        "ClipMove-Output": {
+            /** Clip Id */
+            clip_id: string;
+            /** Index */
+            index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.move";
+        };
+        /** ClipRename */
+        "ClipRename-Input": {
+            /** Clip Id */
+            clip_id: string;
+            /** Label */
+            label: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.rename";
+        };
+        /** ClipRename */
+        "ClipRename-Output": {
+            /** Clip Id */
+            clip_id: string;
+            /** Label */
+            label: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.rename";
+        };
+        /** ClipSpeed */
+        "ClipSpeed-Input": {
+            /** Clip Id */
+            clip_id: string;
+            /**
+             * Freeze S
+             * @default 0
+             */
+            freeze_s: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.speed";
+            /** Speed */
+            speed: number;
+        };
+        /** ClipSpeed */
+        "ClipSpeed-Output": {
+            /** Clip Id */
+            clip_id: string;
+            /**
+             * Freeze S
+             * @default 0
+             */
+            freeze_s: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.speed";
+            /** Speed */
+            speed: number;
+        };
+        /** ClipSplit */
+        "ClipSplit-Input": {
+            /** At */
+            at: number;
+            /** Clip Id */
+            clip_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.split";
+            /** Temp Id */
+            temp_id?: string | null;
+        };
+        /** ClipSplit */
+        "ClipSplit-Output": {
+            /** At */
+            at: number;
+            /** Clip Id */
+            clip_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.split";
+            /** Temp Id */
+            temp_id: string | null;
+        };
+        /** ClipTrim */
+        "ClipTrim-Input": {
+            /** Clip Id */
+            clip_id: string;
+            /** End */
+            end?: number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.trim";
+            /** Start */
+            start?: number | null;
+        };
+        /** ClipTrim */
+        "ClipTrim-Output": {
+            /** Clip Id */
+            clip_id: string;
+            /** End */
+            end: number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "clip.trim";
+            /** Start */
+            start: number | null;
+        };
+        /**
+         * Conflict
+         * @description An item both this write and a newer write changed. `id` is an item id or a doc-level resource:
+         *     "clip_order", "voice", "captions", "audio", "crop", "cursor", "background".
+         */
+        Conflict: {
+            /** Fields */
+            fields: string[] | null;
+            /** Id */
+            id: string;
+        };
+        /** Created */
+        Created: {
+            /** Id */
+            id: string;
+            /** Temp Id */
+            temp_id: string;
+        };
+        /**
+         * CropRect
+         * @description The visible part of the source frame. At least a fifth of each side so the output stays legible;
+         *     the output takes this rect's aspect (design §15).
+         */
+        CropRect: {
+            /** H */
+            h: number;
+            /** W */
+            w: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** CropSet */
+        "CropSet-Input": {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "crop.set";
+            rect: components["schemas"]["CropRect"] | null;
+        };
+        /** CropSet */
+        "CropSet-Output": {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "crop.set";
+            rect: components["schemas"]["CropRect"] | null;
+        };
+        /** CursorPatch */
+        "CursorPatch-Input": {
+            /** Highlight */
+            highlight?: boolean | null;
+            /** Smooth */
+            smooth?: boolean | null;
+        };
+        /** CursorPatch */
+        "CursorPatch-Output": {
+            /** Highlight */
+            highlight: boolean | null;
+            /** Smooth */
+            smooth: boolean | null;
+        };
+        /** CursorSettings */
+        CursorSettings: {
+            /**
+             * Highlight
+             * @default false
+             */
+            highlight: boolean;
+            /**
+             * Smooth
+             * @default false
+             */
+            smooth: boolean;
+        };
+        /** DraftChangeData */
+        DraftChangeData: {
+            /** Changed */
+            changed: string[];
+            /** Ops */
+            ops: (components["schemas"]["ClipTrim-Output"] | components["schemas"]["ClipSplit-Output"] | components["schemas"]["ClipDelete-Output"] | components["schemas"]["ClipMove-Output"] | components["schemas"]["ClipAdd-Output"] | components["schemas"]["ClipSpeed-Output"] | components["schemas"]["ClipRename-Output"] | components["schemas"]["LineSet-Output"] | components["schemas"]["LineAdd-Output"] | components["schemas"]["LineMove-Output"] | components["schemas"]["LineDelete-Output"] | components["schemas"]["VoiceSet-Output"] | components["schemas"]["CaptionsSet-Output"] | components["schemas"]["AudioSet-Output"] | components["schemas"]["ZoomUpsert-Output"] | components["schemas"]["ZoomDelete-Output"] | components["schemas"]["BlurUpsert-Output"] | components["schemas"]["BlurDelete-Output"] | components["schemas"]["CropSet-Output"] | components["schemas"]["StyleSet-Output"] | components["schemas"]["TitleUpsert-Output"] | components["schemas"]["TitleDelete-Output"])[];
+            /** Rev After */
+            rev_after: number;
+            /** Rev Before */
+            rev_before: number;
+        };
+        /** DraftChangeEvent */
+        DraftChangeEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["DraftChangeData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "draft_change";
+        };
+        /** DraftChangedData */
+        DraftChangedData: {
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "agent" | "user";
+            /** Rev */
+            rev: number;
+        };
+        /** DraftChangedEvent */
+        DraftChangedEvent: {
+            data: components["schemas"]["DraftChangedData"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "draft.changed";
+        };
+        /** DraftPatch */
+        DraftPatch: {
+            /** Base Rev */
+            base_rev: number;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** Ops */
+            ops: (components["schemas"]["ClipTrim-Input"] | components["schemas"]["ClipSplit-Input"] | components["schemas"]["ClipDelete-Input"] | components["schemas"]["ClipMove-Input"] | components["schemas"]["ClipAdd-Input"] | components["schemas"]["ClipSpeed-Input"] | components["schemas"]["ClipRename-Input"] | components["schemas"]["LineSet-Input"] | components["schemas"]["LineAdd-Input"] | components["schemas"]["LineMove-Input"] | components["schemas"]["LineDelete-Input"] | components["schemas"]["VoiceSet-Input"] | components["schemas"]["CaptionsSet-Input"] | components["schemas"]["AudioSet-Input"] | components["schemas"]["ZoomUpsert-Input"] | components["schemas"]["ZoomDelete-Input"] | components["schemas"]["BlurUpsert-Input"] | components["schemas"]["BlurDelete-Input"] | components["schemas"]["CropSet-Input"] | components["schemas"]["StyleSet-Input"] | components["schemas"]["TitleUpsert-Input"] | components["schemas"]["TitleDelete-Input"])[];
+        };
+        /** DraftPatched */
+        DraftPatched: {
+            /** Changed */
+            changed: string[];
+            /** Created */
+            created: components["schemas"]["Created"][];
+            doc: components["schemas"]["EditDocView"];
+            /** Dry Run */
+            dry_run: boolean;
+            issues: components["schemas"]["WriteIssues"];
+            playback: components["schemas"]["PlaybackPlan"];
+            /** Rev */
+            rev: number;
+        };
+        /** DraftView */
+        DraftView: {
+            /** Base Version Id */
+            base_version_id: string | null;
+            /** Can Redo */
+            can_redo: boolean;
+            /** Can Undo */
+            can_undo: boolean;
+            /** Dirty */
+            dirty: boolean;
+            doc: components["schemas"]["EditDocView"];
+            /** Issues */
+            issues: components["schemas"]["Issue"][];
+            media: components["schemas"]["MediaView"];
+            playback: components["schemas"]["PlaybackPlan"];
+            /** Rev */
+            rev: number;
+        };
+        /**
+         * EditDocView
+         * @description EditDoc as read responses return it: each line carries its audio status (joined from voice clips).
+         */
+        EditDocView: {
+            audio: components["schemas"]["AudioSettings"];
+            captions: components["schemas"]["CaptionSettings"];
+            /** Clips */
+            clips: components["schemas"]["Clip"][];
+            effects: components["schemas"]["Effects"];
+            /** Lines */
+            lines: components["schemas"]["LineView"][];
+            /**
+             * Schema
+             * @default 1
+             * @constant
+             */
+            schema: 1;
+            voice: components["schemas"]["VoiceSettings"];
+        };
+        /** EffectModel */
+        EffectModel: {
+            blur: components["schemas"]["BlurLook"];
+            captions: components["schemas"]["CaptionStyles"];
+            click_ring: components["schemas"]["ClickRing"];
+            loudness: components["schemas"]["Loudness"];
+            title_card: components["schemas"]["TitleCardLayout"];
+            zoom: components["schemas"]["ZoomEasing"];
+        };
+        /** Effects */
+        Effects: {
+            background: components["schemas"]["BackgroundSettings"];
+            /** Blurs */
+            blurs: components["schemas"]["Blur"][];
+            crop: components["schemas"]["CropRect"] | null;
+            cursor: components["schemas"]["CursorSettings"];
+            /** Title Cards */
+            title_cards: components["schemas"]["TitleCard"][];
+            /** Zooms */
+            zooms: components["schemas"]["Zoom"][];
+        };
+        /** ErrorData */
+        ErrorData: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Retryable */
+            retryable: boolean;
+        };
+        /** ErrorEvent */
+        ErrorEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["ErrorData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "error";
+        };
+        /** FieldError */
+        FieldError: {
+            /** Loc */
+            loc: (string | number)[];
+            /** Message */
+            message: string;
+        };
+        /** InputEventIn */
+        InputEventIn: {
+            /** Button */
+            button?: ("left" | "right" | "middle") | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "click" | "scroll" | "key";
+            /** T */
+            t: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /**
+         * InputEventsCreate
+         * @description Exact input events from a capture source; v1 writes vision events server-side instead.
+         */
+        InputEventsCreate: {
+            /** Events */
+            events: components["schemas"]["InputEventIn"][];
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "extension" | "desktop";
+        };
+        /**
+         * InvalidOp
+         * @description Op `index` of a draft write failed validation; nothing was applied.
+         */
+        InvalidOp: {
+            /**
+             * Code
+             * @default invalid_op
+             * @constant
+             */
+            code: "invalid_op";
+            /** Index */
+            index: number;
+            /** Message */
+            message: string;
+        };
+        /**
+         * InvalidRequest
+         * @description 422 for a body, path or query that failed validation; `fields` says where.
+         */
+        InvalidRequest: {
+            /**
+             * Code
+             * @default invalid_request
+             * @constant
+             */
+            code: "invalid_request";
+            /** Fields */
+            fields: components["schemas"]["FieldError"][];
+            /** Message */
+            message: string;
+        };
+        /** Issue */
+        Issue: {
+            /** Fix */
+            fix: (components["schemas"]["ClipTrim-Output"] | components["schemas"]["ClipSplit-Output"] | components["schemas"]["ClipDelete-Output"] | components["schemas"]["ClipMove-Output"] | components["schemas"]["ClipAdd-Output"] | components["schemas"]["ClipSpeed-Output"] | components["schemas"]["ClipRename-Output"] | components["schemas"]["LineSet-Output"] | components["schemas"]["LineAdd-Output"] | components["schemas"]["LineMove-Output"] | components["schemas"]["LineDelete-Output"] | components["schemas"]["VoiceSet-Output"] | components["schemas"]["CaptionsSet-Output"] | components["schemas"]["AudioSet-Output"] | components["schemas"]["ZoomUpsert-Output"] | components["schemas"]["ZoomDelete-Output"] | components["schemas"]["BlurUpsert-Output"] | components["schemas"]["BlurDelete-Output"] | components["schemas"]["CropSet-Output"] | components["schemas"]["StyleSet-Output"] | components["schemas"]["TitleUpsert-Output"] | components["schemas"]["TitleDelete-Output"])[] | null;
+            /** Ids */
+            ids: string[];
+            /** Message */
+            message: string;
+            /** Out */
+            out: [
+                number,
+                number
+            ] | null;
+            /**
+             * Rule
+             * @enum {string}
+             */
+            rule: "line_overrun" | "line_past_clip" | "audio_pending" | "audio_failed" | "zoom_unused" | "blur_unused" | "clip_short";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning" | "info";
+            /** Src */
+            src: [
+                number,
+                number
+            ] | null;
+        };
+        /** ItemMention */
+        ItemMention: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "blur" | "clip" | "line" | "title" | "zoom";
+        };
+        /** ItemSelection */
+        ItemSelection: {
+            /** Ids */
+            ids: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "clip" | "line" | "zoom" | "title" | "blur";
+        };
+        /** Job */
+        Job: {
+            /** Cancellable */
+            cancellable: boolean;
+            error: components["schemas"]["JobError"] | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "render" | "voice" | "preprocess";
+            /** Pct */
+            pct: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed" | "cancelled";
+            /** Subject Id */
+            subject_id: string;
+        };
+        /** JobError */
+        JobError: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "source_missing" | "encoder_failed" | "provider_failed" | "timed_out" | "cancelled" | "internal";
+            /** Message */
+            message: string;
+        };
+        /**
+         * JobUpdatedEvent
+         * @description A render, voice or preprocess job changed status or progress (design §10 Jobs).
+         */
+        JobUpdatedEvent: {
+            data: components["schemas"]["Job"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "job.updated";
+        };
+        /** LineAdd */
+        "LineAdd-Input": {
+            /** Clip Id */
+            clip_id: string;
+            /** Offset */
+            offset: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.add";
+            /** Temp Id */
+            temp_id?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** LineAdd */
+        "LineAdd-Output": {
+            /** Clip Id */
+            clip_id: string;
+            /** Offset */
+            offset: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.add";
+            /** Temp Id */
+            temp_id: string | null;
+            /** Text */
+            text: string;
+        };
+        /** LineAudio */
+        LineAudio: {
+            /** Dur */
+            dur: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "failed";
+            /** Url */
+            url: string | null;
+        };
+        /** LineDelete */
+        "LineDelete-Input": {
+            /** Line Id */
+            line_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.delete";
+        };
+        /** LineDelete */
+        "LineDelete-Output": {
+            /** Line Id */
+            line_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.delete";
+        };
+        /** LineMove */
+        "LineMove-Input": {
+            /** Clip Id */
+            clip_id: string;
+            /** Line Id */
+            line_id: string;
+            /** Offset */
+            offset: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.move";
+        };
+        /** LineMove */
+        "LineMove-Output": {
+            /** Clip Id */
+            clip_id: string;
+            /** Line Id */
+            line_id: string;
+            /** Offset */
+            offset: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.move";
+        };
+        /** LineSet */
+        "LineSet-Input": {
+            /** Line Id */
+            line_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.set";
+            /** Text */
+            text: string;
+        };
+        /** LineSet */
+        "LineSet-Output": {
+            /** Line Id */
+            line_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "line.set";
+            /** Text */
+            text: string;
+        };
+        /** LineView */
+        LineView: {
+            audio: components["schemas"]["LineAudio"] | null;
+            /** Clip Id */
+            clip_id: string;
+            /** Id */
+            id: string;
+            /** Offset */
+            offset: number;
+            /** Text */
+            text: string;
+        };
+        /** Loudness */
+        Loudness: {
+            /**
+             * Max Gain Db
+             * @default 12
+             */
+            max_gain_db: number;
+            /**
+             * Target Lufs
+             * @default -14
+             */
+            target_lufs: number;
         };
         /** Me */
         Me: {
@@ -187,12 +1773,355 @@ export interface components {
              */
             role: "owner" | "admin" | "member";
         };
+        /** MediaView */
+        MediaView: {
+            source: components["schemas"]["SourceMedia"];
+            voice: components["schemas"]["VoiceProgress"];
+        };
+        /** MessageAccepted */
+        MessageAccepted: {
+            /** Seq */
+            seq: number;
+            /** Turn Id */
+            turn_id: string;
+        };
+        /** MessageCreate */
+        MessageCreate: {
+            /** Mentions */
+            mentions?: (components["schemas"]["ItemMention"] | components["schemas"]["RangeMention"])[];
+            /**
+             * Steer
+             * @default false
+             */
+            steer: boolean;
+            /** Text */
+            text: string;
+            view?: components["schemas"]["ChatView-Input"] | null;
+        };
+        /**
+         * NotCancellable
+         * @description The job has finished or passed the point where it can stop; `status` is its current status.
+         */
+        NotCancellable: {
+            /**
+             * Code
+             * @default not_cancellable
+             * @constant
+             */
+            code: "not_cancellable";
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed" | "cancelled";
+        };
         /** Page[Video] */
         Page_Video_: {
             /** Items */
             items: components["schemas"]["Video"][];
             /** Next Cursor */
-            next_cursor?: string | null;
+            next_cursor: string | null;
+        };
+        /** PhaseData */
+        PhaseData: {
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "queued" | "preparing" | "thinking" | "running-tool" | "complete" | "stopped" | "error";
+        };
+        /** PhaseEvent */
+        PhaseEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["PhaseData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "phase";
+        };
+        /**
+         * PlaybackAudio
+         * @description Linear gains to apply while playing; normalize is already folded in from measured loudness.
+         */
+        PlaybackAudio: {
+            /** Narration Gain */
+            narration_gain: number;
+            /** Source Gain */
+            source_gain: number;
+        };
+        /**
+         * PlaybackBlur
+         * @description One blur box for one output span (a blur that crosses a cut appears once per unit it shows in).
+         */
+        PlaybackBlur: {
+            /** Id */
+            id: string;
+            /** Out End */
+            out_end: number;
+            /** Out Start */
+            out_start: number;
+            rect: components["schemas"]["Rect"];
+            /** Strength */
+            strength: number;
+        };
+        /** PlaybackCaption */
+        PlaybackCaption: {
+            /** Out End */
+            out_end: number;
+            /** Out Start */
+            out_start: number;
+            /** Text */
+            text: string;
+        };
+        /** PlaybackClick */
+        PlaybackClick: {
+            /** Out T */
+            out_t: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "extension" | "desktop" | "vision";
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** PlaybackEffects */
+        PlaybackEffects: {
+            background: components["schemas"]["BackgroundSettings"];
+            /** Blurs */
+            blurs: components["schemas"]["PlaybackBlur"][];
+            /** Clicks */
+            clicks: components["schemas"]["PlaybackClick"][];
+            crop: components["schemas"]["CropRect"] | null;
+            cursor: components["schemas"]["CursorSettings"];
+            model: components["schemas"]["EffectModel"];
+            /** Title Cards */
+            title_cards: components["schemas"]["PlaybackTitleCard"][];
+            /** Zooms */
+            zooms: components["schemas"]["PlaybackZoom"][];
+        };
+        /** PlaybackLine */
+        PlaybackLine: {
+            /** Audio Url */
+            audio_url: string | null;
+            /** Dur */
+            dur: number | null;
+            /** Line Id */
+            line_id: string;
+            /** Out Start */
+            out_start: number;
+        };
+        /** PlaybackPlan */
+        PlaybackPlan: {
+            audio: components["schemas"]["PlaybackAudio"];
+            /** Captions */
+            captions: components["schemas"]["PlaybackCaption"][];
+            /** Duration */
+            duration: number;
+            effects: components["schemas"]["PlaybackEffects"];
+            /** Lines */
+            lines: components["schemas"]["PlaybackLine"][];
+            /** Mezz Url */
+            mezz_url: string;
+            /** Units */
+            units: components["schemas"]["PlaybackUnit"][];
+        };
+        /** PlaybackTitleCard */
+        PlaybackTitleCard: {
+            /**
+             * At
+             * @enum {string}
+             */
+            at: "start" | "end";
+            /** Id */
+            id: string;
+            /** Out End */
+            out_end: number;
+            /** Out Start */
+            out_start: number;
+            /** Text */
+            text: string;
+        };
+        /** PlaybackUnit */
+        PlaybackUnit: {
+            /** Clip Id */
+            clip_id: string;
+            /** Freeze S */
+            freeze_s: number;
+            /**
+             * Hold S
+             * @default 0
+             */
+            hold_s: number;
+            /** Out End */
+            out_end: number;
+            /** Out Start */
+            out_start: number;
+            /** Speed */
+            speed: number;
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+        };
+        /** PlaybackZoom */
+        PlaybackZoom: {
+            /** Ease S */
+            ease_s: number;
+            /** Id */
+            id: string;
+            /** Out End */
+            out_end: number;
+            /** Out Start */
+            out_start: number;
+            /** Scale */
+            scale: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** Preferences */
+        "Preferences-Input": {
+            captions?: components["schemas"]["CaptionPrefs-Input"];
+            cleanup?: components["schemas"]["CleanupPrefs-Input"];
+            style?: components["schemas"]["StylePrefs-Input"];
+            voice?: components["schemas"]["VoicePrefs-Input"];
+        };
+        /** Preferences */
+        "Preferences-Output": {
+            captions: components["schemas"]["CaptionPrefs-Output"];
+            cleanup: components["schemas"]["CleanupPrefs-Output"];
+            style: components["schemas"]["StylePrefs-Output"];
+            voice: components["schemas"]["VoicePrefs-Output"];
+        };
+        /** RangeMention */
+        RangeMention: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "range";
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+        };
+        /** RangeSelection */
+        RangeSelection: {
+            /** Range */
+            range: [
+                number,
+                number
+            ];
+        };
+        /**
+         * Rect
+         * @description A box on the source frame, normalized 0..1 (x, y = top-left corner); it must lie inside the frame.
+         */
+        Rect: {
+            /** H */
+            h: number;
+            /** W */
+            w: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** Render */
+        Render: {
+            /** Id */
+            id: string;
+            job: components["schemas"]["Job"];
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "mp4_1080" | "mp4_720" | "gif" | "srt";
+            /** Url */
+            url: string | null;
+            /** Version Id */
+            version_id: string;
+        };
+        /** RenderCreate */
+        RenderCreate: {
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "mp4_1080" | "mp4_720" | "gif" | "srt";
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
+        /**
+         * RenderQueued
+         * @description The new render, or the existing one when this version and preset were already rendered or are
+         *     rendering (renders are single-flight per version and preset, so a repeat create is idempotent).
+         */
+        RenderQueued: {
+            job: components["schemas"]["Job"];
+            /** Render Id */
+            render_id: string;
+        };
+        /** ResultData */
+        ResultData: {
+            /** Cost Usd */
+            cost_usd: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "stopped" | "failed";
+            /** Tokens */
+            tokens: number;
+        };
+        /** ResultEvent */
+        ResultEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["ResultData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "result";
+        };
+        /** RevBody */
+        RevBody: {
+            /** Base Rev */
+            base_rev: number;
         };
         /** ShareCreate */
         ShareCreate: {
@@ -204,6 +2133,8 @@ export interface components {
              * @enum {string}
              */
             kind: "cleaned" | "raw";
+            /** Version Id */
+            version_id?: string | null;
             /**
              * Visibility
              * @default link
@@ -239,13 +2170,15 @@ export interface components {
             slug: string;
             /** Url */
             url: string;
+            /** Version Id */
+            version_id: string | null;
         };
         /** SharePublic */
         SharePublic: {
             /** Playback Url */
             playback_url: string;
             /** Poster Url */
-            poster_url?: string | null;
+            poster_url: string | null;
             /** Title */
             title: string;
         };
@@ -271,6 +2204,288 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** SourceMedia */
+        SourceMedia: {
+            /** Duration */
+            duration: number;
+            /** H */
+            h: number;
+            /** Loudness Lufs */
+            loudness_lufs: number | null;
+            /** Poster Url */
+            poster_url: string | null;
+            /** W */
+            w: number;
+        };
+        /**
+         * StaleRev
+         * @description 409: the write named a `base_rev` that is no longer current. Carries the current draft so the client
+         *     can show what changed and retry without another round trip. `conflicts` lists the items this write
+         *     touches that changed since `base_rev`; empty means it can be re-sent on `rev` unchanged.
+         */
+        StaleRev: {
+            /**
+             * Code
+             * @default stale_rev
+             * @constant
+             */
+            code: "stale_rev";
+            /** Conflicts */
+            conflicts: components["schemas"]["Conflict"][];
+            draft: components["schemas"]["DraftView"];
+            /** Message */
+            message: string;
+            /** Rev */
+            rev: number;
+        };
+        /** StylePrefs */
+        "StylePrefs-Input": {
+            /**
+             * Background
+             * @default false
+             */
+            background: boolean;
+            /**
+             * Cursor Highlight
+             * @default true
+             */
+            cursor_highlight: boolean;
+            /**
+             * Zoom
+             * @default true
+             */
+            zoom: boolean;
+        };
+        /** StylePrefs */
+        "StylePrefs-Output": {
+            /**
+             * Background
+             * @default false
+             */
+            background: boolean;
+            /**
+             * Cursor Highlight
+             * @default true
+             */
+            cursor_highlight: boolean;
+            /**
+             * Zoom
+             * @default true
+             */
+            zoom: boolean;
+        };
+        /** StyleSet */
+        "StyleSet-Input": {
+            background?: components["schemas"]["BackgroundPatch-Input"] | null;
+            cursor?: components["schemas"]["CursorPatch-Input"] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "style.set";
+        };
+        /** StyleSet */
+        "StyleSet-Output": {
+            background: components["schemas"]["BackgroundPatch-Output"] | null;
+            cursor: components["schemas"]["CursorPatch-Output"] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "style.set";
+        };
+        /** SubagentData */
+        SubagentData: {
+            /** Answer */
+            answer: string | null;
+            /** Name */
+            name: string;
+            /** Question */
+            question: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "failed";
+        };
+        /** SubagentEvent */
+        SubagentEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["SubagentData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "subagent";
+        };
+        /** TextDeltaData */
+        TextDeltaData: {
+            /** Delta */
+            delta: string;
+        };
+        /** TextDeltaEvent */
+        TextDeltaEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["TextDeltaData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "text_delta";
+        };
+        /** ThinkingData */
+        ThinkingData: {
+            /** Summary */
+            summary: string;
+        };
+        /** ThinkingEvent */
+        ThinkingEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["ThinkingData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "thinking";
+        };
+        /** TitleCard */
+        TitleCard: {
+            /**
+             * At
+             * @enum {string}
+             */
+            at: "start" | "end";
+            /**
+             * Dur
+             * @default 2
+             */
+            dur: number;
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+        };
+        /** TitleCardLayout */
+        TitleCardLayout: {
+            /**
+             * Background
+             * @default #111317
+             */
+            background: string;
+            /**
+             * Color
+             * @default #ffffff
+             */
+            color: string;
+            /**
+             * Font Size
+             * @default 0.07
+             */
+            font_size: number;
+            /**
+             * Font Weight
+             * @default 600
+             */
+            font_weight: number;
+        };
+        /** TitleDelete */
+        "TitleDelete-Input": {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "title.delete";
+        };
+        /** TitleDelete */
+        "TitleDelete-Output": {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "title.delete";
+        };
+        /** TitleUpsert */
+        "TitleUpsert-Input": {
+            /**
+             * At
+             * @enum {string}
+             */
+            at: "start" | "end";
+            /**
+             * Dur
+             * @default 2
+             */
+            dur: number;
+            /** Id */
+            id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "title.upsert";
+            /** Temp Id */
+            temp_id?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** TitleUpsert */
+        "TitleUpsert-Output": {
+            /**
+             * At
+             * @enum {string}
+             */
+            at: "start" | "end";
+            /**
+             * Dur
+             * @default 2
+             */
+            dur: number;
+            /** Id */
+            id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "title.upsert";
+            /** Temp Id */
+            temp_id: string | null;
+            /** Text */
+            text: string;
+        };
         /** Token */
         Token: {
             /** Access Token */
@@ -284,40 +2499,273 @@ export interface components {
              */
             token_type: "bearer";
         };
-        /** ValidationError */
-        ValidationError: {
-            /** Context */
-            ctx?: Record<string, never>;
+        /** ToolResultData */
+        ToolResultData: {
+            /** Call Id */
+            call_id: string;
+            /** Frames */
+            frames: string[] | null;
+            /** Ok */
+            ok: boolean;
+            /** Summary */
+            summary: string;
+        };
+        /** ToolResultEvent */
+        ToolResultEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["ToolResultData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_result";
+        };
+        /** ToolUseData */
+        ToolUseData: {
+            /** Call Id */
+            call_id: string;
             /** Input */
-            input?: unknown;
-            /** Location */
-            loc: (string | number)[];
+            input: {
+                [key: string]: unknown;
+            };
+            /** Label */
+            label: string;
+            /** Tool */
+            tool: string;
+        };
+        /** ToolUseEvent */
+        ToolUseEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["ToolUseData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_use";
+        };
+        /**
+         * TurnRunning
+         * @description A turn is queued or running for this video and the message was not a steer.
+         */
+        TurnRunning: {
+            /**
+             * Code
+             * @default turn_running
+             * @constant
+             */
+            code: "turn_running";
             /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
+            message: string;
+            /** Turn Id */
+            turn_id: string;
+        };
+        /** TurnStopAccepted */
+        TurnStopAccepted: {
+            /** Turn Id */
+            turn_id: string;
+        };
+        /**
+         * UiFocusData
+         * @description The agent points the user at what it changed: move the playhead and optionally select items. The
+         *     client follows unless the user is scrubbing or playing; the log shows it either way.
+         */
+        UiFocusData: {
+            /** Label */
+            label: string;
+            /** Out T */
+            out_t: number;
+            selection: components["schemas"]["ItemSelection"] | null;
+        };
+        /** UiFocusEvent */
+        UiFocusEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["UiFocusData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ui_focus";
+        };
+        /** UnsavedChanges */
+        UnsavedChanges: {
+            /**
+             * Code
+             * @default unsaved_changes
+             * @constant
+             */
+            code: "unsaved_changes";
+            /** Message */
+            message: string;
+        };
+        /** UserData */
+        UserData: {
+            /** Mentions */
+            mentions: (components["schemas"]["ItemMention"] | components["schemas"]["RangeMention"])[];
+            /** Steer */
+            steer: boolean;
+            /** Text */
+            text: string;
+            view: components["schemas"]["ChatView-Output"] | null;
+        };
+        /** UserEvent */
+        UserEvent: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Chat Id */
+            chat_id: string;
+            data: components["schemas"]["UserData"];
+            /** Seq */
+            seq: number | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "user";
+        };
+        /** VersionCreate */
+        VersionCreate: {
+            /** Base Rev */
+            base_rev: number;
+            /** Name */
+            name: string;
+        };
+        /** VersionCreated */
+        VersionCreated: {
+            /** Id */
+            id: string;
+            /** N */
+            n: number;
+        };
+        /** VersionListItem */
+        VersionListItem: {
+            /**
+             * Author
+             * @enum {string}
+             */
+            author: "agent" | "user";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** N */
+            n: number;
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id: string | null;
+            summary: components["schemas"]["VersionSummary"];
+        };
+        /**
+         * VersionSummary
+         * @description What changed against the parent version (all zero/false for a root).
+         */
+        VersionSummary: {
+            /** Captions Changed */
+            captions_changed: boolean;
+            /** Clips Added */
+            clips_added: number;
+            /** Clips Removed */
+            clips_removed: number;
+            /** Effects Changed */
+            effects_changed: boolean;
+            /** Length Delta S */
+            length_delta_s: number;
+            /** Lines Edited */
+            lines_edited: number;
+            /** Voice Changed */
+            voice_changed: boolean;
+        };
+        /** VersionView */
+        VersionView: {
+            /**
+             * Author
+             * @enum {string}
+             */
+            author: "agent" | "user";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            doc: components["schemas"]["EditDocView"];
+            /** Id */
+            id: string;
+            /** N */
+            n: number;
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id: string | null;
+            playback: components["schemas"]["PlaybackPlan"];
         };
         /** Video */
         Video: {
+            /** Capture Surface */
+            capture_surface: ("browser" | "window" | "monitor") | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Duration S */
-            duration_s?: number | null;
+            duration_s: number | null;
+            /** Error */
+            error: string | null;
             /** Fps */
-            fps?: number | null;
+            fps: number | null;
+            /** Head Version N */
+            head_version_n: number | null;
             /** Height */
-            height?: number | null;
+            height: number | null;
             /** Id */
             id: string;
+            /** Intent */
+            intent: string | null;
             /** Original Download Url */
-            original_download_url?: string | null;
+            original_download_url: string | null;
             /** Playback Url */
-            playback_url?: string | null;
+            playback_url: string | null;
             /** Poster Url */
-            poster_url?: string | null;
+            poster_url: string | null;
+            settings: components["schemas"]["Preferences-Output"] | null;
             /**
              * Status
              * @enum {string}
@@ -331,12 +2779,17 @@ export interface components {
              */
             updated_at: string;
             /** Width */
-            width?: number | null;
+            width: number | null;
             /** Workspace Id */
             workspace_id: string;
         };
         /** VideoCreate */
         VideoCreate: {
+            /** Capture Surface */
+            capture_surface?: ("browser" | "window" | "monitor") | null;
+            /** Intent */
+            intent?: string | null;
+            settings?: components["schemas"]["Preferences-Input"];
             /**
              * Title
              * @default Untitled recording
@@ -346,11 +2799,35 @@ export interface components {
         /** VideoCreated */
         VideoCreated: {
             /** Poster Upload Url */
-            poster_upload_url?: string | null;
+            poster_upload_url: string | null;
             /** Upload Url */
             upload_url: string;
             /** Video Id */
             video_id: string;
+        };
+        /** VideoStatusData */
+        VideoStatusData: {
+            /** Stage */
+            stage: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "uploading" | "uploaded" | "processing" | "drafting" | "ready" | "failed";
+        };
+        /** VideoStatusEvent */
+        VideoStatusEvent: {
+            data: components["schemas"]["VideoStatusData"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "video.status";
+        };
+        /** VideoUpdate */
+        VideoUpdate: {
+            /** Title */
+            title: string;
         };
         /**
          * VideoUploaded
@@ -370,6 +2847,226 @@ export interface components {
             ][] | null;
             /** Width */
             width?: number | null;
+        };
+        /** VoiceCatalog */
+        VoiceCatalog: {
+            /** Default Voice Id */
+            default_voice_id: string;
+            /** Voices */
+            voices: components["schemas"]["VoiceOption"][];
+        };
+        /** VoiceOption */
+        VoiceOption: {
+            /** Hint */
+            hint: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Sample Url */
+            sample_url: string;
+            /** Wps */
+            wps: number;
+        };
+        /** VoicePrefs */
+        "VoicePrefs-Input": {
+            /**
+             * Mode
+             * @default ai
+             * @enum {string}
+             */
+            mode: "ai" | "original" | "none";
+            /**
+             * Voice Id
+             * @default coral
+             */
+            voice_id: string;
+        };
+        /** VoicePrefs */
+        "VoicePrefs-Output": {
+            /**
+             * Mode
+             * @default ai
+             * @enum {string}
+             */
+            mode: "ai" | "original" | "none";
+            /**
+             * Voice Id
+             * @default coral
+             */
+            voice_id: string;
+        };
+        /** VoiceProgress */
+        VoiceProgress: {
+            /** Lines Failed */
+            lines_failed: number;
+            /** Lines Pending */
+            lines_pending: number;
+            /** Lines Ready */
+            lines_ready: number;
+        };
+        /** VoiceSet */
+        "VoiceSet-Input": {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "ai" | "original" | "none";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "voice.set";
+            /** Voice Id */
+            voice_id?: ("coral" | "ash" | "sage") | null;
+        };
+        /** VoiceSet */
+        "VoiceSet-Output": {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "ai" | "original" | "none";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "voice.set";
+            /** Voice Id */
+            voice_id: ("coral" | "ash" | "sage") | null;
+        };
+        /** VoiceSettings */
+        VoiceSettings: {
+            /**
+             * Mode
+             * @default ai
+             * @enum {string}
+             */
+            mode: "ai" | "original" | "none";
+            /**
+             * Voice Id
+             * @default coral
+             * @enum {string}
+             */
+            voice_id: "coral" | "ash" | "sage";
+        };
+        /** WriteIssues */
+        WriteIssues: {
+            /** Existing */
+            existing: components["schemas"]["Issue"][];
+            /** Introduced */
+            introduced: components["schemas"]["Issue"][];
+        };
+        /** Zoom */
+        Zoom: {
+            /**
+             * Ease S
+             * @default 0.4
+             */
+            ease_s: number;
+            /** Id */
+            id: string;
+            /** Scale */
+            scale: number;
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** ZoomDelete */
+        "ZoomDelete-Input": {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "zoom.delete";
+        };
+        /** ZoomDelete */
+        "ZoomDelete-Output": {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "zoom.delete";
+        };
+        /** ZoomEasing */
+        ZoomEasing: {
+            /**
+             * Curve
+             * @default smoothstep
+             * @constant
+             */
+            curve: "smoothstep";
+            /**
+             * Ease S
+             * @default 0.4
+             */
+            ease_s: number;
+        };
+        /** ZoomUpsert */
+        "ZoomUpsert-Input": {
+            /**
+             * Ease S
+             * @default 0.4
+             */
+            ease_s: number;
+            /** Id */
+            id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "zoom.upsert";
+            /** Scale */
+            scale: number;
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /** Temp Id */
+            temp_id?: string | null;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** ZoomUpsert */
+        "ZoomUpsert-Output": {
+            /**
+             * Ease S
+             * @default 0.4
+             */
+            ease_s: number;
+            /** Id */
+            id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "zoom.upsert";
+            /** Scale */
+            scale: number;
+            /** Src */
+            src: [
+                number,
+                number
+            ];
+            /** Temp Id */
+            temp_id: string | null;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
         };
     };
     responses: never;
@@ -408,7 +3105,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -441,7 +3147,287 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_events_chats__chat_id__events_get: {
+        parameters: {
+            query?: {
+                after?: number;
+            };
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": (components["schemas"]["UserEvent"] | components["schemas"]["PhaseEvent"] | components["schemas"]["ThinkingEvent"] | components["schemas"]["TextDeltaEvent"] | components["schemas"]["AssistantEvent"] | components["schemas"]["ToolUseEvent"] | components["schemas"]["ToolResultEvent"] | components["schemas"]["DraftChangeEvent"] | components["schemas"]["UiFocusEvent"] | components["schemas"]["SubagentEvent"] | components["schemas"]["ResultEvent"] | components["schemas"]["ErrorEvent"])[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    post_message_chats__chat_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageAccepted"];
+                };
+            };
+            /** @description a turn runs and steer is false */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnRunning"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    stream_events_chats__chat_id__stream_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Last-Event-ID"?: number | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["UserEvent"] | components["schemas"]["PhaseEvent"] | components["schemas"]["ThinkingEvent"] | components["schemas"]["TextDeltaEvent"] | components["schemas"]["AssistantEvent"] | components["schemas"]["ToolUseEvent"] | components["schemas"]["ToolResultEvent"] | components["schemas"]["DraftChangeEvent"] | components["schemas"]["UiFocusEvent"] | components["schemas"]["SubagentEvent"] | components["schemas"]["ResultEvent"] | components["schemas"]["ErrorEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_job_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    cancel_job_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description the job can no longer be stopped */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotCancellable"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -462,6 +3448,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_render_renders__render_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                render_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Render"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -492,7 +3536,114 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    stop_turn_turns__turn_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnStopAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_version_versions__version_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -525,7 +3676,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -558,7 +3718,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -589,7 +3758,664 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_video_videos__video_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_video_videos__video_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VideoUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Video"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_chats_videos__video_id__chats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_chat_videos__video_id__chats_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_draft_videos__video_id__draft_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patch_draft_videos__video_id__draft_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftPatched"];
+                };
+            };
+            /** @description base_rev is not the current rev */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaleRev"];
+                };
+            };
+            /** @description an op failed validation */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidOp"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    checkout_videos__video_id__draft_checkout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Checkout"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description the draft has unsaved changes */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnsavedChanges"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    redo_draft_videos__video_id__draft_redo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description base_rev is not the current rev */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaleRev"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    undo_draft_videos__video_id__draft_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description base_rev is not the current rev */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaleRev"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    video_events_videos__video_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["VideoStatusEvent"] | components["schemas"]["DraftChangedEvent"] | components["schemas"]["AudioReadyEvent"] | components["schemas"]["JobUpdatedEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_input_events_videos__video_id__input_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InputEventsCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_render_videos__video_id__renders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenderCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderQueued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -620,7 +4446,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -664,7 +4499,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -699,7 +4543,258 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_versions_videos__video_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_version_videos__video_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionCreated"];
+                };
+            };
+            /** @description base_rev is not the current rev */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaleRev"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_voices_voices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceCatalog"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_preferences_workspaces__workspace_id__preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    put_preferences_workspaces__workspace_id__preferences_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preferences-Input"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Not built yet */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

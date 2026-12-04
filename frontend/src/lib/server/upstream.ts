@@ -1,4 +1,5 @@
 import "server-only";
+import type { ApiError, ErrorCode } from "@/api/types";
 import { isAllowedOrigin } from "./origin";
 import { clearSessionCookie, readSession } from "./session";
 
@@ -35,8 +36,10 @@ export function upstreamFetch(path: string, init: RequestInit = {}): Promise<Res
   return fetch(`${apiBaseUrl()}${path}`, { cache: "no-store", redirect: "manual", ...init });
 }
 
-export function jsonError(status: number, detail: string): Response {
-  return Response.json({ detail }, { status, headers: { "cache-control": "no-store" } });
+/** An error in the API's own envelope (`{ code, message }`, design §10), for errors the proxy raises. */
+export function jsonError(status: number, code: ErrorCode, message: string): Response {
+  const body: ApiError = { code, message };
+  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
 }
 
 /** True for the public share page, which goes upstream without the session. */
@@ -54,9 +57,9 @@ export async function proxyToApi(req: Request): Promise<Response> {
 
   // Auth endpoints return the raw token; only the dedicated route handlers may call them.
   // Refuse encoded separators so `/auth%2Fsignin` cannot slip past this check and be decoded upstream.
-  if (/%2f|%5c/i.test(path)) return jsonError(400, "bad path");
-  if (/^\/auth(\/|$)/i.test(path)) return jsonError(404, "not found");
-  if (!isAllowedOrigin(req)) return jsonError(403, "cross-origin request refused");
+  if (/%2f|%5c/i.test(path)) return jsonError(400, "invalid_request", "bad path");
+  if (/^\/auth(\/|$)/i.test(path)) return jsonError(404, "not_found", "not found");
+  if (!isAllowedOrigin(req)) return jsonError(403, "forbidden", "cross-origin request refused");
 
   const headers = new Headers();
   for (const name of FORWARD_REQUEST_HEADERS) {
@@ -80,7 +83,7 @@ export async function proxyToApi(req: Request): Promise<Response> {
   } catch (err) {
     if (req.signal.aborted) return new Response(null, { status: 499 });
     console.error("upstream fetch failed", err);
-    return jsonError(502, "API unavailable");
+    return jsonError(502, "unavailable", "API unavailable");
   }
 
   const out = new Headers();

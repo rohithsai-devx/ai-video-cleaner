@@ -1,8 +1,9 @@
 """Runtime settings, read from the environment and backend/.env."""
 
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,12 +14,19 @@ _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 # Mechanical global limit (phase 2 decision): not an env setting, so a deployment cannot drift.
 MAX_RECORDING_SECONDS = 900
 
-# Keep this provider catalog as plain data so shared configuration does not depend on API schemas.
-VOICES: tuple[dict[str, str], ...] = (
-    {"id": "coral", "label": "Coral", "hint": "Warm, calm", "sample_path": "/voice-samples/coral.mp3"},
-    {"id": "ash", "label": "Ash", "hint": "Clear, steady", "sample_path": "/voice-samples/ash.mp3"},
-    {"id": "sage", "label": "Sage", "hint": "Neutral, crisp", "sample_path": "/voice-samples/sage.mp3"},
-)
+
+# The voice catalog is plain data so shared configuration does not depend on API schemas. Each voice's
+# `wps` (words per second) is measured from its sample by scripts/make_voice_samples.py, never typed in.
+class VoiceConfig(TypedDict):
+    id: str
+    label: str
+    hint: str
+    sample_path: str
+    wps: float
+
+
+VOICES_FILE = Path(__file__).with_name("voices.json")
+VOICES: tuple[VoiceConfig, ...] = tuple(json.loads(VOICES_FILE.read_text()))
 
 
 class Settings(BaseSettings):

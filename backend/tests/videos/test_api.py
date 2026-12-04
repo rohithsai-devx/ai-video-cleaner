@@ -211,3 +211,28 @@ async def test_playback_url_is_the_raw_upload(api: httpx.AsyncClient, storage: F
     assert video["playback_url"] == raw  # uploaded, from the confirm response
     assert (await api.get(f"/videos/{vid}", headers=h)).json()["playback_url"] == raw
     assert (await api.get("/videos", headers=h)).json()["items"][0]["playback_url"] == raw
+
+
+async def test_create_stores_intent_settings_and_capture_surface(api: httpx.AsyncClient) -> None:
+    h = await _user(api)
+    settings = {
+        "voice": {"mode": "original", "voice_id": "ash"},
+        "captions": {"enabled": False, "style": "bold"},
+    }
+    r = await api.post(
+        "/videos",
+        json={
+            "title": "Invite flow",
+            "intent": "Show how to invite a teammate",
+            "settings": settings,
+            "capture_surface": "browser",
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    body = (await api.get(f"/videos/{r.json()['video_id']}", headers=h)).json()
+    assert body["intent"] == "Show how to invite a teammate"
+    assert body["capture_surface"] == "browser"
+    assert body["settings"]["voice"] == {"mode": "original", "voice_id": "ash"}
+    assert body["settings"]["cleanup"]["filler"] is True  # omitted groups take their defaults
+    assert body["head_version_n"] is None and body["error"] is None

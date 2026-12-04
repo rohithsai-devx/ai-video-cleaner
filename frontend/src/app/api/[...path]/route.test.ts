@@ -63,7 +63,9 @@ describe("/api/[...path] proxy", () => {
   });
 
   it("clears the cookie on upstream 401", async () => {
-    fetchMock.mockResolvedValue(Response.json({ detail: "expired" }, { status: 401 }));
+    fetchMock.mockResolvedValue(
+      Response.json({ code: "unauthorized", message: "expired" }, { status: 401 }),
+    );
     const res = await route.GET(call("GET", "/me", { cookie: "stepwise_session=old" }));
     expect(res.status).toBe(401);
     expect(res.headers.get("set-cookie")).toMatch(/^stepwise_session=;.*Max-Age=0/);

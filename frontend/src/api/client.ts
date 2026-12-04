@@ -3,8 +3,12 @@ import createClient from "openapi-react-query";
 import { QueryClient } from "@tanstack/react-query";
 import type { Readable } from "openapi-typescript-helpers";
 import type { components, paths } from "./generated/schema";
+import { transportFetch } from "./transport";
 
-export const fetchClient = createFetchClient<paths>({ baseUrl: "/api" });
+// Absolute in the browser (same origin), so requests are also valid where relative URLs are not (tests).
+const baseUrl = typeof window === "undefined" ? "/api" : `${window.location.origin}/api`;
+
+export const fetchClient = createFetchClient<paths>({ baseUrl, fetch: transportFetch });
 
 // An expired or missing session: go to sign-in and come back afterwards. The sign-in and sign-up
 // calls answer 401 for a wrong password, which the form shows itself, so they are left alone.

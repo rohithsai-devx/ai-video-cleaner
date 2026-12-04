@@ -22,23 +22,6 @@ export function statusBadge(video: Pick<Video, "status">): StatusBadge {
   }
 }
 
-export function statusHint(video: Pick<Video, "status">): string {
-  switch (video.status) {
-    case "uploading":
-      return "Still uploading";
-    case "uploaded":
-      return "Original recording";
-    case "processing":
-      return "Preparing your video";
-    case "drafting":
-      return "Agent writing the first draft";
-    case "ready":
-      return "Draft ready";
-    case "failed":
-      return "Something went wrong";
-  }
-}
-
 /** Where a library card leads. The editor route replaces the video page in step 2. */
 export function videoHref(video: Pick<Video, "id">): string {
   return `/videos/${video.id}`;
