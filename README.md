@@ -94,7 +94,7 @@ The proposal is versioned in Postgres (`agent` source, then `user` per edit). On
 
 ## Local development
 
-Three processes + docker compose (see `docs/setup/local-agent.md` for the full walkthrough):
+Three processes + docker compose:
 
 ```bash
 docker compose up -d                     # Postgres, Redis, fake GCS
@@ -112,8 +112,6 @@ cd frontend && npm install && npm run dev           # UI on :3000
 
 | Path | What |
 | --- | --- |
-| `docs/plan/phases.md` | Build order and the current phase's exit criteria — work only on the current phase |
-| `docs/design/hld-lld.md` | Architecture source of truth (system, graph, schema, API) |
 | `backend/migrations/` | Tested schema, RLS policies, isolation tests |
 | `backend/app/<domain>/` | One package per domain: `router.py` + `schemas.py`, plus `shared/`, `contracts/`, `pipeline/`, `agent/`, `providers/` |
 | `backend/app/runs/lifecycle.py` | The only writer of run status (compare-and-set, trigger-checked) |
