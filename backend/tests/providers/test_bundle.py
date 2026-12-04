@@ -12,8 +12,8 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.contracts.pipeline import SegContext, Word
-from app.providers import Call, CallLog, Decision, ProviderError, build
+from app.contracts.pipeline import Word
+from app.providers import Call, CallLog, ProviderError, build
 from app.shared.config import Settings
 
 APP = Path(__file__).resolve().parents[2] / "app"
@@ -23,6 +23,19 @@ FRAMES = 12_345
 
 class Label(BaseModel):
     label: str
+
+
+class SegContext(BaseModel):
+    """Any schema works for describe(); this one mirrors a scene description."""
+
+    seg_id: str
+    label: str
+    reasoning: str
+    cuttable: bool
+    min_dur: float
+    max_dur: float
+    max_speed: float
+    by: str
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -45,7 +58,7 @@ def _settings(**overrides: Any) -> Settings:
 
 
 def _call() -> Call:
-    return Call(workspace_id="ws", run_id="run", stage="script_writer")
+    return Call(workspace_id="ws", video_id="run", stage="script_writer")
 
 
 def _transport(status: int, body: bytes) -> tuple[httpx.MockTransport, list[httpx.Request]]:
@@ -147,7 +160,12 @@ def test_gemma_uses_its_own_key_and_embeds_gcs_frame_data() -> None:
     )
 
     result = providers.describe(
-        _call(), ["gs://avc-local/frame.jpg"], "word", {"seg_id": "s1"}, instructions="describe it"
+        _call(),
+        ["gs://avc-local/frame.jpg"],
+        "word",
+        {"seg_id": "s1"},
+        instructions="describe it",
+        schema=SegContext,
     )
 
     assert result == seg
@@ -185,7 +203,12 @@ def test_modal_proxy_token_pair_authenticates_gemma_request() -> None:
 
     assert (
         providers.describe(
-            _call(), ["gs://avc-local/frame.jpg"], "What color is the button?", {}, instructions="i"
+            _call(),
+            ["gs://avc-local/frame.jpg"],
+            "What color is the button?",
+            {},
+            instructions="i",
+            schema=SegContext,
         )
         == seg
     )
@@ -206,7 +229,9 @@ def test_gemma_refuses_gcs_uri_without_a_frame_reader() -> None:
     providers = build(_settings(gemma_base_url="https://gemma.example/v1"), transport=transport)
 
     with pytest.raises(ProviderError, match="GCS frame reader"):
-        providers.describe(_call(), ["gs://avc-local/frame.jpg"], "word", {}, instructions="i")
+        providers.describe(
+            _call(), ["gs://avc-local/frame.jpg"], "word", {}, instructions="i", schema=SegContext
+        )
     assert seen == []
 
 
@@ -214,7 +239,7 @@ def test_empty_gemma_url_does_not_call_http() -> None:
     transport, seen = _transport(200, _chat({}))
     with pytest.raises(ProviderError, match="GEMMA_BASE_URL") as exc:
         build(_settings(), transport=transport).describe(
-            _call(), ["gs://bucket/f.jpg"], "hello", {}, instructions="i"
+            _call(), ["gs://bucket/f.jpg"], "hello", {}, instructions="i", schema=SegContext
         )
     assert exc.value.retryable is False
     assert seen == []
@@ -255,42 +280,9 @@ def test_recorder_gets_one_row_for_a_successful_complete() -> None:
     assert row.model == "gpt-6-luna"
     assert row.stage == "script_writer"
     assert row.workspace_id == "ws"
-    assert row.run_id == "run"
+    assert row.video_id == "run"
     assert row.ok is True
     assert row.latency_ms >= 0
-
-
-def test_yes_no_sends_the_question_as_instructions_and_ctx_as_data() -> None:
-    rows: list[CallLog] = []
-    transport, seen = _transport(200, _chat({"p_yes": 0.81}))
-    got = build(_settings(), transport=transport, recorder=rows.append).yes_no(
-        _call(), "is this done?", "the state"
-    )
-    assert got == Decision(p_yes=0.81)
-    assert len(seen) == 1
-    assert seen[0].url.path == "/v1/chat/completions"
-    body = json.loads(seen[0].content)
-    assert body["model"] == "gpt-6-luna"
-    assert body["messages"] == [
-        {"role": "system", "content": "is this done?"},
-        {"role": "user", "content": "the state"},
-    ]
-    assert body["response_format"]["json_schema"]["name"] == "Decision"
-    assert len(rows) == 1
-    assert rows[0].provider == "openai"
-    assert rows[0].model == "gpt-6-luna"
-    assert rows[0].ok is True
-    assert rows[0].stage == "script_writer"
-
-
-def test_yes_no_failure_keeps_chat_error_semantics() -> None:
-    rows: list[CallLog] = []
-    transport, seen = _transport(500, b"")
-    with pytest.raises(ProviderError) as exc:
-        build(_settings(), transport=transport, recorder=rows.append).yes_no(_call(), "q", "state")
-    assert exc.value.retryable is True
-    assert len(seen) == 1
-    assert rows[0].ok is False
 
 
 @pytest.mark.parametrize(

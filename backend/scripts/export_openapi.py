@@ -15,7 +15,8 @@ sys.path.insert(0, str(BACKEND))
 
 OUT = BACKEND / "openapi.json"
 
-# The API table in docs/design/hld-lld.md plus "Auth (phase 1)"; path params normalised to {}.
+# Paths the frontend relies on today; the editor API (docs/design/stepwise-editor.md §10) joins in step 3.
+# Path params normalised to {}.
 REQUIRED: set[tuple[str, str]] = {
     ("post", "/auth/signup"),
     ("post", "/auth/signin"),
@@ -23,16 +24,6 @@ REQUIRED: set[tuple[str, str]] = {
     ("post", "/videos/{}/uploaded"),
     ("get", "/videos"),
     ("get", "/videos/{}"),
-    ("get", "/videos/{}/runs"),
-    ("post", "/videos/{}/runs"),
-    ("get", "/voices"),
-    ("get", "/runs/{}"),
-    ("get", "/runs/{}/events"),
-    ("get", "/runs/{}/proposal"),
-    ("put", "/runs/{}/proposal"),
-    ("post", "/runs/{}/approve"),
-    ("post", "/runs/{}/cancel"),
-    ("post", "/runs/{}/retry"),
     ("post", "/videos/{}/shares"),
     ("get", "/videos/{}/shares"),
     ("get", "/s/{}"),

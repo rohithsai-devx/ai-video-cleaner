@@ -1,4 +1,4 @@
-"""Redis pub/sub for run events. Publish only after the transaction that caused the event commits."""
+"""Redis pub/sub for video events. Publish only after the transaction that caused the event commits."""
 
 import json
 import logging
@@ -16,8 +16,8 @@ Event = tuple[str, BaseModel]  # (SSE event name, payload); publish after commit
 _redis: aioredis.Redis | None = None
 
 
-def channel(run_id: UUID | str) -> str:
-    return f"run:{run_id}"
+def channel(video_id: UUID | str) -> str:
+    return f"video:{video_id}"
 
 
 def get_redis() -> aioredis.Redis:
@@ -38,15 +38,15 @@ def encode(event: str, data: BaseModel) -> str:
     return json.dumps({"event": event, "data": data.model_dump(mode="json")})
 
 
-async def publish(run_id: UUID | str, event: str, data: BaseModel) -> None:
+async def publish(video_id: UUID | str, event: str, data: BaseModel) -> None:
     """Best effort: a client that reconnects refetches status, so a lost event is not fatal."""
     try:
-        await get_redis().publish(channel(run_id), encode(event, data))
+        await get_redis().publish(channel(video_id), encode(event, data))
     except Exception:  # noqa: BLE001 - events are best-effort by design
-        log.warning("publish %s for run %s failed", event, run_id, exc_info=True)
+        log.warning("publish %s for video %s failed", event, video_id, exc_info=True)
 
 
-async def publish_all(run_id: UUID | str, events: list[Event]) -> None:
+async def publish_all(video_id: UUID | str, events: list[Event]) -> None:
     """Publish in order after commit. Best effort: publish() swallows failures, so this never raises."""
     for name, payload in events:
-        await publish(run_id, name, payload)
+        await publish(video_id, name, payload)

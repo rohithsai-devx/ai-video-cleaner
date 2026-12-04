@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
-from app.contracts.pipeline import SegContext, Word
+from app.contracts.pipeline import Word
 from app.providers.errors import InvalidResponse, ProviderError
 from app.providers.http import post
 
@@ -52,7 +52,7 @@ def chat[T: BaseModel](
     return _parse(response, schema)
 
 
-def describe(
+def describe[T: BaseModel](
     client: httpx.Client,
     *,
     base_url: str,
@@ -61,7 +61,8 @@ def describe(
     transcript: str,
     hints: dict[str, Any],
     instructions: str,
-) -> SegContext:
+    schema: type[T],
+) -> T:
     if not base_url.strip():
         raise ProviderError("GEMMA_BASE_URL is empty", retryable=False)
     content: list[dict[str, Any]] = [
@@ -73,7 +74,7 @@ def describe(
         base_url=base_url,
         model=model,
         messages=[{"role": "system", "content": instructions}, {"role": "user", "content": content}],
-        schema=SegContext,
+        schema=schema,
         reasoning=False,
     )
 

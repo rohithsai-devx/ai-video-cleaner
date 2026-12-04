@@ -55,7 +55,7 @@ describe("RawShareCard", () => {
     );
     expect(
       screen.getByText(
-        "No AI, no waiting. The link plays this recording with your own voice, uncut. You can still clean it later; this link keeps showing the original.",
+        "No AI, no waiting. The link plays this recording with your own voice, uncut. Edits you make later never change what this link shows.",
       ),
     ).toBeInTheDocument();
   });

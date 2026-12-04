@@ -6,7 +6,7 @@ import type { components } from "@/api/generated/schema";
 import { ShareCard } from "./share-card";
 
 const RAW_SHARE_COPY =
-  "No AI, no waiting. The link plays this recording with your own voice, uncut. You can still clean it later; this link keeps showing the original.";
+  "No AI, no waiting. The link plays this recording with your own voice, uncut. Edits you make later never change what this link shows.";
 
 type VideoStatus = components["schemas"]["Video"]["status"];
 
@@ -14,10 +14,12 @@ export function RawShareCard({
   videoId,
   status,
   originalUrl,
+  downloadUrl,
 }: {
   videoId: string;
   status: VideoStatus;
   originalUrl?: string | null;
+  downloadUrl?: string | null;
 }) {
   const params = { params: { path: { video_id: videoId } } } as const;
   const shares = $api.useQuery("get", "/videos/{video_id}/shares", params, {
@@ -50,6 +52,7 @@ export function RawShareCard({
           )
         }
         creating={create.isPending}
+        downloadUrl={downloadUrl}
         downloadLabel="Download original"
         selected={false}
       />
@@ -63,5 +66,5 @@ export function RawShareCard({
 }
 
 function isRawShareStatus(status: VideoStatus): boolean {
-  return ["uploaded", "processing", "awaiting_review", "rendering", "failed"].includes(status);
+  return status !== "uploading";
 }

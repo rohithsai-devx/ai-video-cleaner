@@ -5,7 +5,6 @@ from datetime import datetime
 from pydantic import BaseModel, Field, model_validator
 
 from app.contracts.enums import VideoStatus
-from app.runs.schemas import RunSummary
 
 
 class Page[T](BaseModel):
@@ -58,16 +57,11 @@ class Video(BaseModel):
     title: str
     status: VideoStatus
     duration_s: float | None = None
-    estimated_run_seconds: int | None = None
     width: int | None = None
     height: int | None = None
     fps: float | None = None
     created_at: datetime
     updated_at: datetime
-    current_run: RunSummary | None = None
-    output_run_id: str | None = None  # the run whose render is the output; null before one is done
     playback_url: str | None = None
     poster_url: str | None = None
-    original_url: str | None = None
-    download_url: str | None = None
     original_download_url: str | None = None

@@ -4,8 +4,8 @@ import uuid
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
-from app.contracts.events import RunDoneEvent, RunProposalReadyEvent, RunStatusEvent
 from app.shared import events
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -34,23 +34,24 @@ def redis_stub(monkeypatch: pytest.MonkeyPatch) -> Any:
     return install
 
 
+class _Status(BaseModel):
+    status: str
+
+
 def _three_events() -> list[events.Event]:
     return [
-        ("run.status", RunStatusEvent(status="awaiting_review", stage="review")),
-        ("run.proposal_ready", RunProposalReadyEvent(version=1, flags=[], auto_approved=False)),
-        ("run.done", RunDoneEvent(video_id="v", output_uri="https://example.test/out.mp4")),
+        ("video.status", _Status(status="processing")),
+        ("chat.event", _Status(status="thinking")),
+        ("draft.changed", _Status(status="ready")),
     ]
 
 
 async def test_publish_all_keeps_order(redis_stub: Any) -> None:
-    run_id = uuid.uuid4()
+    video_id = uuid.uuid4()
     rec = redis_stub(_Recorder())
-    await events.publish_all(run_id, _three_events())
-    assert rec.calls == [
-        (f"run:{run_id}", "run.status"),
-        (f"run:{run_id}", "run.proposal_ready"),
-        (f"run:{run_id}", "run.done"),
-    ]
+    await events.publish_all(video_id, _three_events())
+    channel = f"video:{video_id}"
+    assert rec.calls == [(channel, "video.status"), (channel, "chat.event"), (channel, "draft.changed")]
 
 
 async def test_publish_all_empty_list_publishes_nothing(redis_stub: Any) -> None:

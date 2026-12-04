@@ -1,1 +1,1 @@
-"""Code gates, quality scores, and the eval report. The agent is not imported here."""
+"""Scores for eval runs: transcript-to-picture sync. The agent is not imported here."""

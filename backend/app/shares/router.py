@@ -31,6 +31,11 @@ async def create_share(
         video = await cur.fetchone()
         if video is None:
             raise not_found()
+        if body.kind == "cleaned":  # renders arrive with versions (docs/design/stepwise-editor.md §10)
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                {"code": "cleaned_not_available", "message": "Cleaned videos can't be shared yet."},
+            )
         if body.kind == "raw" and video["raw_uri"] is None:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,

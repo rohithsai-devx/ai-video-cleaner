@@ -28,7 +28,7 @@ async def test_share_creation_is_idempotent_and_list_is_newest_first(
     duplicate = await api.post(path, json={}, headers=h)
     assert duplicate.status_code == 200, duplicate.text
     assert duplicate.json()["slug"] == active.json()["slug"]
-    assert duplicate.json()["kind"] == "cleaned"
+    assert duplicate.json()["kind"] == "raw"
 
     private = await api.post(path, json={"visibility": "private"}, headers=h)
     assert private.status_code == 201, private.text
@@ -38,31 +38,32 @@ async def test_share_creation_is_idempotent_and_list_is_newest_first(
     links = listed.json()
     # expired links are left out: the UI shows the first link of each kind, and it must still work
     assert [link["slug"] for link in links] == [active.json()["slug"]]
-    assert all(link["kind"] == "cleaned" for link in links)
+    assert all(link["kind"] == "raw" for link in links)
 
     other = await _user(api)
     assert (await api.get(path, headers=other)).status_code == 404
 
 
-async def test_raw_share_works_before_render_and_cleaned_share_waits_for_ready(
+async def test_raw_share_plays_the_upload_and_cleaned_share_is_not_available_yet(
     api: httpx.AsyncClient, storage: FakeStorage, published: list[object]
 ) -> None:
     h = await _user(api)
     video = await _uploaded_video(api, h, storage)
     path = f"/videos/{video['id']}/shares"
 
-    cleaned = await api.post(path, json={}, headers=h)
-    assert cleaned.status_code == 201, cleaned.text
+    cleaned = await api.post(path, json={"kind": "cleaned"}, headers=h)
+    assert cleaned.status_code == 409, cleaned.text
+    assert cleaned.json()["detail"]["code"] == "cleaned_not_available"
+
     raw = await api.post(path, json={"kind": "raw"}, headers=h)
     assert raw.status_code == 201, raw.text
     assert raw.json()["kind"] == "raw"
-    assert raw.json()["slug"] != cleaned.json()["slug"]
     duplicate_raw = await api.post(path, json={"kind": "raw"}, headers=h)
     assert duplicate_raw.status_code == 200, duplicate_raw.text
     assert duplicate_raw.json()["slug"] == raw.json()["slug"]
 
     listed = await api.get(path, headers=h)
-    assert [link["kind"] for link in listed.json()] == ["raw", "cleaned"]
+    assert [link["kind"] for link in listed.json()] == ["raw"]
 
     public_raw = await api.get(f"/s/{raw.json()['slug']}")
     assert public_raw.status_code == 200, public_raw.text
@@ -71,7 +72,6 @@ async def test_raw_share_works_before_render_and_cleaned_share_waits_for_ready(
         "playback_url": f"http://fake-play/videos/{video['id']}/raw.webm",
         "poster_url": None,
     }
-    assert (await api.get(f"/s/{cleaned.json()['slug']}")).status_code == 404
 
 
 async def test_raw_share_requires_uploaded_object(api: httpx.AsyncClient, published: list[object]) -> None:

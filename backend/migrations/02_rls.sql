@@ -1,8 +1,9 @@
 -- ROLES. No app role has BYPASSRLS; the owner is NOLOGIN and FORCE makes even it obey policies.
+-- migrate.py guards bare `create role` statements, so an existing cluster-wide role is skipped.
 create role app_owner   nologin;                -- owns tables; migrations run as it (SET ROLE)
 create role app_definer nologin;                -- owns the few SECURITY DEFINER functions, each with its own narrow policy
 create role app_api     login;                  -- FastAPI; identity = app.user_id
-create role app_worker  login;                  -- pre/agent/post workers; identity = app.workspace_id
+create role app_worker  login;                  -- workers; identity = app.workspace_id
 create role app_relay   login;                  -- outbox relay; sees only the outbox
 
 -- identity, read from transaction-local settings; unset -> NULL -> every policy is false (fail closed)
@@ -36,35 +37,57 @@ begin
   return ws;
 end $$;
 
--- public share page: anonymous viewer, so no user id; returns only playback fields and counts the view
+-- AUTH: app_api reaches password hashes only through these two functions.
+-- sign-up: upsert the user, then attach credentials; a second register raises unique_violation (primary key)
+create function app.register_credentials(p_email citext, p_name text, p_hash text) returns uuid
+  language plpgsql volatile security definer set search_path = pg_catalog, public, pg_temp as $$
+declare uid uuid;
+begin
+  uid := app.ensure_user(p_email, p_name);
+  insert into public.user_credentials (user_id, password_hash) values (uid, p_hash);
+  return uid;
+end $$;
+-- sign-in: the stored hash for an email (zero rows when unknown); verification happens in the API
+create function app.credentials_for(p_email citext) returns table (user_id uuid, password_hash text)
+  language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+  select c.user_id, c.password_hash
+  from public.users u join public.user_credentials c on c.user_id = u.id
+  where u.email = p_email $$;
+
+-- public share page: anonymous viewer, so no user id; returns only playback fields and counts the view.
+-- 'raw' serves the untouched upload. 'cleaned' resolves nothing until renders exist (stepwise-editor §6).
 create function app.resolve_share(p_slug text)
-  returns table (video_id uuid, title text, output_uri text, poster_uri text)
+  returns table (video_id uuid, title text, uri text, poster_uri text, kind share_kind)
   language sql volatile security definer set search_path = pg_catalog, public, pg_temp as $$
   update public.shares s set view_count = s.view_count + 1
   from public.videos v
   where s.slug = p_slug and s.visibility = 'link'
     and (s.expires_at is null or s.expires_at > now())
-    and v.id = s.video_id and v.status = 'ready'
-  returning v.id, v.title, v.output_uri, v.poster_uri $$;
+    and v.id = s.video_id
+    and s.kind = 'raw' and v.raw_uri is not null
+  returning v.id, v.title, v.raw_uri, v.poster_uri, s.kind $$;
 
-alter function app.my_workspaces()                   owner to app_definer;
-alter function app.has_role(uuid, member_role[])      owner to app_definer;
-alter function app.ensure_user(citext, text)          owner to app_definer;
-alter function app.create_workspace(text)            owner to app_definer;
-alter function app.resolve_share(text)               owner to app_definer;
+alter function app.my_workspaces()                          owner to app_definer;
+alter function app.has_role(uuid, member_role[])             owner to app_definer;
+alter function app.ensure_user(citext, text)                 owner to app_definer;
+alter function app.create_workspace(text)                   owner to app_definer;
+alter function app.register_credentials(citext, text, text) owner to app_definer;
+alter function app.credentials_for(citext)                  owner to app_definer;
+alter function app.resolve_share(text)                      owner to app_definer;
 revoke execute on all functions in schema app from public;
 grant usage on schema app to app_api, app_worker, app_relay, app_definer;
 grant execute on function app.uid(), app.wsid()                    to app_api, app_worker, app_definer;
 grant execute on function app.my_workspaces(), app.has_role(uuid, member_role[]) to app_api;
 grant execute on function app.ensure_user(citext, text), app.create_workspace(text),
+                          app.register_credentials(citext, text, text), app.credentials_for(citext),
                           app.resolve_share(text)                   to app_api;
 
 -- OWNERSHIP + RLS ON EVERY TABLE
 do $$
 declare t text;
 begin
-  foreach t in array array['users','workspaces','workspace_members','videos','runs','run_transitions',
-                           'proposals','review_edits','shares','glossary_terms','provider_calls','outbox'] loop
+  foreach t in array array['users','user_credentials','workspaces','workspace_members','videos',
+                           'shares','provider_calls','outbox'] loop
     execute format('alter table public.%I owner to app_owner', t);
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
@@ -78,20 +101,15 @@ grant usage on schema public to app_api, app_worker, app_relay, app_definer;
 grant select, update (name)                                on users              to app_api;
 grant select, update (name, settings)                      on workspaces         to app_api;
 grant select, insert, update (role), delete                on workspace_members  to app_api;
-grant select, insert, update (title, status, raw_uri, duration_s, width, height, fps, current_run_id), delete
+grant select, insert, update (title, status, raw_uri, duration_s, width, height, fps, poster_uri,
+                              self_spans, intent, capture_surface), delete
                                                            on videos             to app_api;
-grant select, insert, update (status, stage, attempt, error, finished_at)
-                                                           on runs               to app_api;
-grant select                                               on run_transitions    to app_api, app_worker;
-grant select, insert, update (approved_by, approved_at)    on proposals          to app_api;
-grant select, insert                                       on review_edits       to app_api;
 grant select, insert, update (visibility, expires_at), delete on shares          to app_api;
-grant select, insert, update, delete                       on glossary_terms     to app_api;
 grant select                                               on provider_calls     to app_api;
 grant insert                                               on outbox             to app_api, app_worker;
-grant select                                               on workspaces, glossary_terms to app_worker;
-grant select, update                                       on videos, runs       to app_worker;
-grant select, insert                                       on proposals, provider_calls to app_worker;
+grant select                                               on workspaces         to app_worker;
+grant select, update                                       on videos             to app_worker;
+grant select, insert                                       on provider_calls     to app_worker;
 grant select, update (sent_at, tries)                      on outbox             to app_relay;
 grant select                                               on workspace_members  to app_definer;
 grant select, insert, update (name)                        on users              to app_definer;
@@ -99,11 +117,10 @@ grant insert, select                                       on workspaces        
 grant insert                                               on workspace_members  to app_definer;
 grant select, update (view_count)                          on shares             to app_definer;
 grant select                                               on videos             to app_definer;
+grant select, insert                                       on user_credentials   to app_definer;
+-- user_credentials: no grant to app_api, app_worker or app_relay
 
 -- POLICIES. Shorthand: member(ws) = ws in (select app.my_workspaces()); the subselect is evaluated once per query.
--- reference table: readable by everyone who can read it at all
-create policy rt_read on run_transitions for select to app_api, app_worker using (true);
-
 -- users: yourself and people you share a workspace with
 create policy u_read on users for select to app_api
   using (id = app.uid() or id in (select user_id from workspace_members));      -- members table is itself RLS-filtered
@@ -129,23 +146,6 @@ create policy v_upd  on videos for update to app_api
 create policy v_del  on videos for delete to app_api
   using (owner_id = app.uid() or app.has_role(workspace_id, '{owner,admin}'));
 
-create policy r_read on runs for select to app_api using (workspace_id in (select app.my_workspaces()));
-create policy r_ins  on runs for insert to app_api
-  with check (workspace_id in (select app.my_workspaces()) and created_by = app.uid());
-create policy r_upd  on runs for update to app_api
-  using (workspace_id in (select app.my_workspaces())) with check (workspace_id in (select app.my_workspaces()));
-
-create policy p_read on proposals for select to app_api using (workspace_id in (select app.my_workspaces()));
-create policy p_ins  on proposals for insert to app_api
-  with check (workspace_id in (select app.my_workspaces()) and source = 'user');   -- agent proposals come from workers
-create policy p_upd  on proposals for update to app_api
-  using (workspace_id in (select app.my_workspaces()))
-  with check (workspace_id in (select app.my_workspaces()) and approved_by = app.uid());
-
-create policy re_read on review_edits for select to app_api using (workspace_id in (select app.my_workspaces()));
-create policy re_ins  on review_edits for insert to app_api
-  with check (workspace_id in (select app.my_workspaces()) and user_id = app.uid());   -- append-only: no update/delete grant
-
 create policy s_read on shares for select to app_api using (workspace_id in (select app.my_workspaces()));
 create policy s_ins  on shares for insert to app_api
   with check (workspace_id in (select app.my_workspaces()) and created_by = app.uid());
@@ -153,19 +153,12 @@ create policy s_upd  on shares for update to app_api
   using (workspace_id in (select app.my_workspaces())) with check (workspace_id in (select app.my_workspaces()));
 create policy s_del  on shares for delete to app_api using (workspace_id in (select app.my_workspaces()));
 
-create policy g_read  on glossary_terms for select to app_api using (workspace_id in (select app.my_workspaces()));
-create policy g_write on glossary_terms for all to app_api
-  using (app.has_role(workspace_id, '{owner,admin}')) with check (app.has_role(workspace_id, '{owner,admin}'));
-
 create policy pc_read on provider_calls for select to app_api using (app.has_role(workspace_id, '{owner,admin}'));
 create policy ob_api  on outbox for insert to app_api with check (workspace_id in (select app.my_workspaces()));
 
--- worker context: one task = one run = one workspace, set from the task payload
+-- worker context: one task = one workspace, set from the task payload
 create policy w_ws   on workspaces     for select to app_worker using (id = app.wsid());
-create policy w_g    on glossary_terms for select to app_worker using (workspace_id = app.wsid());
 create policy w_v    on videos         for all to app_worker using (workspace_id = app.wsid()) with check (workspace_id = app.wsid());
-create policy w_r    on runs           for all to app_worker using (workspace_id = app.wsid()) with check (workspace_id = app.wsid());
-create policy w_p    on proposals      for all to app_worker using (workspace_id = app.wsid()) with check (workspace_id = app.wsid());
 create policy w_pc   on provider_calls for all to app_worker using (workspace_id = app.wsid()) with check (workspace_id = app.wsid());
 create policy w_ob   on outbox         for insert to app_worker with check (workspace_id = app.wsid());
 
@@ -180,9 +173,11 @@ create policy d_wm_i on workspace_members for insert to app_definer
 create policy d_ws_i on workspaces for insert to app_definer with check (true);
 create policy d_ws_s on workspaces for select to app_definer using (true);         -- needed by insert ... returning
 create policy d_u    on users for all to app_definer using (true) with check (true); -- ensure_user (sign-in)
+create policy d_uc_s on user_credentials for select to app_definer using (true);   -- credentials_for
+create policy d_uc_i on user_credentials for insert to app_definer with check (true); -- register_credentials
 create policy d_s    on shares for select to app_definer
   using (visibility = 'link' and (expires_at is null or expires_at > now()));
 create policy d_s_u  on shares for update to app_definer
   using (visibility = 'link' and (expires_at is null or expires_at > now())) with check (true);
 create policy d_v    on videos for select to app_definer
-  using (status = 'ready' and id in (select video_id from shares));                  -- shares is filtered by d_s
+  using (raw_uri is not null and id in (select video_id from shares where kind = 'raw'));   -- shares is filtered by d_s

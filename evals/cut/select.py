@@ -8,7 +8,11 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from metrics.gates import overlap_s
+
+def overlap_s(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Seconds two spans share."""
+    return max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
+
 
 _WAITING = "Waiting and Monitoring"
 _WORK = frozenset({"Performing Actions", "Assessment"})

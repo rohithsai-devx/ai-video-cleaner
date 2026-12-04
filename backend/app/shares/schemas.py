@@ -10,7 +10,7 @@ SLUG_PATTERN = r"^[A-Za-z0-9_-]{10,32}$"
 
 
 class ShareCreate(BaseModel):
-    kind: ShareKind = "cleaned"
+    kind: ShareKind = "raw"
     visibility: ShareVisibility = "link"
     expires_at: datetime | None = None
 

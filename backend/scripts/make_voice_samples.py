@@ -39,7 +39,7 @@ def main() -> None:
     output_dir = Path(__file__).resolve().parents[2] / "frontend" / "public" / "voice-samples"
     output_dir.mkdir(parents=True, exist_ok=True)
     providers = build(settings)
-    call = Call(workspace_id="voice-samples", run_id="voice-samples", stage="voice_sample")
+    call = Call(workspace_id="voice-samples", video_id="voice-samples", stage="voice_sample")
 
     for voice in VOICES:
         clip = providers.synthesize(call, SAMPLE_TEXT, voice["id"])

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 if __package__ in (None, ""):
-    # evals/ for cut/metrics/harness; backend/ for app (backend is not an installed package).
+    # evals/ for cut/metrics; backend/ for app (backend is not an installed package).
     _ROOT = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(_ROOT), str(_ROOT.parent / "backend")]
 

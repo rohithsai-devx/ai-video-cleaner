@@ -1,4 +1,4 @@
-"""Fail when backend/app drifts from the layout in docs/design/hld-lld.md ("LLD: backend modules").
+"""Fail when backend/app drifts from the backend layout in CLAUDE.md and docs/design/stepwise-editor.md.
 
 Mechanical rules only: allowed top-level packages, conventional file names, and who may import whom.
 Run: uv run python scripts/check_layout.py  (also run by tests/test_layout.py and CI).
@@ -11,15 +11,15 @@ BACKEND = Path(__file__).resolve().parents[1]
 APP = BACKEND / "app"
 TESTS = BACKEND / "tests"
 
-DOMAINS = {"auth", "videos", "runs", "shares", "search"}
-# pipeline: plain-code stages; agent: the LangGraph package; providers: the provider factory
+# Domains with a router; the editor domains arrive in build step 3 (docs/design/stepwise-editor.md §17).
+DOMAINS = {"auth", "videos", "shares", "edits", "chats", "voice", "renders", "preferences"}
+# pipeline: plain-code jobs; agent: the Deep Agents loop (step 4); providers: the provider factory
 TOP_LEVEL = DOMAINS | {"shared", "contracts", "pipeline", "agent", "providers", "main.py", "__init__.py"}
 # names that hide what a file holds, or the pre-restructure layer folders
 FORBIDDEN = {"api", "infra", "models", "core", "features", "data", "deps", "helpers", "misc", "common"}
 DOMAIN_REQUIRED = {"router.py", "schemas.py", "__init__.py"}
-AGENT_REQUIRED = ("agent.py", "state.py", ("nodes.py", "nodes"), ("tools.py", "tools"))
 TEST_ROOT_FILES = {"__init__.py", "conftest.py", "factories.py", "test_layout.py"}
-TEST_AREAS = DOMAINS | {"shared", "contracts", "pipeline", "agent", "providers", "e2e"}
+TEST_AREAS = DOMAINS | {"shared", "contracts", "pipeline", "agent", "providers"}
 
 
 def _module(path: Path) -> str:
@@ -60,13 +60,13 @@ def violations() -> list[str]:
         if entry.name not in TOP_LEVEL:
             errs.append(f"app/{entry.name}: not an allowed top-level package (allowed: {sorted(TOP_LEVEL)})")
 
-    # 2. names that hide intent, anywhere under app/ (agent/utils is LangGraph's own convention)
+    # 2. names that hide intent, anywhere under app/
     for p in APP.rglob("*"):
         if "__pycache__" in p.parts:
             continue
         stem = p.stem if p.is_file() else p.name
         rel = p.relative_to(APP)
-        if stem in FORBIDDEN or (stem == "utils" and rel.parts[0] != "agent"):
+        if stem in FORBIDDEN or stem == "utils":
             errs.append(f"app/{rel}: forbidden name '{stem}'; name the file after what it holds")
 
     # 3. every package has __init__.py; every domain has router.py + schemas.py
@@ -83,17 +83,7 @@ def violations() -> list[str]:
             if missing:
                 errs.append(f"app/{name}: domain package missing {missing}")
 
-    # 4. agent package follows LangGraph's application structure, and is registered in langgraph.json
-    agent = APP / "agent"
-    if agent.is_dir():
-        for req in AGENT_REQUIRED:
-            options = req if isinstance(req, tuple) else (req,)
-            if not any((agent / o).exists() for o in options):
-                errs.append(f"app/agent: missing {' or '.join(options)} (LangGraph application structure)")
-        if not (BACKEND / "langgraph.json").exists():
-            errs.append("backend/langgraph.json: required once app/agent exists")
-
-    # 5. import direction
+    # 4. import direction
     routers_in_main: set[str] = set()
     for path in sorted(APP.rglob("*.py")):
         if "__pycache__" in path.parts:
@@ -120,7 +110,7 @@ def violations() -> list[str]:
         if (APP / name / "router.py").exists() and name not in routers_in_main:
             errs.append(f"app/main.py: does not mount app.{name}.router")
 
-    # 6. tests mirror the app: tests/<area>/test_*.py
+    # 5. tests mirror the app: tests/<area>/test_*.py
     if TESTS.is_dir():
         for p in sorted(TESTS.iterdir()):
             if p.name in ("__pycache__", "fixtures"):

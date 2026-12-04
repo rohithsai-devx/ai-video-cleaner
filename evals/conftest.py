@@ -1,4 +1,4 @@
-"""Import roots for the eval tests: ``evals/`` (harness, metrics, cut) and ``backend/`` (app)."""
+"""Import roots for the eval tests: ``evals/`` (metrics, cut) and ``backend/`` (app)."""
 
 import sys
 from pathlib import Path

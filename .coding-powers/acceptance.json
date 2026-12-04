@@ -1,116 +1,47 @@
 {
   "schemaVersion": 1,
-  "task": "Line-anchored narration, phase B: build it into the product (B0-B6 with the owner's amendments)",
-  "originalFailureCheck": "AI voice drifts inside a block: one clip per block is fitted only by total length, so a sentence is not tied to the second it describes (part 1 metric: 2.1-3.9 s mean miss)",
+  "task": "Stepwise editor step 1: removal and schema reset",
+  "originalFailureCheck": "Old stage-driven code (app/agent, app/runs, review/fix UI, run-coupled pipeline) still present and wired",
   "cases": [
     {
-      "id": "b0-switch",
-      "behavior": "anchored_narration (default true). False: no named moments, no lines, one clip per block, narrated_units / units / clips / checks exactly as before (one_scene_per_block still runs). A proposal with no lines renders exactly as before with the switch on",
-      "seam": "backend/app/shared/config.py, timeline.voiced_lines, voice_clips.clip_targets, checks._script_results",
-      "verifier": "cd backend && uv run pytest -q tests/pipeline/test_anchored_render.py tests/runs/test_line_timing.py tests/agent/test_line_writer.py tests/agent/test_scene_paced_writer.py -k \"off or without_lines or switch or as_before\"",
+      "id": "backend-green",
+      "behavior": "Kept backend builds and its tests pass with old code removed",
+      "seam": "backend/",
+      "verifier": "cd backend && uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run python scripts/check_layout.py && uv run pytest -q",
       "status": "pass",
-      "evidence": [
-        "render with lines and the switch off: speaks alpha/beta per block, audio keys b1/b2, units == plan_render of the same proposal without lines",
-        "proposal without lines, switch on: same clips and units as before",
-        "line_writer returns {} and vlm_context makes no naming call when off or for the original voice; one_scene_per_block in script checks only when off"
-      ]
+      "evidence": "pass: ruff, format, pyright 0 errors, layout ok, pytest 122 passed 1 skipped (local avc reset to baseline)"
     },
     {
-      "id": "b1-contracts",
-      "behavior": "Event, Line, SegContext.events (kept out of the describe JSON schema), ScriptBlock.lines with text == lines joined (validated), Keyframe.change, Unit.line/audio_offset/audio_key; no migration (proposal JSON)",
-      "seam": "backend/app/contracts/pipeline.py, backend/app/runs/timeline.py",
-      "verifier": "cd backend && uv run pytest -q tests/runs/test_anchoring.py::test_a_block_with_lines_must_spell_its_text tests/runs/test_line_timing.py::test_seg_context_events_stay_out_of_the_describe_schema tests/agent/test_idle_verdict.py",
+      "id": "no-old-refs",
+      "behavior": "No references to runs/proposals/agent graph/LangGraph remain in backend app, tests or deps",
+      "seam": "backend/app, backend/tests, backend/pyproject.toml",
+      "verifier": "git grep -nE 'app\\.(agent|runs)|langgraph|RunSummary|proposal|run_id' -- backend/app backend/tests backend/pyproject.toml returns nothing",
       "status": "pass",
-      "evidence": [
-        "validator rejects a block whose lines do not spell its text; events absent from SegContext JSON schema; old rows read with events == []"
-      ]
+      "evidence": "pass: git grep over backend/app, tests, scripts, pyproject and frontend/src, e2e returns nothing"
     },
     {
-      "id": "b2-change",
-      "behavior": "preprocess stores Keyframe.change: 64 px grayscale mean absolute difference to the previous sampled frame (pure gray_changes + ffmpeg readback); failure to measure leaves None, never fails preprocess",
-      "seam": "backend/app/pipeline/media.py (gray_changes, frame_changes)",
-      "verifier": "cd backend && uv run pytest -q tests/pipeline/test_anchored_render.py -k \"gray or change\"",
+      "id": "db-baseline",
+      "behavior": "Empty database migrates with the new 01-03 baseline; RLS tests pass; only kept tables exist",
+      "seam": "backend/migrations, scripts/migrate.py, scripts/check_db.py",
+      "verifier": "migrate + check_db against a fresh database",
       "status": "pass",
-      "evidence": [
-        "pure: [0, 1.0, 0.0, 0.5] on black/white/white/half frames",
-        "real preprocess of a 2 s black + 2 s white clip: one sample > 0.5 at t=2.0"
-      ]
+      "evidence": "pass: avc dropped and recreated, migrate applied 01-02, check_db 28/28 RLS tests"
     },
     {
-      "id": "b3-agent",
-      "behavior": "vlm_context names candidates (segment start + change >= EVENT_CHANGE) in one extra focused vision call per described non-idle segment, segment-start before-frame = last frame of the previous kept (non-idle) segment, keeps only offered narratable times; line_writer node (after the plan) writes lines over offered moments with budgets to the next used moment, validates, speaks, places, line_on_time, exact repair notes, falls back to one clip; keeps lines that still fit; scoped fixes; reverts lines that break a hard check; content_kept soft finding (<0.9); line_on_time hard check routed to script_writer; one_scene_per_block removed from the anchored path; prompts in app/agent/prompts.py",
-      "seam": "backend/app/agent/nodes/{vlm_context,script_writer,orchestrator}.py, backend/app/runs/checks.py",
-      "verifier": "cd backend && uv run pytest -q tests/agent/test_line_writer.py tests/runs/test_line_timing.py tests/runs/test_hold_bounded.py tests/agent/test_graph.py",
+      "id": "frontend-green",
+      "behavior": "Frontend without review/runs features typechecks, lints, tests, builds; generated API types match the backend",
+      "seam": "frontend/",
+      "verifier": "cd frontend && npm run typecheck && npm run lint && npm test -- --run && node scripts/check-layout.mjs && npm run gen:api:check && npm run build",
       "status": "pass",
-      "evidence": [
-        "14 line-writer/naming tests: repair note 'line 2: 4.0 s is not an offered time; offered: 0.0, 5.0'; late lines get 'shorten to <=' and fall back after 3 attempts; repeated-phrase lines reverted (no_repetition passes); content_kept flags \"PNG\"",
-        "graph edges: orchestrator -> line_writer -> spot_writer; routing table includes line_on_time -> script_writer"
-      ]
+      "evidence": "pass: typecheck, lint (0 errors), vitest 112/112, layout ok, gen:api:check, build"
     },
     {
-      "id": "b4-voice-render",
-      "behavior": "one clip per line, trailing pause trimmed to 0.15 s before measuring (own key space); ensure_clips/existing_clips/failed_blocks/preview keyed by clip key; narrate() shared by render, preview, checks, script_lines; media._graph delays a line clip by audio_offset; render makes a block's own clip when its lines cannot be placed; hand-edit-cut moments fall back to one clip everywhere",
-      "seam": "backend/app/pipeline/media.py, backend/app/runs/{voice_clips,timeline,review,script_lines}.py",
-      "verifier": "cd backend && uv run pytest -q tests/pipeline/test_anchored_render.py tests/runs/test_line_timing.py tests/runs/test_fix.py",
+      "id": "app-smoke",
+      "behavior": "Sign up/in, record+upload reaches uploaded, library lists the video, raw share works against the reset local DB",
+      "seam": "running API + frontend",
+      "verifier": "e2e auth/record/library specs or manual walk",
       "status": "pass",
-      "evidence": [
-        "trim_tail: 1.0 s tone + 1.0 s silence -> 1.15 s; speak_line stores under line-<sha>.wav, not the block key",
-        "render units b1#0/b1#1 with audio_offset 0.3, b2 block clip; unplaceable lines -> block clip synthesized and played",
-        "adelay=300:all=1 in the filter graph; preview units carry clip_key/audio_offset"
-      ]
-    },
-    {
-      "id": "b5-review",
-      "behavior": "a hand edit re-splits the block text into sentences (metric splitter, any script) keeping saved lines' moments by position; an added sentence merges into the line before; a removed one frees its moment; client-sent lines never trusted (stale ones dropped before validation); spot fixes re-split too; Fix with AI goes through script_writer then line_writer; script panel shows read-only moment chips while the text is unedited",
-      "seam": "backend/app/runs/{anchoring,review,schemas,router}.py, frontend/src/features/review/script-panel.tsx, frontend/src/ui/{preview-walk,media-player}.tsx",
-      "verifier": "cd backend && uv run pytest -q tests/runs/test_review_lines.py tests/runs/test_anchoring.py -k \"resplit or retext or split or hand_edit or removed or draft or stale\" && cd ../frontend && npm run check",
-      "status": "pass",
-      "evidence": [
-        "PUT with an edited 3-sentence text over 2 lines -> lines at 18.0 and 30.0, the added sentence on line 2; forged client event_t 40.0 ignored",
-        "frontend: chips per line (m:ss / Intro), hidden once edited; line clips played after their lead-in; block voice status and retry by block id for line keys"
-      ]
-    },
-    {
-      "id": "b6-integration",
-      "behavior": "integration test: a proposal with lines renders units whose clip starts are within 1 s after their moments; the 24-case eval stays on hold",
-      "seam": "backend/tests/pipeline/test_anchored_render.py",
-      "verifier": "cd backend && uv run pytest -q tests/pipeline/test_anchored_render.py::test_each_rendered_line_starts_within_a_second_after_its_moment",
-      "status": "pass",
-      "evidence": [
-        "real ffmpeg render: audio onsets at 0.3 s and 2.3 s for moments at 0.0 s and 2.0 s (cut to white at 2.0 s confirmed by pixel level)"
-      ]
-    },
-    {
-      "id": "b6-rerun",
-      "behavior": "rerun the Phase A videos through the product path (Keyframe.change from stored frames, vlm_context.name_moments, line_writer node, media.render) on the same proposals and report the sync metric next to Phase A's anchored numbers",
-      "seam": "evals/renders/_anchor/2026-11-26/pipeline/ (not committed); runner: scratchpad b6/pipeline_rerun.py (not committed)",
-      "verifier": "cd backend && DATABASE_URL_ADMIN=... uv run python <scratchpad>/b6/pipeline_rerun.py video1 <5 cases>; table in evals/renders/_anchor/2026-11-26/pipeline/b6-table.md",
-      "status": "reported",
-      "evidence": [
-        "all 6 videos ran; 0 line_on_time failures; no hold > 1 s",
-        "mean_miss vs phase A anchored: video1 4.01/4.24, photoshop 3.20/4.10, sheets 3.44/3.42, figma 3.47/4.67, excel 3.00/2.66, slides 2.97/1.20",
-        "strict precision vs phase A anchored: video1 59/76, photoshop 89/94, sheets 87/89, figma 83/84, excel 73/79, slides 69/87 (%): held-out pair is worse than phase A, owner to judge",
-        "content_kept flagged: figma block_02, excel block_05/06/09, slides block_13; total length +0.4..+13 s vs phase A (lines keep more content)"
-      ]
+      "evidence": "pass with note: Playwright 7/8 against the live dev server; share-page spec timed out because the long-running :3000 dev server hangs on /s/*; the same page renders 200 with title and raw <video> from a fresh production build (next start, API_URL set)"
     }
-  ],
-  "gates": {
-    "backend (commit 2 tree)": "pyright 0 errors; ruff check/format clean; check_layout ok; export_openapi --check ok; evals pyright anchor_trial.py 0 errors; pytest tests ../evals/tests 646 passed 1 skipped; check_db 32 passed",
-    "backend (commit 1, isolated worktree)": "same gates; pytest 642 passed 1 skipped",
-    "frontend": "npm run check: 0 lint errors (2 pre-existing warnings), vitest 45 files / 324 tests (commit 1: 317)"
-  },
-  "deviations": [
-    "Lines are written by a new line_writer node after the edit plan settles (word budgets need the kept picture), in app/agent/nodes/script_writer.py, not in script_writer's first pass",
-    "Naming is one extra focused vision call per described non-idle segment (not inside the describe call)",
-    "Segment-start 'before' frame = last frame of the previous non-idle segment (no edit plan exists when naming runs)",
-    "Candidates come from preprocess's sampled keyframes (~1 fps plus scene frames), merged per segment and again across a block's segments at offer time",
-    "line_writer also sends a quiet note (dead_air) back to the writer, and drops lines that break a hard check that passed before",
-    "one_scene_per_block removed only on the anchored path; still runs with anchored_narration off (B0)",
-    "content_kept is computed by the line writer only (needs the earlier text); a review recheck drops it",
-    "SegContext.events is out of the JSON schema (describe schema unchanged, also absent from openapi); ScriptBlock.lines is in the writer's schema but model-sent lines are ignored",
-    "Line clips use their own key space (line-<sha>.wav) because they are tail-trimmed",
-    "Unplaceable lines (split block, a hand edit cut a moment's picture) fall back to the block's one clip everywhere via timeline.voiced_lines",
-    "Hand edits never trust client lines: moments are re-derived from the saved version; whitespace is normalised; splitter also ends at Hindi/Arabic/CJK sentence marks",
-    "openapi.json, regenerated frontend types and two fixture lines are in commit 1 so both commits pass the frontend check"
   ]
 }

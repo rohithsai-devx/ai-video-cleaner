@@ -59,23 +59,17 @@ class GcsStorage:
     def poster_uri(self, video_id: UUID | str) -> str:
         return self._uri(f"videos/{video_id}/poster.jpg")
 
-    def output_uri(self, run_id: UUID | str, version: int) -> str:
-        return self._uri(f"runs/{run_id}/post/v{version}/final.mp4")
+    def mezz_uri(self, video_id: UUID | str) -> str:
+        return self._uri(f"videos/{video_id}/pre/mezz.mp4")
 
-    def output_poster_uri(self, run_id: UUID | str, version: int) -> str:
-        return self._uri(f"runs/{run_id}/post/v{version}/poster.jpg")
+    def audio_uri(self, video_id: UUID | str) -> str:
+        return self._uri(f"videos/{video_id}/pre/audio.wav")
 
-    def mezz_uri(self, run_id: UUID | str) -> str:
-        return self._uri(f"runs/{run_id}/pre/mezz.mp4")
+    def peaks_uri(self, video_id: UUID | str) -> str:
+        return self._uri(f"videos/{video_id}/pre/audio-peaks.json")
 
-    def audio_uri(self, run_id: UUID | str) -> str:
-        return self._uri(f"runs/{run_id}/pre/audio.wav")
-
-    def peaks_uri(self, run_id: UUID | str) -> str:
-        return self._uri(f"runs/{run_id}/pre/audio-peaks.json")
-
-    def frame_uri(self, run_id: UUID | str, frame_id: str) -> str:
-        return self._uri(f"runs/{run_id}/pre/frames/{frame_id}.jpg")
+    def frame_uri(self, video_id: UUID | str, frame_id: str) -> str:
+        return self._uri(f"videos/{video_id}/pre/frames/{frame_id}.jpg")
 
     def _uri(self, key: str) -> str:
         return f"gs://{self.bucket_name}/{key}"

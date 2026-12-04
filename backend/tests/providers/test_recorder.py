@@ -10,7 +10,6 @@ import pytest
 from app.auth.security import decode_token
 from app.providers import Call, ProviderError, build
 from app.providers.recorder import recorder
-from app.runs import lifecycle
 from app.shared.db import tenant_tx
 from tests.factories import _user, worker_tx
 from tests.providers.test_bundle import Label, _chat, _settings, _transport
@@ -30,10 +29,7 @@ async def _call(client: httpx.AsyncClient) -> Call:
             " values (%s, %s, %s, %s, 'uploaded')",
             (video_id, workspace_id, user_id, f"gs://test/{video_id}.webm"),
         )
-        run, _ = await lifecycle.start(
-            conn, video_id=video_id, mode="review", voice="original", voice_id=None
-        )
-    return Call(workspace_id=str(workspace_id), run_id=str(run.id), stage="script_writer")
+    return Call(workspace_id=str(workspace_id), video_id=str(video_id), stage="script_writer")
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -56,18 +52,18 @@ async def test_complete_writes_one_provider_call_in_its_own_transaction(
     async with worker_tx(call.workspace_id) as conn:
         rows = await (
             await conn.execute(
-                "select stage, provider, model, run_id, ok, latency_ms, units, cost_usd, error"
-                " from provider_calls where run_id = %s",
-                (call.run_id,),
+                "select stage, provider, model, video_id, ok, latency_ms, units, cost_usd, error"
+                " from provider_calls where video_id = %s",
+                (call.video_id,),
             )
         ).fetchall()
     assert len(rows) == 1
-    stage, provider, model, run_id, stored_ok, latency_ms, units, cost_usd, error = rows[0]
-    assert (stage, provider, model, str(run_id), stored_ok) == (
+    stage, provider, model, video_id, stored_ok, latency_ms, units, cost_usd, error = rows[0]
+    assert (stage, provider, model, str(video_id), stored_ok) == (
         "script_writer",
         "openai",
         "gpt-6-luna",
-        call.run_id,
+        call.video_id,
         ok,
     )
     assert latency_ms >= 0
@@ -81,7 +77,7 @@ async def test_failed_insert_is_logged_and_does_not_fail_complete(
 ) -> None:
     # This valid UUID has no matching workspace, so the insert fails the workspace FK.
     invalid = Call(
-        workspace_id="00000000-0000-0000-0000-000000000000", run_id=str(uuid4()), stage="script_writer"
+        workspace_id="00000000-0000-0000-0000-000000000000", video_id=str(uuid4()), stage="script_writer"
     )
     transport, seen = _transport(200, _chat({"label": "keep"}))
     providers = build(_settings(), transport=transport, recorder=recorder())
@@ -96,7 +92,7 @@ def test_injected_failing_recorder_does_not_fail_complete(caplog: pytest.LogCapt
 
     transport, seen = _transport(200, _chat({"label": "keep"}))
     assert build(_settings(), transport=transport, recorder=fail).complete(
-        Call(workspace_id="ws", run_id="run", stage="script_writer"), [], Label
+        Call(workspace_id="ws", video_id="video", stage="script_writer"), [], Label
     ) == Label(label="keep")
     assert len(seen) == 1
     assert "recording unavailable" in caplog.text

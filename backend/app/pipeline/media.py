@@ -1,44 +1,27 @@
-"""Probe, transcode, frame, and render a recording with the ffmpeg binaries.
+"""Probe, transcode and frame a recording with the ffmpeg binaries.
 
-Transcription uses an injected provider outside stage transactions. AI voice muxes clips from an
-injected speaker; without one it raises a terminal ``ProviderError``, never a silent track.
-``RecordingTooLong`` is raised from the probed duration before any transcode.
+Transcription uses an injected provider outside transactions. ``RecordingTooLong`` is raised from the
+probed duration before any transcode.
 """
 
 import array
 import asyncio
-import io
 import json
 import logging
 import re
-import subprocess
 import sys
 import tempfile
 import wave
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 from uuid import UUID
 
-from app.contracts.enums import VoiceMode
-from app.contracts.pipeline import Keyframe, PreprocessResult, Proposal, Segment, Word
+from app.contracts.pipeline import Keyframe, PreprocessResult, Word
 from app.pipeline.segment import segment
-from app.providers.errors import ProviderError, TransportError
+from app.providers.errors import ProviderError
 from app.providers.retry import retry_transport
-from app.runs.lifecycle import RunRef
-from app.runs.timeline import Unit, plan_render
-from app.runs.voice_clips import (
-    ClipRef,
-    clip_targets,
-    clip_uri,
-    failure_marker,
-    line_clip_uri,
-    read_clip,
-    resolve_voice,
-    sidecar,
-    speakable,
-)
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.storage import GcsStorage
 
@@ -48,16 +31,8 @@ log = logging.getLogger(__name__)
 SELF_PAD_S = 0.2
 SELF_MIN_REMAIN_S = 3.0
 
-# Same budget as the graph's RetryPolicy: three attempts, then the error fails the stage.
-_SPEAK_ATTEMPTS = 3
-_SPEAK_BACKOFF_S = 0.5  # then 1 s: three tries with backoff
-Speaker = Callable[[str], tuple[bytes, float]]
 Transcriber = Callable[[Path], list[Word]]
 
-# A line clip keeps this much of the pause the voice leaves after its last word: this TTS adds
-# 0.5-1.3 s, which one clip per line would pay once per line (line-anchored narration, phase A).
-TAIL_S = 0.15
-_TAIL_DB = -40
 GRAY_W = 64  # Keyframe.change compares frames at this width, in grayscale
 
 # Same epsilon ``segment`` uses. Scene frames above this become segment cuts.
@@ -216,7 +191,7 @@ async def _excise(src: Path, dest: Path, spans: Sequence[tuple[float, float]], i
 
 async def preprocess(
     storage: GcsStorage,
-    run: RunRef,
+    video_id: UUID,
     raw_uri: str,
     *,
     transcribe: Transcriber | None = None,
@@ -250,24 +225,24 @@ async def preprocess(
             words = await asyncio.to_thread(
                 retry_transport, lambda: transcribe(compressed), what="transcription"
             )
-        peaks_uri = storage.peaks_uri(run.id)
+        peaks_uri = storage.peaks_uri(video_id)
         peaks = waveform_peaks(wav)
         samples = await sample_frames(mezz, work / "frames")
         changes = await frame_changes(work / "frames", len(samples), info.width, info.height)
-        mezz_uri = storage.mezz_uri(run.id)
-        audio_uri = storage.audio_uri(run.id)
+        mezz_uri = storage.mezz_uri(video_id)
+        audio_uri = storage.audio_uri(video_id)
         await storage.upload_file(mezz_uri, mezz, "video/mp4")
         await storage.upload_file(audio_uri, wav, "audio/wav")
         await storage.put(peaks_uri, json.dumps(peaks, separators=(",", ":")).encode(), "application/json")
         keyframes: list[Keyframe] = []
         for sample, change in zip(samples, changes, strict=True):
-            uri = storage.frame_uri(run.id, sample.frame_id)
+            uri = storage.frame_uri(video_id, sample.frame_id)
             await storage.upload_file(uri, sample.path, "image/jpeg")
             keyframes.append(
                 Keyframe(frame_id=sample.frame_id, t=sample.t, uri=uri, diff=sample.diff, change=change)
             )
         poster = _choose_poster(samples)
-        await storage.upload_file(storage.poster_uri(run.video_id), poster.path, "image/jpeg")
+        await storage.upload_file(storage.poster_uri(video_id), poster.path, "image/jpeg")
         return PreprocessResult(
             mezz_uri=mezz_uri,
             audio_uri=audio_uri,
@@ -331,67 +306,6 @@ async def frame_changes(frames: Path, count: int, width: int, height: int) -> li
     return [round(change, 6) for change in changes]
 
 
-def silent_wav(rate: int = 24000) -> bytes:
-    """A mono 16-bit wav with no samples: the clip of a block that has nothing to say."""
-    out = io.BytesIO()
-    with wave.open(out, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(rate)
-        wf.writeframes(b"")
-    return out.getvalue()
-
-
-def wav_seconds(audio: bytes) -> float:
-    """A wav's length from the payload it carries (a streamed header's sizes can be placeholders)."""
-    with wave.open(io.BytesIO(audio)) as wf:
-        rate, width, channels = wf.getframerate(), wf.getsampwidth(), wf.getnchannels()
-        payload = wf.readframes(wf.getnframes())
-    if rate <= 0 or width <= 0 or channels <= 0:
-        raise ValueError("wav has no sample rate")
-    return len(payload) // (width * channels) / rate
-
-
-def trim_tail(audio: bytes) -> tuple[bytes, float]:
-    """A clip (a block's or a line's) without the pause after its last word beyond ``TAIL_S``, and its length.
-
-    Falls back to the clip as spoken when ffmpeg cannot read it or trims it to nothing.
-    """
-    quiet = f"silenceremove=start_periods=1:start_silence={TAIL_S}:start_threshold={_TAIL_DB}dB"
-    done = subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-f",
-            "wav",
-            "-i",
-            "pipe:0",
-            "-af",
-            f"areverse,{quiet},areverse",
-            "-c:a",
-            "pcm_s16le",
-            "-f",
-            "wav",
-            "pipe:1",
-        ],
-        input=audio,
-        capture_output=True,
-        check=False,
-    )
-    original = wav_seconds(audio)
-    if done.returncode != 0 or not done.stdout:
-        log.warning("could not trim a voice clip: %s", done.stderr.decode(errors="replace")[-500:])
-        return audio, original
-    try:
-        seconds = wav_seconds(done.stdout)
-    except (wave.Error, ValueError, EOFError):
-        return audio, original
-    if seconds < 0.1 or seconds > original + 1e-6:
-        return audio, original
-    return done.stdout, seconds
-
-
 def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
     """Absolute maximum in each window, normalized to 0..1 from the preprocessed PCM WAV."""
     if rate <= 0:
@@ -408,192 +322,6 @@ def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
                 samples.byteswap()
             peaks.append(max(abs(value) for value in samples) / 32768.0)
     return {"rate": rate, "peaks": peaks}
-
-
-def speak_block(
-    storage: GcsStorage, run_id: UUID, voice_id: str | None, speaker: Speaker, text: str
-) -> float:
-    """Store one block's clip, its trailing pause trimmed, and return its measured seconds. A sidecar
-    already there is the same clip.
-
-    The wav is written first and the duration sidecar last, the same order as ``ensure_clips``.
-    """
-    return _store_spoken(storage, clip_uri(storage, run_id, resolve_voice(voice_id), text), speaker, text)
-
-
-def speak_line(storage: GcsStorage, run_id: UUID, voice_id: str | None, speaker: Speaker, text: str) -> float:
-    """Store one anchored line's clip, its trailing pause trimmed, and return its measured seconds."""
-    return _store_spoken(
-        storage, line_clip_uri(storage, run_id, resolve_voice(voice_id), text), speaker, text
-    )
-
-
-def _store_spoken(storage: GcsStorage, uri: str, speaker: Speaker, text: str) -> float:
-    """The clip at ``uri``, spoken and tail-trimmed when it is not stored yet; its measured seconds.
-
-    Empty text is never sent to TTS (a 400 there killed a run): it measures 0 s, which the
-    timeline plays as silence. Transport errors are waited out (``retry_transport``).
-    """
-    if not speakable(text):
-        return 0.0
-    side = sidecar(uri)
-    if storage.exists_sync(side):
-        return float(json.loads(storage.download_bytes(side))["duration_s"])
-    wav, duration = trimmed(*retry_transport(lambda: speaker(text), what="speech"))
-    storage.put_bytes(uri, wav, "audio/wav")
-    storage.put_bytes(side, json.dumps({"duration_s": duration}).encode(), "application/json")
-    return duration
-
-
-def trimmed(wav: bytes, spoken_s: float) -> tuple[bytes, float]:
-    """A spoken clip as stored: its trailing pause trimmed (``trim_tail``), for blocks and lines alike.
-
-    A payload that is not a readable wav is kept as spoken, with the speaker's measured seconds.
-    """
-    try:
-        wav_seconds(wav)
-    except (wave.Error, ValueError, EOFError):
-        return wav, spoken_s
-    return trim_tail(wav)
-
-
-async def ensure_clips(
-    storage: GcsStorage,
-    run_id: UUID,
-    proposal: Proposal,
-    *,
-    voice_id: str,
-    speaker: Speaker,
-    record_failures: bool = False,
-    blocks: Sequence[str] = (),
-) -> dict[str, ClipRef]:
-    """Synthesize only the clips that are missing. Wav first, then the sidecar that marks it done.
-
-    Keyed by clip key (``voice_clips.clip_targets``): a block's own clip, or ``block_id#k`` for each
-    line of an anchored block; every clip's trailing pause is trimmed first (``trimmed``), as in
-    ``speak_block`` and ``speak_line``. A block with empty text has no target. ``blocks`` also asks
-    for these blocks' own clips. ``record_failures`` (the review voice task): a clip whose speech still fails
-    after its three tries gets a failure marker next to its key and the next clip goes on; preview
-    lists its block in ``failed_blocks``. Render leaves it off, so a missing clip fails the render.
-    """
-    failed: list[ProviderError] = []
-    clips: dict[str, ClipRef] = {}
-    by_text: dict[str, ClipRef] = {}
-    for target in clip_targets(storage, run_id, proposal, voice_id, blocks=blocks):
-        uri = target.uri
-        ref = by_text.get(uri) or await read_clip(storage, uri)
-        if ref is None:
-            try:
-                wav, duration = await _speak(speaker, target.text)
-            except ProviderError as exc:
-                if not record_failures:
-                    raise
-                failed.append(exc)
-                await _mark_failed(storage, uri, exc)
-                continue
-            wav, duration = await asyncio.to_thread(trimmed, wav, duration)
-            await storage.put(uri, wav, "audio/wav")
-            await storage.put(sidecar(uri), json.dumps({"duration_s": duration}).encode(), "application/json")
-            ref = ClipRef(uri=uri, duration_s=duration)
-        by_text[uri] = ref
-        clips[target.key] = ref
-    if failed:
-        raise failed[0]
-    return clips
-
-
-async def _mark_failed(storage: GcsStorage, uri: str, exc: ProviderError) -> None:
-    """Count failures in the marker, so a retry after a new failure gets a distinct task id."""
-    marker = failure_marker(uri)
-    count = 0
-    if await storage.exists(marker):
-        raw = await asyncio.to_thread(storage.download_bytes, marker)
-        count = int(json.loads(raw).get("failures", 0))
-    body = {"failures": count + 1, "retryable": exc.retryable}
-    await storage.put(marker, json.dumps(body).encode(), "application/json")
-
-
-async def render(
-    storage: GcsStorage,
-    run: RunRef,
-    proposal: Proposal,
-    output_uri: str,
-    *,
-    voice: VoiceMode,
-    segments: Sequence[Segment],
-    speaker: Speaker | None = None,
-    voice_id: str = "",
-) -> None:
-    if voice == "ai" and speaker is None:
-        raise ProviderError("speaker is not configured for the AI voice render", retryable=False)
-    clips: dict[str, ClipRef] = {}
-    if voice == "ai" and speaker is not None:
-        # Clips made at review are reused; only missing ones call TTS. They land before final.mp4.
-        clips = await ensure_clips(storage, run.id, proposal, voice_id=voice_id, speaker=speaker)
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        mezz = work / "mezz.mp4"
-        await storage.download_to(storage.mezz_uri(run.id), mezz)
-        mezz_info = await probe(mezz)
-        fps = mezz_info.fps
-        if voice == "ai" and speaker is not None:
-            # A block whose lines cannot be placed on the final frame grid plays its own clip.
-            units = plan_render(
-                proposal, voice=voice, fps=fps, segments=segments, clip_seconds=_seconds(clips)
-            )
-            missing = sorted(
-                {u.block_id for u in units if u.audio == "clip" and u.block_id and u.audio_key not in clips}
-            )
-            if missing:
-                clips |= await ensure_clips(
-                    storage, run.id, proposal, voice_id=voice_id, speaker=speaker, blocks=missing
-                )
-        audio_inputs: dict[str, Path] = {}
-        if voice == "ai":
-            for index, (key, ref) in enumerate(clips.items()):
-                path = work / f"clip-{index}.wav"
-                await storage.download_to(ref.uri, path)
-                audio_inputs[key] = path
-        if voice != "ai":
-            if mezz_info.has_audio:
-                audio_inputs[_SOURCE] = mezz
-            else:
-                # Mezzanine made before audio was kept, or a silent recording: use the 16 kHz WAV.
-                source = work / "audio.wav"
-                await storage.download_to(storage.audio_uri(run.id), source)
-                audio_inputs[_SOURCE] = source
-        units = plan_render(proposal, voice=voice, fps=fps, segments=segments, clip_seconds=_seconds(clips))
-        out = work / "final.mp4"
-        await _encode(mezz, audio_inputs, units, out, fps)
-        await storage.upload_file(output_uri, out, "video/mp4")
-        poster = work / "poster.jpg"
-        await _poster(out, poster)
-        await storage.upload_file(storage.output_poster_uri(run.id, proposal.version), poster, "image/jpeg")
-
-
-def _seconds(clips: Mapping[str, ClipRef]) -> dict[str, float]:
-    return {key: ref.duration_s for key, ref in clips.items()}
-
-
-async def _speak(speaker: Speaker, text: str) -> tuple[bytes, float]:
-    """One clip from TTS. Transport errors are waited out (``retry_transport``), then raised; other
-    retryable errors get three tries with a short backoff. Empty text is never sent: it is silence."""
-    if not speakable(text):
-        return silent_wav(), 0.0
-    error: ProviderError | None = None
-    for attempt in range(_SPEAK_ATTEMPTS):
-        if attempt:
-            await asyncio.sleep(_SPEAK_BACKOFF_S * 2 ** (attempt - 1))
-        try:
-            return await asyncio.to_thread(retry_transport, lambda: speaker(text), what="speech")
-        except TransportError:
-            raise
-        except ProviderError as exc:
-            if not exc.retryable:
-                raise
-            error = exc
-    assert error is not None
-    raise error
 
 
 async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
@@ -672,85 +400,6 @@ WAV_SAMPLE_RATE = 16000  # transcription input, unchanged
 # output (so inter-sample peaks are seen), keeps the encoded true peak under -1 dBTP.
 # level=false stops alimiter from auto-boosting its output.
 _LOUDNESS = f"loudnorm=I=-16:TP=-1.5:LRA=11,alimiter=limit=0.708:level=false,aresample={OUT_SAMPLE_RATE}"
-
-
-def _graph(units: Sequence[Unit], audio_index: Mapping[str, int], fps: float) -> str:
-    """One picture+sound pair per unit, both pinned to the unit's exact length, then concat."""
-    chains: list[str] = []
-    pairs: list[str] = []
-    for i, unit in enumerate(units):
-        labels: list[str] = []
-        for j, piece in enumerate(unit.pieces):
-            start, end = piece.src
-            steps = [f"trim=start={_num(start)}:end={_num(end)}", "setpts=PTS-STARTPTS"]
-            if piece.speed != 1.0:
-                # Back to the source frame rate, so a sped piece has exactly seconds * fps frames.
-                steps.extend([f"setpts=PTS/{_num(piece.speed)}", f"fps={_num(fps)}"])
-            if piece.freeze_s > 0:
-                steps.append(f"tpad=stop_mode=clone:stop_duration={_num(piece.freeze_s)}")
-            steps.append(f"trim=duration={_num(piece.seconds)}")
-            chains.append(f"[0:v]{','.join(steps)}[v{i}p{j}]")
-            labels.append(f"[v{i}p{j}]")
-        video = labels[0]
-        if len(labels) > 1:
-            chains.append(f"{''.join(labels)}concat=n={len(labels)}:v=1:a=0[v{i}]")
-            video = f"[v{i}]"
-        if unit.audio == "source":
-            piece = unit.pieces[0]
-            start, end = piece.src
-            sound = (
-                f"[{audio_index[_SOURCE]}:a]atrim=start={_num(start)}:end={_num(end)},asetpts=PTS-STARTPTS"
-            )
-            if piece.speed != 1.0:
-                sound += f",atempo={_num(piece.speed)}"
-        elif unit.audio == "clip" and unit.audio_key is not None:
-            sound = f"[{audio_index[unit.audio_key]}:a]asetpts=PTS-STARTPTS"
-            if unit.audio_offset > 0:
-                # A line's lead-in: the viewer sees the moment, then hears it.
-                sound += f",adelay={round(unit.audio_offset * 1000)}:all=1"
-        else:
-            sound = f"anullsrc=r={OUT_SAMPLE_RATE}:cl=mono"
-        # Pinning each sound to its picture keeps rounding from adding up across hundreds of cuts.
-        fmt = f"aformat=sample_rates={OUT_SAMPLE_RATE}:channel_layouts=mono"
-        sound += f",{fmt},apad,atrim=end={_num(unit.seconds)}[a{i}]"
-        chains.append(sound)
-        pairs.append(f"{video}[a{i}]")
-    chains.append(f"{''.join(pairs)}concat=n={len(units)}:v=1:a=1[v][aj]")
-    chains.append(f"[aj]{_LOUDNESS}[a]")
-    return ";".join(chains)
-
-
-async def _encode(
-    mezz: Path, audio: Mapping[str, Path], units: Sequence[Unit], out: Path, fps: float
-) -> None:
-    units = [unit for unit in units if unit.pieces]
-    if not units or sum(unit.seconds for unit in units) <= 0:
-        raise RuntimeError("edit plan has nothing to render")
-    args = ["-i", str(mezz)]
-    index: dict[str, int] = {}
-    for key, path in audio.items():
-        index[key] = len(index) + 1
-        args.extend(["-i", str(path)])
-    await _ffmpeg(
-        *args,
-        "-filter_complex",
-        _graph(units, index, fps),
-        "-map",
-        "[v]",
-        "-map",
-        "[a]",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        str(out),
-    )
-
-
-async def _poster(video: Path, dest: Path) -> None:
-    await _ffmpeg("-i", str(video), "-frames:v", "1", str(dest))
 
 
 async def _silence(path: Path, seconds: float, rate: int = OUT_SAMPLE_RATE) -> None:

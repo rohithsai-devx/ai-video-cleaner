@@ -1,22 +1,20 @@
 {
- "schemaVersion": 2,
- "taskClass": "C2",
- "task": "Review freeze: no unsavable agent choice, and no dead-end review screen",
- "phase": "review",
- "fixedPoints": {
-  "base": "1cc3d12",
-  "head": null
- },
- "artifacts": {
-  "context": ".coding-powers/context.json",
-  "specs": "none (owner-reported defect, no spec)",
-  "results": ".coding-powers/acceptance.json; /tmp/replay_save.py, /tmp/verify_spots.py (local evidence)",
-  "acceptance": ".coding-powers/acceptance.json",
-  "handoff": ".coding-powers/workflows/review-freeze-1.js, review-freeze-2.js, review-freeze-review.js"
- },
- "nextAction": "Owner browser check of the recovery path on a new recording, then decide the commit split for the uncommitted tree",
- "blockers": [
-  "live-recovery needs the owner: new recording, API + worker + next dev running"
- ],
- "updatedAt": "2026-11-04T11:20:00.000Z"
+  "schemaVersion": 2,
+  "taskClass": "C3",
+  "task": "Stepwise editor step 1: remove runs/proposals/review/fix/LangGraph agent code and reset the schema to a new baseline (docs/design/stepwise-editor.md \u00a716)",
+  "phase": "verify",
+  "fixedPoints": {
+    "base": "897febf",
+    "head": null
+  },
+  "artifacts": {
+    "context": ".coding-powers/context.json",
+    "acceptance": ".coding-powers/acceptance.json",
+    "specs": "docs/design/stepwise-editor.md",
+    "results": ".coding-powers/acceptance.json",
+    "handoff": null
+  },
+  "nextAction": "Owner review of step 1 diff, then commit; then build step 2 (horizontal FE with typed mock layer)",
+  "blockers": [],
+  "updatedAt": "2026-12-04T19:30:00.000Z"
 }

@@ -8,11 +8,11 @@ from uuid import UUID
 
 import httpx
 import jwt
+import psycopg
 import pytest
 from fastapi import FastAPI, HTTPException
 
 from app.auth import CurrentUser, TenantConn, issue_token
-from app.runs import lifecycle
 from app.shared import db
 from app.shared.config import get_settings
 
@@ -163,51 +163,29 @@ async def test_tenant_identity_does_not_leak_to_next_transaction(client: httpx.A
     assert second == {"pid": first["pid"], "uid": None, "n": 0}
 
 
-async def test_cas_loser_gets_zero_rows(client: httpx.AsyncClient) -> None:
+async def test_outbox_enqueue_is_deterministic_and_idempotent(client: httpx.AsyncClient) -> None:
     _, token = await _signup(client)
     uid = _uid(token)
     video_id, ws = await _create_video(uid)
-    async with db.tenant_tx(uid) as conn:
-        cur = await conn.execute(
-            "insert into runs (workspace_id, video_id, created_by, mode, voice)"
-            " values (%s, %s, %s, 'review', 'original') returning id",
-            (ws, video_id, uid),
-        )
-        row = await cur.fetchone()
-        assert row is not None
-        run_id = row["id"]
-
-    # stage moves belong to app_worker (app_api cannot set started_at), so the CAS runs as the worker
-    worker_url = get_settings().database_url_worker
-    assert worker_url
-    w = await db.connect_as(worker_url, db.WORKER_ROLE)
-    try:
-        async with w.transaction():
-            await w.execute("select set_config('app.workspace_id', %s, true)", (str(ws),))
-            queued = await lifecycle.load(w, run_id)
-            assert queued is not None
-            await lifecycle.advance(w, queued, "preprocessing", stage="x")
-        async with w.transaction():
-            await w.execute("select set_config('app.workspace_id', %s, true)", (str(ws),))
-            with pytest.raises(lifecycle.Lost):  # the stale queued ref loses its compare-and-set
-                await lifecycle.advance(w, queued, "preprocessing")
-            cur = await w.execute("select status, stage from runs where id = %s", (run_id,))
-            assert await cur.fetchone() == {"status": "preprocessing", "stage": "x"}
-    finally:
-        await w.close()
-
-    # outbox: deterministic task id, written in the caller's transaction, idempotent on replay
-    expected_id = hashlib.sha256(f"{run_id}:preprocess:1".encode()).hexdigest()
-    assert db.task_id(run_id, "preprocess", 1) == expected_id
+    # deterministic task id, written in the caller's transaction, idempotent on replay
+    expected_id = hashlib.sha256(f"{video_id}:preprocess:1".encode()).hexdigest()
+    assert db.task_id(video_id, "preprocess", 1) == expected_id
     for _ in range(2):
         async with db.tenant_tx(uid) as conn:
             got = await db.enqueue(
                 conn,
                 workspace_id=ws,
-                run_id=run_id,
-                queue="pre-cpu",
+                video_id=video_id,
+                entity_id=video_id,
+                queue="preprocess",
                 stage="preprocess",
                 attempt=1,
-                payload={"run_id": str(run_id)},
+                payload={"video_id": str(video_id)},
             )
             assert got == expected_id
+    # app_api may only insert into the outbox; the relay is the role that reads it.
+    relay_url = get_settings().database_url_relay
+    assert relay_url, "DATABASE_URL_RELAY must be set"
+    async with await psycopg.AsyncConnection.connect(relay_url) as relay:
+        cur = await relay.execute("select count(*) from outbox where task_id = %s", (expected_id,))
+        assert await cur.fetchone() == (1,)

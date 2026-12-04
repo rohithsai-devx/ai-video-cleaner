@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
-from app.contracts.pipeline import SegContext, Word
+from app.contracts.pipeline import Word
 from app.providers.elevenlabs import client as elevenlabs_client
 from app.providers.elevenlabs import transcribe as elevenlabs_transcribe
 from app.providers.errors import ProviderError
@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 class Call(BaseModel):
     workspace_id: str
-    run_id: str
+    video_id: str
     stage: str
 
 
@@ -32,14 +32,10 @@ class CallLog(BaseModel):
     model: str
     stage: str
     workspace_id: str
-    run_id: str
+    video_id: str
     ok: bool
     latency_ms: int
     error: str | None = None
-
-
-class Decision(BaseModel):
-    p_yes: float
 
 
 class Clip(BaseModel):
@@ -96,7 +92,7 @@ class Providers:
         finally:
             self._log(call, "openai", model, ok, started, error)
 
-    def describe(
+    def describe[T: BaseModel](
         self,
         call: Call,
         frame_uris: list[str],
@@ -104,7 +100,8 @@ class Providers:
         hints: dict[str, Any],
         *,
         instructions: str,
-    ) -> SegContext:
+        schema: type[T],
+    ) -> T:
         started = time.perf_counter()
         ok = False
         error: Exception | None = None
@@ -119,6 +116,7 @@ class Providers:
                 transcript=transcript,
                 hints=hints,
                 instructions=instructions,
+                schema=schema,
             )
             ok = True
             return result
@@ -199,10 +197,6 @@ class Providers:
         finally:
             self._log(call, provider, model, ok, started, error)
 
-    def yes_no(self, call: Call, question: str, ctx: str) -> Decision:
-        messages = [{"role": "system", "content": question}, {"role": "user", "content": ctx}]
-        return self.complete(call, messages, Decision)
-
     def _log(
         self, call: Call, provider: str, model: str, ok: bool, started: float, error: Exception | None
     ) -> None:
@@ -213,14 +207,14 @@ class Providers:
                     model=model,
                     stage=call.stage,
                     workspace_id=call.workspace_id,
-                    run_id=call.run_id,
+                    video_id=call.video_id,
                     ok=ok,
                     latency_ms=int((time.perf_counter() - started) * 1000),
                     error=None if error is None else f"{type(error).__name__}: {error}"[:2000],
                 )
             )
         except Exception:
-            log.warning("could not record provider call for run %s", call.run_id, exc_info=True)
+            log.warning("could not record provider call for video %s", call.video_id, exc_info=True)
 
 
 def build(

@@ -16,11 +16,12 @@ async def _insert(url: str, row: CallLog) -> None:
     async with await db.connect_as(url, db.WORKER_ROLE) as conn, conn.transaction():
         await conn.execute("select set_config('app.workspace_id', %s, true)", (row.workspace_id,))
         await conn.execute(
-            "insert into provider_calls (workspace_id, run_id, stage, provider, model, ok, latency_ms, error)"
+            "insert into provider_calls"
+            " (workspace_id, video_id, stage, provider, model, ok, latency_ms, error)"
             " values (%s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 row.workspace_id,
-                row.run_id,
+                row.video_id,
                 row.stage,
                 row.provider,
                 row.model,
@@ -44,6 +45,6 @@ def recorder() -> Recorder:
             with ThreadPoolExecutor(max_workers=1) as executor:
                 executor.submit(asyncio.run, _insert(url, row)).result()
         except Exception:
-            log.warning("could not record provider call for run %s", row.run_id, exc_info=True)
+            log.warning("could not record provider call for video %s", row.video_id, exc_info=True)
 
     return record

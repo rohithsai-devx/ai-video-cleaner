@@ -5,10 +5,8 @@ import logging
 import httpx
 import pytest
 
-from app.agent.agent import _retryable  # pyright: ignore[reportPrivateUsage]
-from app.agent.revise import call_with_repair
 from app.providers import retry
-from app.providers.errors import InvalidResponse, NodeRetriesExhausted, ProviderError, TransportError
+from app.providers.errors import InvalidResponse, ProviderError, TransportError
 from app.providers.http import BODY_CHARS, post
 
 
@@ -72,50 +70,6 @@ def test_only_transport_errors_sleep(error: ProviderError) -> None:
     with pytest.raises(type(error)):
         clock.policy().run(call)
     assert (calls["n"], clock.waits) == (1, [])
-
-
-def test_call_with_repair_waits_out_an_outage_in_one_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = _Clock()
-    monkeypatch.setattr(retry, "DEFAULT", clock.policy())
-    seen: list[InvalidResponse | None] = []
-
-    def operation(repair: InvalidResponse | None) -> str:
-        seen.append(repair)
-        if clock.now < 40.0:
-            raise TransportError("provider timed out (ReadTimeout)")
-        return "draft"
-
-    assert call_with_repair("script_writer", operation, 3) == "draft"
-    assert set(seen) == {None}
-
-
-def test_call_with_repair_ends_the_node_once_the_budget_is_spent(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = _Clock()
-    monkeypatch.setattr(retry, "DEFAULT", clock.policy())
-
-    def operation(_repair: InvalidResponse | None) -> str:
-        raise TransportError("provider returned 502")
-
-    with pytest.raises(NodeRetriesExhausted) as raised:
-        call_with_repair("script_writer", operation, 3)
-    assert isinstance(raised.value.last_error, TransportError) and raised.value.retryable
-    assert clock.now == pytest.approx(retry.BUDGET_S)  # one budget, not one per attempt
-    assert not _retryable(raised.value) and not _retryable(TransportError("x"))
-
-
-def test_call_with_repair_repairs_without_sleeping(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = _Clock()
-    monkeypatch.setattr(retry, "DEFAULT", clock.policy())
-    seen: list[InvalidResponse | None] = []
-
-    def operation(repair: InvalidResponse | None) -> str:
-        seen.append(repair)
-        if repair is None:
-            raise InvalidResponse("missing blocks", "{}")
-        return "fixed"
-
-    assert call_with_repair("script_writer", operation, 3) == "fixed"
-    assert seen[0] is None and isinstance(seen[1], InvalidResponse) and clock.waits == []
 
 
 # ---------- R5: http.post logs detail, never the request ----------

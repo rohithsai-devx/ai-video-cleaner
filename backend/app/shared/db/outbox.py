@@ -8,30 +8,30 @@ from psycopg.types.json import Jsonb
 
 from app.shared.db.pool import Conn
 
-# "fix" is Fix with AI on its own queue, so a fix never waits behind a full run's agent stage.
-Queue = Literal["pre-cpu", "pre-io", "agent", "post-io", "post-cpu", "fix"]
+Queue = Literal["preprocess", "agent", "voice", "render"]
 
 
-def task_id(run_id: UUID, stage: str, attempt: int) -> str:
-    """sha256(run_id:stage:attempt), also the Cloud Tasks task id."""
-    return hashlib.sha256(f"{run_id}:{stage}:{attempt}".encode()).hexdigest()
+def task_id(entity_id: UUID, stage: str, attempt: int) -> str:
+    """sha256(entity_id:stage:attempt), also the Cloud Tasks task id."""
+    return hashlib.sha256(f"{entity_id}:{stage}:{attempt}".encode()).hexdigest()
 
 
 async def enqueue(
     conn: Conn,
     *,
     workspace_id: UUID,
-    run_id: UUID,
+    video_id: UUID,
+    entity_id: UUID,
     queue: Queue,
     stage: str,
     attempt: int,
     payload: dict[str, Any],
 ) -> str:
     """Insert the outbox row (idempotent on task_id) and return the task id."""
-    tid = task_id(run_id, stage, attempt)
+    tid = task_id(entity_id, stage, attempt)
     await conn.execute(
-        "insert into outbox (workspace_id, run_id, queue, task_id, payload)"
+        "insert into outbox (workspace_id, video_id, queue, task_id, payload)"
         " values (%s, %s, %s, %s, %s) on conflict do nothing",
-        (workspace_id, run_id, queue, tid, Jsonb(payload)),
+        (workspace_id, video_id, queue, tid, Jsonb(payload)),
     )
     return tid

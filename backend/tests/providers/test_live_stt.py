@@ -23,7 +23,7 @@ def test_tts_then_whisper_roundtrip(tmp_path: Path) -> None:
     if settings.transcribe_provider != "openai":
         pytest.skip(f"transcribe provider is {settings.transcribe_provider}, not openai")
     providers = build(settings)
-    call = Call(workspace_id="live-smoke", run_id="live-smoke", stage="live_smoke")
+    call = Call(workspace_id="live-smoke", video_id="live-smoke", stage="live_smoke")
 
     spoken = "Hello from Stepwise. This recording proves speech to text works."
     clip = providers.synthesize(call, spoken, "")

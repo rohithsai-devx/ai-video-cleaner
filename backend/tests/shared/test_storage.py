@@ -39,9 +39,9 @@ def test_download_bytes_reads_only_objects_in_its_bucket(monkeypatch: pytest.Mon
 
 def test_layout_uris(storage: GcsStorage):
     video_id = uuid.uuid4()
-    run_id = uuid.uuid4()
-    assert storage.raw_uri(video_id) == f"gs://{storage.bucket_name}/videos/{video_id}/raw.webm"
-    assert storage.output_uri(run_id, 2) == f"gs://{storage.bucket_name}/runs/{run_id}/post/v2/final.mp4"
+    base = f"gs://{storage.bucket_name}/videos/{video_id}"
+    assert storage.raw_uri(video_id) == f"{base}/raw.webm"
+    assert storage.mezz_uri(video_id) == f"{base}/pre/mezz.mp4"
 
 
 @pytest.mark.asyncio
@@ -64,7 +64,7 @@ async def test_upload_exists_and_sign(storage: GcsStorage):
 
 @pytest.mark.asyncio
 async def test_sign_is_none_for_none_missing_and_foreign_bucket(storage: GcsStorage):
-    missing = storage.output_uri(uuid.uuid4(), 1)
+    missing = storage.mezz_uri(uuid.uuid4())
     foreign = "gs://some-other-bucket/videos/x/raw.webm"
     assert await storage.sign(None, missing, foreign) == [None, None, None]
     assert await storage.exists(foreign) is False
@@ -73,7 +73,7 @@ async def test_sign_is_none_for_none_missing_and_foreign_bucket(storage: GcsStor
 @pytest.mark.asyncio
 async def test_copy_within_bucket(storage: GcsStorage):
     src = storage.raw_uri(uuid.uuid4())
-    dst = storage.output_uri(uuid.uuid4(), 1)
+    dst = storage.mezz_uri(uuid.uuid4())
     session_url = await storage.upload_session(src, content_type="video/webm")
     assert (await _put(session_url, b"abc")).status_code in (200, 201)
 

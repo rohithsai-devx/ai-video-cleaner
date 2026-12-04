@@ -1,13 +1,11 @@
-"""Videos: create + upload session, confirm upload, library list, detail, start a run."""
+"""Videos: create + upload session, confirm upload, library list, detail."""
 
 import base64
 import binascii
 import logging
-import math
 import re
 from datetime import datetime
 from pathlib import PurePosixPath
-from statistics import median
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -16,7 +14,6 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from app.auth import CurrentUser
-from app.runs.schemas import RunSummary
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.db import Conn, tenant_tx
 from app.shared.errors import not_found
@@ -26,10 +23,7 @@ from app.videos.schemas import Page, Video, VideoCreate, VideoCreated, VideoUplo
 router = APIRouter(tags=["videos"])
 log = logging.getLogger(__name__)
 
-_VIDEO_SELECT = """
-select v.*, r.status as run_status, r.stage as run_stage
-  from videos v left join runs r on r.id = v.current_run_id
-"""
+_VIDEO_SELECT = "select v.* from videos v"
 
 
 async def fetch_video(conn: Conn, video_id: UUID) -> dict[str, Any] | None:
@@ -38,65 +32,36 @@ async def fetch_video(conn: Conn, video_id: UUID) -> dict[str, Any] | None:
 
 
 def to_video(row: dict[str, Any], playback_url: str | None = None, poster_url: str | None = None) -> Video:
-    run = (
-        RunSummary(run_id=str(row["current_run_id"]), status=row["run_status"], stage=row["run_stage"])
-        if row.get("current_run_id") and row.get("run_status")
-        else None
-    )
     return Video(
         id=str(row["id"]),
         workspace_id=str(row["workspace_id"]),
         title=row["title"],
         status=row["status"],
         duration_s=float(row["duration_s"]) if row["duration_s"] is not None else None,
-        estimated_run_seconds=row.get("estimated_run_seconds"),
         width=row["width"],
         height=row["height"],
         fps=float(row["fps"]) if row["fps"] is not None else None,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
-        current_run=run,
-        output_run_id=str(row["output_run_id"]) if row.get("output_run_id") else None,
         playback_url=playback_url,
         poster_url=poster_url,
     )
 
 
-_RAW_PLAYBACK = ("uploaded", "processing", "awaiting_review", "rendering")
-
-
 async def video_with_playback(storage: GcsStorage, row: dict[str, Any]) -> Video:
-    if row["status"] == "ready":
-        media = row["output_uri"]
-    elif row["status"] in _RAW_PLAYBACK:
-        media = row.get("raw_uri")  # no output yet: play the recording
-    else:
-        media = None
+    """Until renders exist (docs/design/stepwise-editor.md §10), playback is the recording itself."""
     raw_uri = row.get("raw_uri")
-    output_uri = row.get("output_uri") if row["status"] == "ready" else None
     slug = _filename_slug(row["title"])
     extension = PurePosixPath(raw_uri).suffix.lstrip(".") if raw_uri else ""
     original_download_name = f"{slug}-original.{extension}" if raw_uri and extension else None
-    playback_url, poster_url, original_url, download_url, original_download_url = await storage.sign(
-        media,
+    playback_url, poster_url, original_download_url = await storage.sign(
+        raw_uri,
         row.get("poster_uri"),
         raw_uri,
-        output_uri,
-        raw_uri,
-        download_names=[
-            None,
-            None,
-            None,
-            f"{slug}.mp4" if output_uri else None,
-            original_download_name,
-        ],
+        download_names=[None, None, original_download_name],
     )
     return to_video(row, playback_url, poster_url).model_copy(
-        update={
-            "original_url": original_url,
-            "download_url": download_url,
-            "original_download_url": original_download_url,
-        }
+        update={"original_download_url": original_download_url}
     )
 
 
@@ -231,66 +196,6 @@ async def list_videos(
 async def get_video(video_id: UUID, user_id: CurrentUser, storage: StorageDep) -> Video:
     async with tenant_tx(user_id) as conn:
         row = await fetch_video(conn, video_id)
-        if row is not None:
-            row["estimated_run_seconds"] = await _estimate_run_seconds(
-                conn, row["workspace_id"], row["duration_s"]
-            )
     if row is None:
         raise not_found()
     return await video_with_playback(storage, row)
-
-
-async def _estimate_run_seconds(conn: Conn, workspace_id: UUID, duration_s: float | None) -> int | None:
-    if duration_s is None:
-        return None
-
-    # Rate bounds for the estimate sample. started_at/finished_at measure wall-clock
-    # life-cycle time, which includes time a run sat idle (e.g. paused overnight at
-    # review, or queued before a worker existed), so a single poisoned run can dwarf
-    # the true pipeline speed. We cannot measure actual work time instead: per-stage
-    # timings are not stored anywhere (run_transitions holds only the transition
-    # matrix, no timestamps), so the sample is filtered.
-    # Observed rates in one real workspace: 1720.7 (paused overnight), 117.3 (29.5 min
-    # queued on a 15.1 s recording), 9.2 (a normal run). The gap is wide, so the bound
-    # sits between them rather than at the edge of the junk:
-    # - rate > 30 (30 s of wall clock per second of video) means the run was idle for
-    #   most of its life, not slow.
-    # - rate < 0.2 (a run that finished in a fraction of its own length) did no real
-    #   work; e2e/fixture runs land around 0.0005.
-    # A single real sample is enough: it is the speed this workspace actually achieves.
-    rate_min = 0.2
-    rate_max = 30.0
-    cur = await conn.execute(
-        "with recent as ("
-        " select r.started_at, r.finished_at, source.duration_s"
-        " from runs r join videos source on source.id = r.video_id and source.workspace_id = r.workspace_id"
-        " where r.workspace_id = %s and r.status = 'done'"
-        " order by r.finished_at desc limit 20"
-        ") select started_at, finished_at, duration_s from recent",
-        (workspace_id,),
-    )
-    rows = await cur.fetchall()
-    rates: list[float] = []
-    for run in rows:
-        source_duration = run["duration_s"]
-        started_at, finished_at = run["started_at"], run["finished_at"]
-        if (
-            source_duration is None
-            or float(source_duration) <= 0
-            or started_at is None
-            or finished_at is None
-        ):
-            continue
-        elapsed_s = (finished_at - started_at).total_seconds()
-        if elapsed_s >= 0:
-            rate = elapsed_s / float(source_duration)
-            if rate_min <= rate <= rate_max:
-                rates.append(rate)
-    if not rates:
-        return None
-    estimate_s = math.ceil(float(duration_s) * median(rates))
-    # Even after filtering, refuse to show an implausible value: never predict
-    # more than 60x the recording length plus 300 s of slack.
-    if estimate_s > 60 * float(duration_s) + 300:
-        return None
-    return estimate_s
