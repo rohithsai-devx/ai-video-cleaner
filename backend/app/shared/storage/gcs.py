@@ -71,6 +71,15 @@ class GcsStorage:
     def frame_uri(self, video_id: UUID | str, frame_id: str) -> str:
         return self._uri(f"videos/{video_id}/pre/frames/{frame_id}.jpg")
 
+    def context_uri(self, video_id: UUID | str) -> str:
+        return self._uri(f"context/{video_id}/index.json")
+
+    def voice_uri(self, workspace_id: UUID, key: str) -> str:
+        return self._uri(f"voice/{workspace_id}/{key}.wav")
+
+    def render_uri(self, video_id: UUID, job_id: UUID, extension: str) -> str:
+        return self._uri(f"videos/{video_id}/renders/{job_id}.{extension}")
+
     def _uri(self, key: str) -> str:
         return f"gs://{self.bucket_name}/{key}"
 

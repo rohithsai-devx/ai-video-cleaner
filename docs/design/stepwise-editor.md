@@ -81,7 +81,7 @@ record (browser: tab or full screen)
   → export/share      → [render job] version + preset → ffmpeg from the original recording
 ```
 
-Queues (outbox `queue` values): `preprocess`, `agent`, `voice`, `render`. One worker process runs them; `agent` turns are serialized per video (see §11).
+Queues (outbox `queue` values): `preprocess`, `agent`, `voice`, `render`. The Step 3 worker uses bounded preprocessing and render slots and reserves a consumer for narration. Multiple worker processes can claim distinct deliveries from the same outbox. Step 4 serializes agent turns per video (see §11).
 
 ## 6. Data model
 
@@ -346,7 +346,7 @@ Job = { id, kind: "render"|"voice"|"preprocess", subject_id, status: "queued"|"r
         pct, error?: { code: "source_missing"|"encoder_failed"|"provider_failed"|"timed_out"|"cancelled"|"internal", message },
         cancellable }
 ```
-Jobs are durable rows (the Cloud Tasks worker updates them), so reading one is idempotent and survives restarts; cancel is idempotent and refuses with a typed code once the work cannot stop (Cardboard [OBS]: jobs died with the process and cancel answered "not stoppable" without a code).
+Jobs are durable rows updated by the worker, so reading one is idempotent and survives restarts; cancel is idempotent and refuses with a typed code once the work cannot stop (Cardboard [OBS]: jobs died with the process and cancel answered "not stoppable" without a code).
 
 Input events
 ```
@@ -447,7 +447,7 @@ Delete (frontend): `features/review/`, `features/runs/` and run-specific pieces 
 Delete (evals): the benchmark harness parts that drive runs (`evals/run_eval.py`, `evals/diagnostics/`); keep `evals/sync_eval.py` and `evals/metrics/` only if they can read a render + EditDoc (builder decides; otherwise delete).
 Keep: auth, videos, shares, providers, `pipeline/media.py`, `media_engines.py`, `segment.py`, `relay.py`, outbox/worker infrastructure, recorder.
 
-Database reset: there is no deployed database and all data is local. Replace the migration set with a new baseline (`01_schema.sql`, `02_rls.sql`, `03_rls_tests.sql`) that contains only the kept and new tables, drop and recreate local databases, and clear local GCS/emulator data. From then on the frozen-migration rule applies again. Update `CLAUDE.md` (run-status rule → draft/turn CAS rule; agent rule) in the same step.
+Database reset: there is no deployed database and all data is local. Replace the migration set with a new baseline (`01_schema.sql`, `02_rls.sql`, `03_rls_tests.sql`) that contains only the kept and new tables, drop and recreate local databases, and clear local GCS/emulator data. Step 3 extends the baseline in place for a fresh database. Keep databases that already applied an older baseline separate. Once the new baseline is applied, the frozen-migration rule applies again. Update `CLAUDE.md` (run-status rule → draft/turn CAS rule; agent rule) in the same step.
 
 ## 17. Build order
 

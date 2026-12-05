@@ -1,6 +1,6 @@
 """Models for the preprocessing output (the disassembler). See docs/design/stepwise-editor.md §8."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 Span = tuple[float, float]  # (start_s, end_s) on the source timeline
 
@@ -18,6 +18,8 @@ class Keyframe(BaseModel):
     diff: float
     # Change from the previous sampled frame (64 px grayscale mean absolute difference, 0..1).
     change: float | None = None
+    # Center of a small, localized pixel change for the vision model to confirm.
+    cursor_hint: tuple[float, float] | None = None
 
 
 class Segment(BaseModel):
@@ -36,6 +38,8 @@ class PreprocessResult(BaseModel):
     fps: float
     width: int
     height: int
+    loudness_lufs: float | None = None
+    removed_spans: list[Span] = Field(default_factory=list)
     words: list[Word]
     keyframes: list[Keyframe]
     segments: list[Segment]

@@ -10,6 +10,25 @@ insert into workspace_members values
 insert into videos (id, workspace_id, owner_id, status, raw_uri) values
   ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000000a','ready','gs://r1'),
   ('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-00000000000b','ready','gs://r2');
+insert into user_preferences (workspace_id, user_id, prefs)
+select workspace_id, user_id, '{}' from workspace_members;
+insert into edit_versions (id, workspace_id, video_id, n, name, author, doc, doc_sha) values
+  ('30000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',1,'v1','agent','{}','first'),
+  ('30000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002',1,'v1','agent','{}','second');
+insert into edit_drafts (workspace_id, video_id, base_version_id, rev, doc, history_cursor)
+select workspace_id, video_id, id, 1, doc, 1 from edit_versions;
+insert into edit_draft_revs (workspace_id, video_id, rev, doc, actor, history_pos)
+select workspace_id, video_id, rev, doc, 'agent', 1 from edit_drafts;
+insert into jobs (id, workspace_id, video_id, kind, subject_id, status, pct) values
+  ('40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','render','50000000-0000-0000-0000-000000000001','done',100),
+  ('40000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','render','50000000-0000-0000-0000-000000000002','done',100);
+insert into renders (id, workspace_id, video_id, version_id, preset, job_id, uri) values
+  ('50000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','mp4_1080','40000000-0000-0000-0000-000000000001','gs://cleaned1'),
+  ('50000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000002','mp4_1080','40000000-0000-0000-0000-000000000002','gs://cleaned2');
+insert into voice_clips (workspace_id, key, text, voice_id)
+select id, 'same-key', 'A line', 'coral' from workspaces;
+insert into input_events (workspace_id, video_id, t, kind, x, y, source)
+select workspace_id, id, 1, 'click', 0.25, 0.5, 'extension' from videos;
 insert into shares (workspace_id, video_id, slug, created_by, kind, expires_at) values
   ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','okslug_00001','00000000-0000-0000-0000-00000000000a','raw', null),
   ('10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','oldslug_0001','00000000-0000-0000-0000-00000000000b','raw', now() - interval '1 day');
@@ -71,12 +90,17 @@ rollback;
 -- T12c raw links resolve before render; cleaned links resolve nothing until renders exist
 begin;
 update videos set status = 'uploaded' where id = '20000000-0000-0000-0000-000000000001';
-insert into shares (workspace_id, video_id, slug, created_by, kind) values
-  ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','rawslug_00001','00000000-0000-0000-0000-00000000000a','raw'),
-  ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','cleanedslug_01','00000000-0000-0000-0000-00000000000a','cleaned');
+insert into shares (workspace_id, video_id, slug, created_by, kind, version_id) values
+  ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','rawslug_00001','00000000-0000-0000-0000-00000000000a','raw',null),
+  ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','cleanedslug_01','00000000-0000-0000-0000-00000000000a','cleaned','30000000-0000-0000-0000-000000000001');
 set local role app_api;
 select case when count(*) = 1 then 'PASS T12c raw link resolves before ready' else 'FAIL T12c raw' end
   from app.resolve_share('rawslug_00001');
+select case when count(*) = 1 then 'PASS T12c cleaned link resolves its export' else 'FAIL T12c cleaned' end
+  from app.resolve_share('cleanedslug_01') where uri = 'gs://cleaned1';
+reset role;
+update jobs set status = 'running' where id = '40000000-0000-0000-0000-000000000001';
+set local role app_api;
 select case when count(*) = 0 then 'PASS T12c cleaned link does not resolve yet' else 'FAIL T12c cleaned' end
   from app.resolve_share('cleanedslug_01');
 rollback;
@@ -166,6 +190,41 @@ do $$ begin
   assert (select self_spans from videos where id = '20000000-0000-0000-0000-000000000002') is null,
     'FAIL T25 another workspace self_spans was written';
   raise notice 'PASS T25 owner can set self_spans; another workspace cannot';
+end $$;
+rollback;
+
+-- T27 edits, jobs and media obey the same scope, with preferences private even to a co-member.
+begin;
+insert into workspace_members values
+  ('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000000b','member');
+insert into user_preferences (workspace_id, user_id, prefs) values
+  ('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000000b','{}');
+set local role app_api;
+select set_config('app.user_id','00000000-0000-0000-0000-00000000000a',true);
+do $$ begin
+  assert (select count(*) from user_preferences) = 1 and (select count(*) from edit_versions) = 1
+    and (select count(*) from edit_drafts) = 1 and (select count(*) from edit_draft_revs) = 1
+    and (select count(*) from jobs) = 1 and (select count(*) from renders) = 1
+    and (select count(*) from voice_clips) = 1 and (select count(*) from input_events) = 1, 'T27a leak';
+  begin
+    update edit_versions set name = 'changed';
+    raise exception 'FAIL T27b version changed';
+  exception when insufficient_privilege then null; end;
+  begin
+    update edit_drafts set base_version_id = '30000000-0000-0000-0000-000000000002';
+    raise exception 'FAIL T27c accepted version from another workspace';
+  exception when foreign_key_violation then null; end;
+  raise notice 'PASS T27a editor rows scoped, T27b versions immutable, T27c composite FK';
+end $$;
+reset role;
+set local role app_worker;
+select set_config('app.workspace_id','10000000-0000-0000-0000-000000000002',true);
+do $$ begin
+  assert (select count(*) from user_preferences) = 1 and (select count(*) from edit_versions) = 1
+    and (select count(*) from edit_drafts) = 1 and (select count(*) from edit_draft_revs) = 1
+    and (select count(*) from jobs) = 1 and (select count(*) from renders) = 1
+    and (select count(*) from voice_clips) = 1 and (select count(*) from input_events) = 1, 'T27d worker scope';
+  raise notice 'PASS T27d worker sees only its workspace editor rows';
 end $$;
 rollback;
 

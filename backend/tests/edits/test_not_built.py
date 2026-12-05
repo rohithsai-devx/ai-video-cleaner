@@ -1,4 +1,4 @@
-"""Build step 2: every editor route exists as a typed contract and answers 501 { code, message }."""
+"""Deferred chat routes accept their typed requests."""
 
 import uuid
 
@@ -12,34 +12,12 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 ID = str(uuid.uuid4())
 ROUTES: list[tuple[str, str, object]] = [
-    ("PATCH", f"/videos/{ID}", {"title": "New"}),
-    ("DELETE", f"/videos/{ID}", None),
-    ("GET", f"/videos/{ID}/events", None),
-    (
-        "POST",
-        f"/videos/{ID}/input-events",
-        {"source": "extension", "events": [{"t": 1, "kind": "click", "x": 0.5, "y": 0.5}]},
-    ),
-    ("GET", f"/workspaces/{ID}/preferences", None),
-    ("PUT", f"/workspaces/{ID}/preferences", {}),
-    ("GET", f"/videos/{ID}/draft", None),
-    ("PATCH", f"/videos/{ID}/draft", {"base_rev": 1, "ops": [{"op": "clip.delete", "clip_id": "c1"}]}),
-    ("POST", f"/videos/{ID}/draft/undo", {"base_rev": 1}),
-    ("POST", f"/videos/{ID}/draft/redo", {"base_rev": 1}),
-    ("POST", f"/videos/{ID}/draft/checkout", {"version_id": ID}),
-    ("GET", f"/videos/{ID}/versions", None),
-    ("POST", f"/videos/{ID}/versions", {"base_rev": 1, "name": "Mine"}),
-    ("GET", f"/versions/{ID}", None),
     ("POST", f"/videos/{ID}/chats", None),
     ("GET", f"/videos/{ID}/chats", None),
     ("POST", f"/chats/{ID}/messages", {"text": "hi"}),
     ("GET", f"/chats/{ID}/events?after=0", None),
     ("GET", f"/chats/{ID}/stream", None),
     ("POST", f"/turns/{ID}/stop", None),
-    ("POST", f"/videos/{ID}/renders", {"version_id": ID, "preset": "mp4_1080"}),
-    ("GET", f"/renders/{ID}", None),
-    ("GET", f"/jobs/{ID}", None),
-    ("POST", f"/jobs/{ID}/cancel", None),
 ]
 
 
@@ -57,7 +35,7 @@ async def test_routes_still_require_auth(api: httpx.AsyncClient) -> None:
     assert r.json() == {"code": "unauthorized", "message": "invalid or expired token"}
 
 
-async def test_bodies_are_validated_before_the_501(api: httpx.AsyncClient) -> None:
+async def test_invalid_op_body_returns_index(api: httpx.AsyncClient) -> None:
     h = await _user(api)
     r = await api.patch(
         f"/videos/{ID}/draft",
@@ -69,11 +47,8 @@ async def test_bodies_are_validated_before_the_501(api: httpx.AsyncClient) -> No
     assert "speed" in r.json()["message"]
 
 
-async def test_dry_run_and_chat_view_parse_before_the_501(api: httpx.AsyncClient) -> None:
+async def test_chat_view_parses_before_the_501(api: httpx.AsyncClient) -> None:
     h = await _user(api)
-    ops = [{"op": "clip.rename", "clip_id": "c1", "label": "Intro"}]
-    r = await api.patch(f"/videos/{ID}/draft", json={"base_rev": 1, "ops": ops, "dry_run": True}, headers=h)
-    assert r.status_code == 501, r.text
     view = {"playhead_out_t": 3.5, "selection": {"kind": "title", "ids": ["t1"]}, "panel": "style"}
     r = await api.post(f"/chats/{ID}/messages", json={"text": "make this shorter", "view": view}, headers=h)
     assert r.status_code == 501, r.text

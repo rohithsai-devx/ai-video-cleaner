@@ -38,10 +38,10 @@ class VideoCreated(ApiModel):
 class VideoUploaded(ApiModel):
     """Optional metadata the recorder knows at upload time; all fields may be omitted."""
 
-    duration_s: float | None = Field(default=None, gt=0)
+    duration_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     width: int | None = Field(default=None, gt=0)
     height: int | None = Field(default=None, gt=0)
-    fps: float | None = Field(default=None, gt=0)
+    fps: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     # [start, end] in recording seconds where the Stepwise tab itself was on screen.
     self_spans: list[tuple[float, float]] | None = None
 
@@ -86,7 +86,7 @@ class Video(ApiModel):
 
 
 class InputEventIn(ApiModel):
-    t: float = Field(ge=0)  # recording seconds
+    t: float = Field(ge=0, allow_inf_nan=False)  # recording seconds
     kind: Literal["click", "scroll", "key"]
     x: float = Field(ge=0, le=1)
     y: float = Field(ge=0, le=1)

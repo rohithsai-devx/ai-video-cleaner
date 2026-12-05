@@ -7,6 +7,7 @@ from fastapi import APIRouter, Response, status
 
 from app.auth import CurrentUser
 from app.contracts.enums import ShareKind
+from app.renders.service import queue_render
 from app.shared.config import get_settings
 from app.shared.db import anon_tx, tenant_tx
 from app.shared.errors import not_found, problem
@@ -26,15 +27,19 @@ async def create_share(
 ) -> ShareCreated:
     async with tenant_tx(user_id) as conn:
         cur = await conn.execute(
-            "select workspace_id, raw_uri from videos where id = %s for update", (video_id,)
+            "select workspace_id, raw_uri from videos where id = %s for no key update", (video_id,)
         )
         video = await cur.fetchone()
         if video is None:
             raise not_found()
-        if body.kind == "cleaned":  # renders arrive with versions (docs/design/stepwise-editor.md §10)
-            raise problem(
-                status.HTTP_409_CONFLICT, "cleaned_not_available", "Cleaned videos can't be shared yet."
-            )
+        version_id = None
+        if body.kind == "cleaned":
+            version_id = body.version_id
+            if version_id is None:
+                raise problem(
+                    status.HTTP_409_CONFLICT, "cleaned_not_available", "Choose a saved version to share."
+                )
+            await queue_render(conn, video_id=video_id, version_id=version_id, preset="mp4_1080")
         if body.kind == "raw" and video["raw_uri"] is None:
             raise problem(
                 status.HTTP_409_CONFLICT,
@@ -44,9 +49,10 @@ async def create_share(
         if body.visibility == "link":
             cur = await conn.execute(
                 "select slug from shares where video_id = %s and visibility = 'link'"
-                " and kind = %s and (expires_at is null or expires_at > now())"
+                " and kind = %s and version_id is not distinct from %s"
+                " and (expires_at is null or expires_at > now())"
                 " order by created_at desc limit 1",
-                (video_id, body.kind),
+                (video_id, body.kind, version_id),
             )
             existing = await cur.fetchone()
             if existing is not None:
@@ -55,9 +61,10 @@ async def create_share(
 
         slug = secrets.token_urlsafe(16)  # 22 chars of [A-Za-z0-9_-]
         await conn.execute(
-            "insert into shares (workspace_id, video_id, slug, kind, visibility, expires_at, created_by)"
-            " values (%s, %s, %s, %s, %s, %s, app.uid())",
-            (video["workspace_id"], video_id, slug, body.kind, body.visibility, body.expires_at),
+            "insert into shares"
+            " (workspace_id, video_id, version_id, slug, kind, visibility, expires_at, created_by)"
+            " values (%s, %s, %s, %s, %s, %s, %s, app.uid())",
+            (video["workspace_id"], video_id, version_id, slug, body.kind, body.visibility, body.expires_at),
         )
     return _created(slug, kind=body.kind)
 
@@ -73,8 +80,9 @@ async def list_shares(video_id: UUID, user_id: CurrentUser) -> list[ShareLink]:
         if await cur.fetchone() is None:
             raise not_found()
         cur = await conn.execute(
-            "select slug, created_at, kind from shares where video_id = %s and visibility = 'link'"
-            " and (expires_at is null or expires_at > now()) order by created_at desc",
+            "select slug, created_at, kind, version_id from shares where video_id = %s"
+            " and visibility = 'link' and (expires_at is null or expires_at > now())"
+            " order by created_at desc",
             (video_id,),
         )
         rows = await cur.fetchall()
@@ -84,6 +92,7 @@ async def list_shares(video_id: UUID, user_id: CurrentUser) -> list[ShareLink]:
             slug=row["slug"],
             url=f"{base_url}/s/{row['slug']}",
             kind=row["kind"],
+            version_id=str(row["version_id"]) if row["version_id"] else None,
             created_at=row["created_at"],
         )
         for row in rows

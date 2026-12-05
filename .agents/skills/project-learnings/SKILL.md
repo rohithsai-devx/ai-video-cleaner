@@ -113,3 +113,15 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Root cause:** a DNS/connection outage; the agent used to retry instantly (fixed by `providers/retry.py`, 60 s budget).
 - **Fix:** rerun those cases; `run_eval.py` has no resume, so wrap `run_eval.main` with a runner that returns `None` for finished case ids.
 - **Takeaway:** check the failure's latency (1–20 ms means no connection) before treating a crash as a product bug.
+
+### FFmpeg builds differ on ASS support (2026-12-05)
+- **Symptom:** A worker can preprocess and encode MP4 locally but cannot burn in captions or click rings.
+- **Root cause:** Those overlays use the `ass` filter. The installed Homebrew FFmpeg build on this machine omitted libass.
+- **Fix:** Check `ffmpeg -hide_banner -filters` and run the worker with a libass-enabled FFmpeg earlier on PATH. The existing Docker worker image includes the filter.
+- **Takeaway:** Verify the actual FFmpeg filters before treating a caption-render failure as an editor or playback-plan bug.
+
+### Duplicate narration lines can share a mutable audio view (2026-12-05)
+- **Symptom:** A draft read raises a signed-URL lookup error after identical narration lines become ready.
+- **Root cause:** Both lines are attached to one cached LineAudio instance. A deep copy preserves that alias, so mutating the first line changes the second line's lookup key.
+- **Fix:** Assign each signed line its own LineAudio copy with the replacement URL.
+- **Takeaway:** Treat content-addressed audio views as shared values when converting storage URIs to read URLs.

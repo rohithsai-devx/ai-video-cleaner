@@ -10,8 +10,6 @@ const FEATURES = new Set(["auth", "videos", "recorder", "shares", "editor", "cha
 const CODE = /\.(ts|tsx|mts)$/;
 // Only these places talk to the network directly; everything else goes through src/api.
 const FETCH_OK = ["api/", "app/api/", "lib/server/"];
-// The dev-only mock layer (frontend/mocks) is reachable from exactly one file, so step 3 can delete it.
-const MOCKS_OK = "app/mock-gate.tsx";
 
 const errors = [];
 const err = (file, msg) => errors.push(`${file}: ${msg}`);
@@ -65,9 +63,6 @@ for (const abs of walk(SRC).filter((p) => CODE.test(p))) {
     if (top === "features" && itop === "features" && isecond !== second) err(file, `features do not import other features; compose them in app/ (got @/${imp})`);
     if (top === "features" && itop === "app") err(file, `features do not import app/ (got @/${imp})`);
     if (imp.startsWith("lib/server") && /^\s*["']use client["']/m.test(text)) err(file, "client components cannot import lib/server");
-  }
-  if (/(?:from|import)\s*\(?\s*["'](?:\.\.\/)+mocks\//.test(text) && rel !== MOCKS_OK) {
-    err(file, `only ${MOCKS_OK} may import the dev mock layer`);
   }
   if (/\bfetch\s*\(/.test(text) && !FETCH_OK.some((p) => rel.startsWith(p))) {
     err(file, "call the network through src/api (generated client), not fetch()");

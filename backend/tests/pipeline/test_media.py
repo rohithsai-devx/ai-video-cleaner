@@ -17,10 +17,12 @@ from pydantic import SecretStr
 
 from app.contracts.pipeline import PreprocessResult, Word
 from app.pipeline import media
-from app.pipeline.media import Probe, RecordingTooLong, Transcriber, _duration, _scene_scores, guard_duration
+from app.pipeline.media import Probe, RecordingTooLong, Transcriber, _scene_scores, guard_duration
 from app.providers.bundle import Call, CallLog, Providers, build
 from app.providers.errors import ProviderError
+from app.shared import ffmpeg
 from app.shared.config import MAX_RECORDING_SECONDS, Settings
+from app.shared.ffmpeg import _duration
 from app.shared.storage import GcsStorage
 
 _FFMPEG_MISSING = shutil.which("ffmpeg") is None
@@ -200,7 +202,7 @@ async def test_duration_prefers_the_header_and_never_scans_packets(
     async def fail(*_args: object, **_kwargs: object) -> bytes:
         raise AssertionError("packet scan ran")
 
-    monkeypatch.setattr(media, "_exec", fail)
+    monkeypatch.setattr(ffmpeg, "_exec", fail)
     assert await _duration(Path("raw"), {"format": {"duration": "12.5"}}, {"duration": None}) == 12.5
     assert await _duration(Path("raw"), {}, {"duration": "11"}) == 11
 
@@ -214,14 +216,14 @@ async def test_duration_falls_back_to_the_last_video_packet(
         calls.append(args)
         return b"0.000000\n\n0.500000\n2.000000\n"
 
-    monkeypatch.setattr(media, "_exec", scan)
+    monkeypatch.setattr(ffmpeg, "_exec", scan)
     assert await _duration(Path("raw"), {}, {"duration": None}) == 2.0
     assert len(calls) == 1 and "packet=pts_time" in calls[0]
 
     async def empty(*_args: object, **_kwargs: object) -> bytes:
         return b""
 
-    monkeypatch.setattr(media, "_exec", empty)
+    monkeypatch.setattr(ffmpeg, "_exec", empty)
     with pytest.raises(RuntimeError, match="no duration"):
         await _duration(Path("raw"), {}, {})
 

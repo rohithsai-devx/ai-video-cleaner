@@ -15,7 +15,7 @@ import wave
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 from uuid import UUID
 
 from app.contracts.pipeline import Keyframe, PreprocessResult, Word
@@ -23,6 +23,9 @@ from app.pipeline.segment import segment
 from app.providers.errors import ProviderError
 from app.providers.retry import retry_transport
 from app.shared.config import MAX_RECORDING_SECONDS
+from app.shared.ffmpeg import MediaError as MediaError
+from app.shared.ffmpeg import Probe as Probe
+from app.shared.ffmpeg import _exec, _ffmpeg, probe
 from app.shared.storage import GcsStorage
 
 log = logging.getLogger(__name__)
@@ -55,17 +58,6 @@ def guard_duration(duration: float) -> None:
 
 
 @dataclass(frozen=True)
-class Probe:
-    duration: float
-    fps: float
-    rate: str
-    width: int
-    height: int
-    has_audio: bool
-    codec: str = ""
-
-
-@dataclass(frozen=True)
 class Sample:
     frame_id: str
     t: float
@@ -76,37 +68,6 @@ class Sample:
 class WaveformPeaks(TypedDict):
     rate: int
     peaks: list[float]
-
-
-async def probe(path: Path) -> Probe:
-    raw = await _exec(
-        "ffprobe",
-        "-v",
-        "error",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        str(path),
-    )
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"ffprobe returned no json for {path}") from exc
-    streams = data.get("streams") or []
-    video = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
-    if video is None:
-        raise RuntimeError(f"no video stream in {path}")
-    fps, rate = _rate(video)
-    return Probe(
-        duration=await _duration(path, data, video),
-        fps=fps,
-        rate=rate,
-        width=int(video["width"]),
-        height=int(video["height"]),
-        has_audio=any(stream.get("codec_type") == "audio" for stream in streams),
-        codec=str(video.get("codec_name") or ""),
-    )
 
 
 def prepare_self_spans(spans: Sequence[Sequence[float]], duration: float) -> list[tuple[float, float]] | None:
@@ -205,15 +166,12 @@ async def preprocess(
         await storage.download_to(raw_uri, raw)
         info = await probe(raw)
         guard_duration(info.duration)
-        if self_spans:
-            ready = prepare_self_spans(self_spans, info.duration)
-            if ready:
-                cut = work / "cut.mp4"
-                await _excise(raw, cut, ready, info)
-                removed = sum(end - start for start, end in ready)
-                log.info("removed %.1fs of the Stepwise screen before preprocessing", removed)
-                raw = cut
-                info = await probe(raw)
+        removed_spans = (prepare_self_spans(self_spans, info.duration) or []) if self_spans else []
+        if removed_spans:
+            cut = work / "cut.mp4"
+            await _excise(raw, cut, removed_spans, info)
+            raw = cut
+            info = await probe(raw)
         mezz = work / "mezz.mp4"
         wav = work / "audio.wav"
         await transcode(raw, mezz, wav, info)
@@ -226,7 +184,8 @@ async def preprocess(
                 retry_transport, lambda: transcribe(compressed), what="transcription"
             )
         peaks_uri = storage.peaks_uri(video_id)
-        peaks = waveform_peaks(wav)
+        peaks = await asyncio.to_thread(waveform_peaks, wav)
+        loudness = await measure_loudness(wav) if info.has_audio else None
         samples = await sample_frames(mezz, work / "frames")
         changes = await frame_changes(work / "frames", len(samples), info.width, info.height)
         mezz_uri = storage.mezz_uri(video_id)
@@ -235,11 +194,18 @@ async def preprocess(
         await storage.upload_file(audio_uri, wav, "audio/wav")
         await storage.put(peaks_uri, json.dumps(peaks, separators=(",", ":")).encode(), "application/json")
         keyframes: list[Keyframe] = []
-        for sample, change in zip(samples, changes, strict=True):
+        for sample, (change, cursor_hint) in zip(samples, changes, strict=True):
             uri = storage.frame_uri(video_id, sample.frame_id)
             await storage.upload_file(uri, sample.path, "image/jpeg")
             keyframes.append(
-                Keyframe(frame_id=sample.frame_id, t=sample.t, uri=uri, diff=sample.diff, change=change)
+                Keyframe(
+                    frame_id=sample.frame_id,
+                    t=sample.t,
+                    uri=uri,
+                    diff=sample.diff,
+                    change=change,
+                    cursor_hint=cursor_hint,
+                )
             )
         poster = _choose_poster(samples)
         await storage.upload_file(storage.poster_uri(video_id), poster.path, "image/jpeg")
@@ -251,25 +217,44 @@ async def preprocess(
             fps=info.fps,
             width=info.width,
             height=info.height,
+            loudness_lufs=loudness,
+            removed_spans=removed_spans,
             words=words,
             keyframes=keyframes,
             segments=segment(keyframes, end_s=info.duration, epsilon=_SCENE, words=words),
         )
 
 
-def gray_changes(raw: bytes, width: int, height: int) -> list[float]:
-    """Per grayscale frame, its mean absolute difference to the frame before, 0..1 (the first is 0)."""
+type FrameChange = tuple[float | None, tuple[float, float] | None]
+
+
+def gray_changes(raw: bytes, width: int, height: int) -> list[FrameChange]:
+    """Mean change and the center of a concentrated change in an 8x8 pixel region, if any."""
     size = width * height
     if size <= 0:
         raise ValueError("frame size must be positive")
-    frames = [raw[i : i + size] for i in range(0, len(raw) - size + 1, size)]
-    out: list[float] = []
-    for k, frame in enumerate(frames):
-        if k == 0:
-            out.append(0.0)
+    out: list[FrameChange] = []
+    for offset in range(0, len(raw) - size + 1, size):
+        if offset == 0:
+            out.append((0.0, None))
             continue
-        previous = frames[k - 1]
-        out.append(sum(abs(a - b) for a, b in zip(frame, previous, strict=True)) / (255 * size))
+        frame = raw[offset : offset + size]
+        previous = raw[offset - size : offset]
+        differences = [abs(a - b) for a, b in zip(frame, previous, strict=True)]
+        total = sum(differences)
+        change = total / (255 * size)
+        hint = None
+        if 0.0001 <= change <= 0.05:
+            tiles: dict[tuple[int, int], int] = {}
+            for index, delta in enumerate(differences):
+                if delta >= 12:
+                    tile = ((index % width) // 8, (index // width) // 8)
+                    tiles[tile] = tiles.get(tile, 0) + delta
+            if tiles:
+                x, y = max(tiles, key=lambda tile: tiles[tile])
+                if tiles[x, y] >= total * 0.3:
+                    hint = (min(x * 8 + 4, width) / width, min(y * 8 + 4, height) / height)
+        out.append((round(change, 6), hint))
     return out
 
 
@@ -278,7 +263,7 @@ def gray_height(width: int, height: int) -> int:
     return max(2, round(GRAY_W * height / max(width, 1) / 2) * 2)
 
 
-async def frame_changes(frames: Path, count: int, width: int, height: int) -> list[float | None]:
+async def frame_changes(frames: Path, count: int, width: int, height: int) -> list[FrameChange]:
     """``Keyframe.change`` for each sampled frame (f0001.jpg, ...), in order. None for all when the
     frames cannot be read back: moments are an enhancement, never a reason to fail preprocessing."""
     tall = gray_height(width, height)
@@ -299,11 +284,11 @@ async def frame_changes(frames: Path, count: int, width: int, height: int) -> li
         changes = await asyncio.to_thread(gray_changes, raw, GRAY_W, tall)
     except (OSError, RuntimeError, ValueError):
         log.warning("could not measure frame changes in %s", frames, exc_info=True)
-        return [None] * count
+        return [(None, None)] * count
     if len(changes) != count:
         log.warning("measured %d frame changes for %d frames", len(changes), count)
-        return [None] * count
-    return [round(change, 6) for change in changes]
+        return [(None, None)] * count
+    return changes
 
 
 def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
@@ -324,6 +309,17 @@ def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
     return {"rate": rate, "peaks": peaks}
 
 
+async def measure_loudness(path: Path) -> float | None:
+    report = await _exec(
+        "ffmpeg", "-v", "error", "-i", str(path),
+        "-af", "ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-",
+        "-f", "null", "-",
+    )  # fmt: skip
+    levels = re.findall(rb"lavfi\.r128\.I=(-?\d+\.\d+)", report)
+    level = float(levels[-1]) if levels else -70.0
+    return level if level > -70.0 else None
+
+
 async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
     audio = ["-c:a", "aac", "-ar", str(OUT_SAMPLE_RATE), "-ac", "1"] if info.has_audio else ["-an"]
     await _ffmpeg(
@@ -334,6 +330,10 @@ async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:
         "libx264",
         "-pix_fmt",
         "yuv420p",
+        "-preset",
+        "veryfast",
+        "-movflags",
+        "+faststart",
         "-r",
         info.rate,
         str(mezz),
@@ -387,7 +387,7 @@ def _choose_poster(samples: Sequence[Sample]) -> Sample:
 def _frame_filter() -> str:
     # About 1 fps, plus frames whose scene score exceeds the segment epsilon.
     return (
-        f"select='eq(n,0)+gte(t-prev_selected_t,1)+gt(scene,{_num(_SCENE)})',"
+        f"select='eq(n,0)+gte(t-prev_selected_t,1)+gt(scene,{_num(_SCENE)})*gte(t-prev_selected_t,0.25)',"
         "metadata=mode=print:file=meta.txt"
     )
 
@@ -417,82 +417,19 @@ async def _silence(path: Path, seconds: float, rate: int = OUT_SAMPLE_RATE) -> N
     )
 
 
-async def _ffmpeg(*args: str, cwd: Path | None = None) -> None:
-    await _exec("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args, cwd=cwd)
-
-
-async def _exec(*args: str, cwd: Path | None = None) -> bytes:
-    proc = await asyncio.create_subprocess_exec(
-        *args,
-        cwd=cwd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
-    if proc.returncode != 0:
-        detail = (stderr or stdout).decode(errors="replace")[-2000:]
-        raise RuntimeError(f"{args[0]} exited {proc.returncode}: {detail}")
-    return stdout
-
-
 def _read_frames(dest: Path) -> list[Sample]:
     meta = dest / "meta.txt"
     text = meta.read_text() if meta.exists() else ""
     scores = _scene_scores(text)
     frames = sorted((path for path in dest.glob("f*.jpg")), key=lambda path: int(path.stem[1:]))
     if not frames:
-        raise RuntimeError("ffmpeg produced no frames")
+        raise MediaError("ffmpeg produced no frames")
     if len(scores) != len(frames):
-        raise RuntimeError(f"frame metadata count {len(scores)} != {len(frames)} images\n{text[:500]}")
+        raise MediaError(f"frame metadata count {len(scores)} != {len(frames)} images\n{text[:500]}")
     return [
         Sample(frame_id=path.stem, t=t, diff=diff, path=path)
         for path, (t, diff) in zip(frames, scores, strict=True)
     ]
-
-
-async def _duration(path: Path, data: dict[str, Any], video: dict[str, Any]) -> float:
-    candidates = ((data.get("format") or {}).get("duration"), video.get("duration"))
-    for raw in candidates:
-        if raw is None:
-            continue
-        duration = float(raw)
-        if duration > 0:
-            return duration
-    # MediaRecorder webm has no duration element: read the last video packet's timestamp.
-    packets = await _exec(
-        "ffprobe",
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "packet=pts_time",
-        "-of",
-        "csv=p=0",
-        str(path),
-    )
-    for line in reversed(packets.decode().splitlines()):
-        try:
-            seconds = float(line.strip())
-        except ValueError:
-            continue
-        if seconds > 0:
-            return seconds
-    raise RuntimeError("ffprobe returned no duration")
-
-
-def _rate(video: dict[str, Any]) -> tuple[float, str]:
-    for key in ("r_frame_rate", "avg_frame_rate"):
-        raw = str(video.get(key) or "")
-        if "/" not in raw:
-            continue
-        num, den = raw.split("/", 1)
-        if float(den) == 0:
-            continue
-        fps = float(num) / float(den)
-        if fps > 0:
-            return fps, raw
-    raise RuntimeError("video stream has no frame rate")
 
 
 def _mkdir(path: Path) -> None:

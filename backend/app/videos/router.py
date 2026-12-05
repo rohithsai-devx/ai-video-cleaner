@@ -2,8 +2,10 @@
 
 import base64
 import binascii
+import json
 import logging
 import re
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Any
@@ -12,12 +14,17 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Query, status
 from psycopg import sql
 from psycopg.types.json import Jsonb
+from pydantic import TypeAdapter
+from sse_starlette.event import ServerSentEvent
+from sse_starlette.sse import EventSourceResponse
 
 from app.auth import CurrentUser
 from app.contracts.preferences import Preferences
+from app.shared import events
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.db import Conn, tenant_tx
-from app.shared.errors import NOT_BUILT, not_built, not_found, problem
+from app.shared.db.outbox import enqueue_job
+from app.shared.errors import not_found, problem
 from app.shared.storage import GcsStorage, StorageDep
 from app.videos.schemas import (
     InputEventsCreate,
@@ -26,6 +33,8 @@ from app.videos.schemas import (
     VideoCreate,
     VideoCreated,
     VideoEvent,
+    VideoStatusData,
+    VideoStatusEvent,
     VideoUpdate,
     VideoUploaded,
 )
@@ -33,7 +42,10 @@ from app.videos.schemas import (
 router = APIRouter(tags=["videos"])
 log = logging.getLogger(__name__)
 
-_VIDEO_SELECT = "select v.* from videos v"
+_VIDEO_SELECT = (
+    "select v.*, (select max(n) from edit_versions where video_id = v.id) as head_version_n from videos v"
+)
+_VIDEO_EVENT = TypeAdapter(VideoEvent)
 
 
 async def fetch_video(conn: Conn, video_id: UUID) -> dict[str, Any] | None:
@@ -58,6 +70,8 @@ def to_video(row: dict[str, Any], playback_url: str | None = None, poster_url: s
         intent=row.get("intent"),
         settings=Preferences.model_validate(row["settings"]) if row.get("settings") else None,
         capture_surface=row.get("capture_surface"),
+        error=row.get("error"),
+        head_version_n=row.get("head_version_n"),
     )
 
 
@@ -110,13 +124,19 @@ async def create_video(body: VideoCreate, user_id: CurrentUser, storage: Storage
     return VideoCreated(video_id=str(video_id), upload_url=url, poster_upload_url=poster_url)
 
 
-@router.post("/videos/{video_id}/uploaded")
+@router.post("/videos/{video_id}/uploaded", status_code=status.HTTP_202_ACCEPTED)
 async def confirm_upload(
     video_id: UUID,
     user_id: CurrentUser,
     storage: StorageDep,
     body: Annotated[VideoUploaded | None, Body()] = None,
 ) -> Video:
+    async with tenant_tx(user_id) as conn:
+        row = await fetch_video(conn, video_id)
+    if row is None:
+        raise not_found()
+    if row["raw_uri"] is not None:
+        return await video_with_playback(storage, row)
     meta = body or VideoUploaded()
     if meta.duration_s is not None and meta.duration_s > MAX_RECORDING_SECONDS:
         raise problem(
@@ -125,13 +145,14 @@ async def confirm_upload(
             f"recording is longer than {MAX_RECORDING_SECONDS} seconds",
         )
     uri = storage.raw_uri(video_id)
-    present = await storage.exists(uri)  # before the transaction
+    present = await storage.exists(uri)
     poster = storage.poster_uri(video_id)
     try:
         has_poster = await storage.exists(poster)
     except Exception:  # optional, like at create
         log.warning("poster lookup failed for video %s", video_id, exc_info=True)
         has_poster = False
+    updated = None
     async with tenant_tx(user_id) as conn:
         if present:
             cur = await conn.execute(
@@ -140,7 +161,7 @@ async def confirm_upload(
                 " height = coalesce(%s, height), fps = coalesce(%s, fps),"
                 " poster_uri = coalesce(%s, poster_uri),"
                 " self_spans = coalesce(%s, self_spans)"
-                " where id = %s and status = 'uploading'",
+                " where id = %s and status = 'uploading' returning workspace_id",
                 (
                     uri,
                     meta.duration_s,
@@ -152,16 +173,25 @@ async def confirm_upload(
                     video_id,
                 ),
             )
-            updated = cur.rowcount
-        else:
-            updated = 0
+            updated = await cur.fetchone()
+            if updated is not None:
+                await enqueue_job(
+                    conn,
+                    workspace_id=updated["workspace_id"],
+                    video_id=video_id,
+                    kind="preprocess",
+                    subject_id=video_id,
+                    cancellable=False,
+                )
         row = await fetch_video(conn, video_id)
     if row is None:
         raise not_found()
-    if not present:
+    if row["raw_uri"] is None and not present:
         raise problem(status.HTTP_409_CONFLICT, "upload_missing", "upload not found in storage")
-    if not updated and row["status"] != "uploaded":
+    if row["raw_uri"] is None:
         raise problem(status.HTTP_409_CONFLICT, "wrong_status", f"video is {row['status']}, not uploading")
+    if updated is not None:
+        await events.publish(video_id, "video.status", VideoStatusData(status="uploaded"))
     return await video_with_playback(storage, row)
 
 
@@ -216,25 +246,68 @@ async def get_video(video_id: UUID, user_id: CurrentUser, storage: StorageDep) -
     return await video_with_playback(storage, row)
 
 
-# --- editor-era routes (docs/design/stepwise-editor.md §10): contracts only until build step 3 ---
+@router.patch("/videos/{video_id}")
+async def update_video(video_id: UUID, body: VideoUpdate, user_id: CurrentUser, storage: StorageDep) -> Video:
+    async with tenant_tx(user_id) as conn:
+        cur = await conn.execute("update videos set title = %s where id = %s", (body.title, video_id))
+        row = await fetch_video(conn, video_id) if cur.rowcount else None
+    if row is None:
+        raise not_found()
+    return await video_with_playback(storage, row)
 
 
-@router.patch("/videos/{video_id}", responses=NOT_BUILT)
-async def update_video(video_id: UUID, body: VideoUpdate, user_id: CurrentUser) -> Video:
-    raise not_built()
-
-
-@router.delete("/videos/{video_id}", status_code=status.HTTP_204_NO_CONTENT, responses=NOT_BUILT)
+@router.delete("/videos/{video_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_video(video_id: UUID, user_id: CurrentUser) -> None:
-    raise not_built()
+    async with tenant_tx(user_id) as conn:
+        result = await conn.execute("delete from videos where id = %s", (video_id,))
+        if not result.rowcount:
+            raise not_found()
 
 
-@router.get("/videos/{video_id}/events", response_model=VideoEvent, responses=NOT_BUILT)
-async def video_events(video_id: UUID, user_id: CurrentUser) -> None:
-    """Server-sent events: each frame is `event: <type>`, `data: <VideoEvent>`."""
-    raise not_built()
+@router.get("/videos/{video_id}/events", response_model=VideoEvent)
+async def video_events(video_id: UUID, user_id: CurrentUser) -> EventSourceResponse:
+    """Send current video status on connect and forward committed video updates."""
+    async with tenant_tx(user_id) as conn:
+        if await fetch_video(conn, video_id) is None:
+            raise not_found()
+
+    async def stream() -> AsyncIterator[ServerSentEvent]:
+        async with events.get_redis().pubsub() as subscriber:
+            await subscriber.subscribe(events.channel(video_id))
+            # Wait for Subscribe's acknowledgement before reading the snapshot.
+            if await subscriber.get_message(timeout=5) is None:
+                return
+            async with tenant_tx(user_id) as conn:
+                row = await fetch_video(conn, video_id)
+            if row is None:
+                return
+            current = VideoStatusEvent(type="video.status", data=VideoStatusData(status=row["status"]))
+            yield ServerSentEvent(event=current.type, data=current.model_dump_json())
+            async for message in subscriber.listen():
+                if message["type"] != "message":
+                    continue
+                try:
+                    payload = json.loads(message["data"])
+                    event = _VIDEO_EVENT.validate_python({"type": payload["event"], "data": payload["data"]})
+                except (KeyError, TypeError, ValueError):
+                    continue
+                yield ServerSentEvent(event=event.type, data=event.model_dump_json())
+
+    return EventSourceResponse(stream(), send_timeout=30)
 
 
-@router.post("/videos/{video_id}/input-events", status_code=status.HTTP_204_NO_CONTENT, responses=NOT_BUILT)
+@router.post("/videos/{video_id}/input-events", status_code=status.HTTP_204_NO_CONTENT)
 async def add_input_events(video_id: UUID, body: InputEventsCreate, user_id: CurrentUser) -> None:
-    raise not_built()
+    async with tenant_tx(user_id) as conn:
+        row = await fetch_video(conn, video_id)
+        if row is None:
+            raise not_found()
+        async with conn.cursor() as cur:
+            await cur.executemany(
+                "insert into input_events (workspace_id, video_id, t, kind, x, y, button, source, confidence)"
+                " values (%s, %s, %s, %s, %s, %s, %s, %s, 1)",
+                [
+                    (row["workspace_id"], video_id, e.t, e.kind, e.x, e.y, e.button, body.source)
+                    for e in body.events
+                ],
+            )

@@ -7619,16 +7619,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -7653,7 +7643,6 @@
     },
     "/jobs/{job_id}/cancel": {
       "post": {
-        "description": "Idempotent: cancelling a cancelled job returns it again. A job past its point of no return answers\n409 `not_cancellable` with its current status.",
         "operationId": "cancel_job_jobs__job_id__cancel_post",
         "parameters": [
           {
@@ -7697,16 +7686,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -7801,16 +7780,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -7989,16 +7958,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -8198,16 +8157,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -8329,16 +8278,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -8536,16 +8475,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -8622,16 +8551,6 @@
               }
             },
             "description": "an op failed validation"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -8712,16 +8631,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -8799,16 +8708,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -8888,16 +8787,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -8922,7 +8811,7 @@
     },
     "/videos/{video_id}/events": {
       "get": {
-        "description": "Server-sent events: each frame is `event: <type>`, `data: <VideoEvent>`.",
+        "description": "Send current video status on connect and forward committed video updates.",
         "operationId": "video_events_videos__video_id__events_get",
         "parameters": [
           {
@@ -8979,16 +8868,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -9050,16 +8929,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -9128,16 +8997,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -9332,7 +9191,7 @@
           }
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -9414,16 +9273,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -9501,16 +9350,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -9571,7 +9410,6 @@
     },
     "/workspaces/{workspace_id}/preferences": {
       "get": {
-        "description": "The caller's preferences in this workspace; defaults when they have none saved.",
         "operationId": "get_preferences_workspaces__workspace_id__preferences_get",
         "parameters": [
           {
@@ -9605,16 +9443,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -9681,16 +9509,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {

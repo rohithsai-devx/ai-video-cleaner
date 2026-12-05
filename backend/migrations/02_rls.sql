@@ -55,17 +55,20 @@ create function app.credentials_for(p_email citext) returns table (user_id uuid,
   where u.email = p_email $$;
 
 -- public share page: anonymous viewer, so no user id; returns only playback fields and counts the view.
--- 'raw' serves the untouched upload. 'cleaned' resolves nothing until renders exist (stepwise-editor §6).
+-- A cleaned link opens its own version's finished 1080p export.
 create function app.resolve_share(p_slug text)
   returns table (video_id uuid, title text, uri text, poster_uri text, kind share_kind)
   language sql volatile security definer set search_path = pg_catalog, public, pg_temp as $$
   update public.shares s set view_count = s.view_count + 1
-  from public.videos v
+  from public.videos v left join public.renders r
+    on r.workspace_id = v.workspace_id and r.video_id = v.id and r.preset = 'mp4_1080'
+  left join public.jobs j on (j.workspace_id, j.video_id, j.id) = (r.workspace_id, r.video_id, r.job_id)
   where s.slug = p_slug and s.visibility = 'link'
     and (s.expires_at is null or s.expires_at > now())
-    and v.id = s.video_id
-    and s.kind = 'raw' and v.raw_uri is not null
-  returning v.id, v.title, v.raw_uri, v.poster_uri, s.kind $$;
+    and (v.workspace_id, v.id) = (s.workspace_id, s.video_id)
+    and ((s.kind = 'raw' and v.raw_uri is not null)
+      or (s.kind = 'cleaned' and r.version_id = s.version_id and r.uri is not null and j.status = 'done'))
+  returning v.id, v.title, case when s.kind = 'raw' then v.raw_uri else r.uri end, v.poster_uri, s.kind $$;
 
 alter function app.my_workspaces()                          owner to app_definer;
 alter function app.has_role(uuid, member_role[])             owner to app_definer;
@@ -87,7 +90,8 @@ do $$
 declare t text;
 begin
   foreach t in array array['users','user_credentials','workspaces','workspace_members','videos',
-                           'shares','provider_calls','outbox'] loop
+                           'user_preferences','edit_versions','edit_drafts','edit_draft_revs',
+                           'jobs','voice_clips','renders','input_events','shares','provider_calls','outbox'] loop
     execute format('alter table public.%I owner to app_owner', t);
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
@@ -118,6 +122,21 @@ grant insert                                               on workspace_members 
 grant select, update (view_count)                          on shares             to app_definer;
 grant select                                               on videos             to app_definer;
 grant select, insert                                       on user_credentials   to app_definer;
+grant select, insert, update (prefs) on user_preferences to app_api;
+grant select on user_preferences to app_worker;
+grant select, insert on edit_versions to app_api, app_worker;
+grant select, insert, update (base_version_id, rev, doc, dirty, history_cursor)
+  on edit_drafts to app_api, app_worker;
+grant select, insert, update (history_pos), delete on edit_draft_revs to app_api, app_worker;
+grant select, insert, update (status, pct, error, cancellable, started_at, finished_at)
+  on jobs to app_api, app_worker;
+grant select, insert, update (status, job_id, uri, dur, error) on voice_clips to app_api, app_worker;
+grant select, insert on renders to app_api, app_worker;
+grant update (job_id, uri) on renders to app_api;
+grant update (uri) on renders to app_worker;
+grant select, insert on input_events to app_api, app_worker;
+grant select (workspace_id, video_id, id, status) on jobs to app_definer;
+grant select on renders to app_definer;
 -- user_credentials: no grant to app_api, app_worker or app_relay
 
 -- POLICIES. Shorthand: member(ws) = ws in (select app.my_workspaces()); the subselect is evaluated once per query.
@@ -156,6 +175,31 @@ create policy s_del  on shares for delete to app_api using (workspace_id in (sel
 create policy pc_read on provider_calls for select to app_api using (app.has_role(workspace_id, '{owner,admin}'));
 create policy ob_api  on outbox for insert to app_api with check (workspace_id in (select app.my_workspaces()));
 
+create policy prefs_own on user_preferences for all to app_api
+  using (workspace_id in (select app.my_workspaces()) and user_id = app.uid())
+  with check (workspace_id in (select app.my_workspaces()) and user_id = app.uid());
+create policy ev_read on edit_versions for select to app_api using (workspace_id in (select app.my_workspaces()));
+create policy ev_insert on edit_versions for insert to app_api
+  with check (workspace_id in (select app.my_workspaces()) and author = 'user' and created_by = app.uid());
+create policy input_read on input_events for select to app_api using (workspace_id in (select app.my_workspaces()));
+create policy input_insert on input_events for insert to app_api
+  with check (workspace_id in (select app.my_workspaces()) and source in ('extension', 'desktop'));
+
+do $$
+declare t text;
+begin
+  foreach t in array array['edit_drafts','edit_draft_revs','jobs','voice_clips','renders'] loop
+    execute format('create policy tenant_api on public.%I for all to app_api
+      using (workspace_id in (select app.my_workspaces()))
+      with check (workspace_id in (select app.my_workspaces()))', t);
+  end loop;
+  foreach t in array array['user_preferences','edit_versions','edit_drafts','edit_draft_revs',
+                           'jobs','voice_clips','renders','input_events'] loop
+    execute format('create policy tenant_worker on public.%I for all to app_worker
+      using (workspace_id = app.wsid()) with check (workspace_id = app.wsid())', t);
+  end loop;
+end $$;
+
 -- worker context: one task = one workspace, set from the task payload
 create policy w_ws   on workspaces     for select to app_worker using (id = app.wsid());
 create policy w_v    on videos         for all to app_worker using (workspace_id = app.wsid()) with check (workspace_id = app.wsid());
@@ -180,4 +224,10 @@ create policy d_s    on shares for select to app_definer
 create policy d_s_u  on shares for update to app_definer
   using (visibility = 'link' and (expires_at is null or expires_at > now())) with check (true);
 create policy d_v    on videos for select to app_definer
-  using (raw_uri is not null and id in (select video_id from shares where kind = 'raw'));   -- shares is filtered by d_s
+  using (exists (select 1 from shares s where (s.workspace_id, s.video_id) = (videos.workspace_id, videos.id)));
+create policy d_render on renders for select to app_definer
+  using (preset = 'mp4_1080' and exists (select 1 from shares s where s.kind = 'cleaned'
+    and (s.workspace_id, s.video_id, s.version_id) = (renders.workspace_id, renders.video_id, renders.version_id)));
+create policy d_job on jobs for select to app_definer
+  using (exists (select 1 from renders r where (r.workspace_id, r.video_id, r.job_id) =
+    (jobs.workspace_id, jobs.video_id, jobs.id)));

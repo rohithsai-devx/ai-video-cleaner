@@ -1,10 +1,7 @@
 """C-api: routers against the compose Postgres, with a storage double and recorded SSE publishes."""
 
-import json
-import math
+import asyncio
 import uuid
-from datetime import UTC, datetime, timedelta
-from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -41,7 +38,7 @@ async def test_video_upload_confirm(api: httpx.AsyncClient, storage: FakeStorage
 
     storage.objects.add(storage.raw_uri(vid))
     r = await api.post(f"/videos/{vid}/uploaded", json={"duration_s": 61.5}, headers=h)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
     body = r.json()
     assert body["status"] == "uploaded" and body["duration_s"] == 61.5
     assert "raw_uri" not in body and "gs://" not in r.text
@@ -54,12 +51,32 @@ async def test_video_upload_confirm(api: httpx.AsyncClient, storage: FakeStorage
     assert r.status_code == 200 and [v["id"] for v in r.json()["items"]] == [vid]
 
 
+async def test_concurrent_confirm_creates_one_job(api: httpx.AsyncClient, storage: FakeStorage) -> None:
+    h = await _user(api)
+    vid = (await api.post("/videos", json={}, headers=h)).json()["video_id"]
+    raw = storage.raw_uri(vid)
+    storage.objects.add(raw)
+    confirms = await asyncio.gather(
+        api.post(f"/videos/{vid}/uploaded", headers=h),
+        api.post(f"/videos/{vid}/uploaded", headers=h),
+    )
+    assert [r.status_code for r in confirms] == [202, 202]
+    ws = confirms[0].json()["workspace_id"]
+    async with worker_tx(ws) as conn:
+        cur = await conn.execute("select kind, subject_id, cancellable from jobs where video_id = %s", (vid,))
+        assert await cur.fetchall() == [("preprocess", uuid.UUID(vid), False)]
+        await conn.execute("update videos set status = 'processing' where id = %s", (vid,))
+    storage.objects.remove(raw)
+    replay = await api.post(f"/videos/{vid}/uploaded", headers=h)
+    assert replay.status_code == 202 and replay.json()["status"] == "processing"
+
+
 async def test_video_poster_url_after_upload(api: httpx.AsyncClient, storage: FakeStorage) -> None:
     h = await _user(api)
     vid = (await api.post("/videos", json={}, headers=h)).json()["video_id"]
     storage.objects.update({storage.raw_uri(vid), storage.poster_uri(vid)})
     r = await api.post(f"/videos/{vid}/uploaded", headers=h)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
     assert r.json()["poster_url"] == f"http://fake-play/videos/{vid}/poster.jpg"
     assert r.json()["playback_url"] == f"http://fake-play/videos/{vid}/raw.webm"
     original_params = parse_qs(urlparse(r.json()["original_download_url"]).query)
@@ -93,7 +110,7 @@ async def test_video_poster_failures_do_not_fail_upload(
     vid = r.json()["video_id"]
     storage.objects.add(storage.raw_uri(vid))
     r = await api.post(f"/videos/{vid}/uploaded", headers=h)
-    assert r.status_code == 200 and r.json()["poster_url"] is None
+    assert r.status_code == 202 and r.json()["poster_url"] is None
 
 
 async def test_video_list_paginates(api: httpx.AsyncClient, storage: FakeStorage) -> None:
@@ -151,6 +168,27 @@ async def test_unknown_ids_and_auth(api: httpx.AsyncClient) -> None:
     assert (await api.get("/s/doesnotexist0")).status_code == 404
 
 
+async def test_video_rename_delete_and_input_events(api: httpx.AsyncClient) -> None:
+    owner = await _user(api)
+    other = await _user(api)
+    vid = (await api.post("/videos", json={}, headers=owner)).json()["video_id"]
+    path = f"/videos/{vid}"
+    body = {"source": "extension", "events": [{"t": 1, "kind": "click", "x": 0.5, "y": 0.2}]}
+    assert (await api.post(f"{path}/input-events", headers=other, json=body)).status_code == 404
+    assert (await api.get(f"{path}/events", headers=other)).status_code == 404
+    assert (await api.post(f"{path}/input-events", headers=owner, json=body)).status_code == 204
+    renamed = await api.patch(path, headers=owner, json={"title": "Renamed"})
+    assert renamed.status_code == 200 and renamed.json()["title"] == "Renamed"
+    async with worker_tx(renamed.json()["workspace_id"]) as conn:
+        result = await conn.execute(
+            "select t, x, y, source, confidence from input_events where video_id = %s", (vid,)
+        )
+        assert await result.fetchall() == [(1.0, 0.5, 0.2, "extension", 1.0)]
+    assert (await api.delete(path, headers=other)).status_code == 404
+    assert (await api.delete(path, headers=owner)).status_code == 204
+    assert (await api.get(path, headers=owner)).status_code == 404
+
+
 async def test_uploaded_rejects_bad_self_spans(api: httpx.AsyncClient, storage: FakeStorage) -> None:
     h = await _user(api)
     vid = (await api.post("/videos", json={"title": "Spans"}, headers=h)).json()["video_id"]
@@ -171,7 +209,7 @@ async def test_uploaded_stores_self_spans(api: httpx.AsyncClient, storage: FakeS
     storage.objects.add(storage.raw_uri(vid))
     spans = [[0, 5], [17, 20]]
     r = await api.post(f"/videos/{vid}/uploaded", json={"duration_s": 20, "self_spans": spans}, headers=h)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
     async with worker_tx(r.json()["workspace_id"]) as conn:
         cur = await conn.execute("select self_spans from videos where id = %s", (vid,))
         row = await cur.fetchone()
@@ -187,7 +225,7 @@ async def test_uploaded_rejects_overlong_recording(api: httpx.AsyncClient, stora
     r = await api.post(f"/videos/{vid}/uploaded", json={"duration_s": limit + 1}, headers=h)
     assert r.status_code == 422
     r = await api.post(f"/videos/{vid}/uploaded", json={"duration_s": limit}, headers=h)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
 
 
 async def test_me_returns_user_and_workspaces(api: httpx.AsyncClient) -> None:

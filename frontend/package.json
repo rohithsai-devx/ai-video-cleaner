@@ -8,9 +8,7 @@
   },
   "scripts": {
     "dev": "next dev --turbopack",
-    "dev:mock": "NEXT_PUBLIC_STEPWISE_MOCKS=1 next dev --turbopack",
     "build": "next build --turbopack",
-    "check:no-mocks": "node scripts/check-no-mocks.mjs",
     "start": "next start",
     "gen:api": "openapi-typescript ../backend/openapi.json -o src/api/generated/schema.d.ts",
     "gen:api:check": "node scripts/gen-api-check.mjs",
@@ -19,7 +17,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "layout": "node scripts/check-layout.mjs",
-    "format:check": "prettier --check src e2e mocks",
+    "format:check": "prettier --check src e2e",
     "check": "npm run gen:api:check && npm run layout && npm run format:check && npm run lint && npm run typecheck && npm run test"
   },
   "dependencies": {
@@ -46,8 +44,6 @@
     "eslint": "9.39.5",
     "eslint-config-next": "16.4.2",
     "jsdom": "30.1.3",
-    "msw": "2.14.7",
-    "openapi-msw": "2.0.0",
     "openapi-typescript": "7.13.0",
     "postcss": "8.5.30",
     "prettier": "3.9.10",

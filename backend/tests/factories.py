@@ -121,5 +121,5 @@ async def _uploaded_video(c: httpx.AsyncClient, h: dict[str, str], storage: Fake
     vid = r.json()["video_id"]
     storage.objects.add(storage.raw_uri(vid))
     r = await c.post(f"/videos/{vid}/uploaded", json={"duration_s": 62.0}, headers=h)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
     return r.json()

@@ -2,10 +2,11 @@
 
 import hashlib
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 
+from app.contracts.jobs import JobKind
 from app.shared.db.pool import Conn
 
 Queue = Literal["preprocess", "agent", "voice", "render"]
@@ -35,3 +36,33 @@ async def enqueue(
         (workspace_id, video_id, queue, tid, Jsonb(payload)),
     )
     return tid
+
+
+async def enqueue_job(
+    conn: Conn,
+    *,
+    workspace_id: UUID,
+    video_id: UUID,
+    kind: JobKind,
+    subject_id: UUID,
+    job_id: UUID | None = None,
+    cancellable: bool = True,
+) -> UUID:
+    """Create the job and its delivery in the caller's transaction."""
+    jid = job_id or uuid4()
+    await conn.execute(
+        "insert into jobs (id, workspace_id, video_id, kind, subject_id, cancellable)"
+        " values (%s, %s, %s, %s, %s, %s)",
+        (jid, workspace_id, video_id, kind, subject_id, cancellable),
+    )
+    await enqueue(
+        conn,
+        workspace_id=workspace_id,
+        video_id=video_id,
+        entity_id=jid,
+        queue=kind,
+        stage=kind,
+        attempt=1,
+        payload={"job_id": str(jid)},
+    )
+    return jid
