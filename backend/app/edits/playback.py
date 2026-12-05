@@ -77,9 +77,20 @@ def build_playback(
                 else round(max(0.4, len(line.text.split()) / _WPS[doc.voice.voice_id]), 3)
             )
             start = round(t + line.offset, 3)
+            correction = 0.0
+            if doc.voice.mode == "ai" and doc.audio.normalize and audio and audio.loudness_lufs is not None:
+                loudness = EFFECT_MODEL.loudness
+                correction = max(
+                    -loudness.max_gain_db,
+                    min(loudness.max_gain_db, loudness.target_lufs - audio.loudness_lufs),
+                )
             lines.append(
                 e.PlaybackLine(
-                    line_id=line.id, out_start=start, dur=dur, audio_url=audio.url if audio else None
+                    line_id=line.id,
+                    out_start=start,
+                    dur=dur,
+                    audio_url=audio.url if audio else None,
+                    gain=10 ** (correction / 20),
                 )
             )
             if doc.voice.mode == "ai":

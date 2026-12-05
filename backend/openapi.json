@@ -1118,6 +1118,36 @@
         "title": "Checkout",
         "type": "object"
       },
+      "CleanedShareUnavailable": {
+        "description": "Cleaned share exists but its mp4_1080 export is not ready to play.",
+        "properties": {
+          "code": {
+            "const": "cleaned_not_available",
+            "default": "cleaned_not_available",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "status"
+        ],
+        "title": "CleanedShareUnavailable",
+        "type": "object"
+      },
       "CleanupPrefs-Input": {
         "description": "Categories the agent may clean up. A disabled flag means the agent leaves that category alone.",
         "properties": {
@@ -4071,6 +4101,11 @@
             ],
             "title": "Dur"
           },
+          "gain": {
+            "default": 1.0,
+            "title": "Gain",
+            "type": "number"
+          },
           "line_id": {
             "title": "Line Id",
             "type": "string"
@@ -4084,7 +4119,8 @@
           "line_id",
           "out_start",
           "audio_url",
-          "dur"
+          "dur",
+          "gain"
         ],
         "title": "PlaybackLine",
         "type": "object"
@@ -7827,6 +7863,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanedShareUnavailable"
+                }
+              }
+            },
+            "description": "the cleaned export is still rendering or failed"
           },
           "422": {
             "content": {

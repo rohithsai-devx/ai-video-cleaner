@@ -24,12 +24,16 @@ async def audio_views(conn: Conn, workspace_id: UUID, docs: list[e.EditDoc]) -> 
             for line in doc.lines
         }
         cur = await conn.execute(
-            "select key, status, uri, dur from voice_clips where workspace_id = %s and key = any(%s)",
+            "select key, status, uri, dur, loudness_lufs from voice_clips "
+            "where workspace_id = %s and key = any(%s)",
             (workspace_id, list(set(keys.values()))),
         )
         audio_by_key = {
             row["key"]: e.LineAudio(
-                status=row["status"], dur=row["dur"], url=row["uri"] if row["status"] == "ready" else None
+                status=row["status"],
+                dur=row["dur"],
+                url=row["uri"] if row["status"] == "ready" else None,
+                loudness_lufs=row["loudness_lufs"],
             )
             for row in await cur.fetchall()
         }

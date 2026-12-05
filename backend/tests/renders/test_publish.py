@@ -3,7 +3,9 @@
 import asyncio
 import io
 import json
+import math
 import os
+import struct
 import wave
 from pathlib import Path
 from uuid import UUID
@@ -18,6 +20,7 @@ from app.pipeline.worker import _dispatch
 from app.providers import build
 from app.renders import worker as renders
 from app.shared import db
+from app.shared.audio import measure_loudness
 from app.shared.config import get_settings
 from app.shared.db.job_relay import Delivery
 from app.shared.ffmpeg import _ffmpeg, probe
@@ -38,7 +41,10 @@ async def test_voice_render_all_presets_and_cleaned_share(
     speech = io.BytesIO()
     with wave.open(speech, "wb") as audio:
         audio.setparams((1, 2, 24_000, 0, "NONE", "not compressed"))
-        audio.writeframes(b"\x22\x01" * 21_600)
+        samples = [round(2000 * math.sin(2 * math.pi * i / 24)) for i in range(21_600)]
+        audio.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+    speech_path = tmp_path / "narration.wav"
+    speech_path.write_bytes(speech.getvalue())
     spoken = []
 
     def provider_fixture(req: httpx.Request) -> httpx.Response:
@@ -89,7 +95,6 @@ async def test_voice_render_all_presets_and_cleaned_share(
                 {"id": "c2", "src": [0, 1]},
             ],
             "voice": {"mode": "ai", "voice_id": "coral"},
-            "audio": {"normalize": False},
             "lines": [
                 {"id": "l1", "clip_id": "c1", "offset": 0, "text": "Fixture line."},
                 {"id": "l2", "clip_id": "c2", "offset": 0, "text": "Fixture line."},
@@ -123,7 +128,11 @@ async def test_voice_render_all_presets_and_cleaned_share(
         assert {first.status_code, repeated.status_code} == {200, 201}, (first.text, repeated.text)
         assert first.json()["slug"] == repeated.json()["slug"]
         public_path = f"/s/{first.json()['slug']}"
-        assert (await client.get(public_path)).status_code == 404
+        pending = await client.get(public_path)
+        assert pending.status_code == 409
+        assert pending.json()["code"] == "cleaned_not_available"
+        assert pending.json()["status"] == "pending"
+        assert (await client.get("/s/unknown_link")).status_code == 404
 
         async with await db.connect_as(s.database_url_relay, db.RELAY_ROLE) as relay:
             rows = await (
@@ -141,6 +150,8 @@ async def test_voice_render_all_presets_and_cleaned_share(
         assert draft["media"]["voice"] == {"lines_ready": 2, "lines_pending": 0, "lines_failed": 0}
         assert draft["playback"]["duration"] == 2.4
         assert draft["playback"]["units"][0]["hold_s"] == 0.2
+        line_gain = draft["playback"]["lines"][0]["gain"]
+        assert line_gain > 1
         async with httpx.AsyncClient() as gcs:
             wav = await gcs.get(draft["doc"]["lines"][0]["audio"]["url"])
             assert wav.is_success and wav.content == speech.getvalue()
@@ -174,6 +185,12 @@ async def test_voice_render_all_presets_and_cleaned_share(
                 assert (info.width, info.height) == (256, 144)
                 assert info.has_audio is (ext == "mp4")
                 assert info.duration == pytest.approx(2.4, abs=0.12)
+                if info.has_audio:
+                    source_level = await measure_loudness(speech_path)
+                    assert source_level is not None
+                    assert await measure_loudness(exported) == pytest.approx(
+                        source_level + 20 * math.log10(line_gain), abs=1.5
+                    )
             refused = await client.post(f"/jobs/{jid}/cancel", headers=headers)
             assert refused.status_code == 409
             assert refused.json()["code"] == "not_cancellable" and refused.json()["status"] == "done"
@@ -244,6 +261,9 @@ async def test_voice_render_all_presets_and_cleaned_share(
         assert failed.json()["status"] == "failed" and failed.json()["error"]["code"] == "encoder_failed"
         failed_render = await client.get(f"/renders/{retry['render_id']}", headers=headers)
         assert failed_render.json()["url"] is None
-        assert (await client.get(f"/s/{other_share.json()['slug']}")).status_code == 404
+        failed_share = await client.get(f"/s/{other_share.json()['slug']}")
+        assert failed_share.status_code == 409
+        assert failed_share.json()["code"] == "cleaned_not_available"
+        assert failed_share.json()["status"] == "failed"
     finally:
         await db.close_worker_pool()

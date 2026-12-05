@@ -900,6 +900,25 @@ export interface components {
             version_id: string;
         };
         /**
+         * CleanedShareUnavailable
+         * @description Cleaned share exists but its mp4_1080 export is not ready to play.
+         */
+        CleanedShareUnavailable: {
+            /**
+             * Code
+             * @default cleaned_not_available
+             * @constant
+             */
+            code: "cleaned_not_available";
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "failed";
+        };
+        /**
          * CleanupPrefs
          * @description Categories the agent may clean up. A disabled flag means the agent leaves that category alone.
          */
@@ -1914,6 +1933,11 @@ export interface components {
             audio_url: string | null;
             /** Dur */
             dur: number | null;
+            /**
+             * Gain
+             * @default 1
+             */
+            gain: number;
             /** Line Id */
             line_id: string;
             /** Out Start */
@@ -3494,6 +3518,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharePublic"];
+                };
+            };
+            /** @description the cleaned export is still rendering or failed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanedShareUnavailable"];
                 };
             };
             /** @description Validation Error */

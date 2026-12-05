@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { testPlan } from "../timeline/fixtures";
 import { PlaybackEngine, type MediaLike } from "./engine";
+import type { Mixer } from "./mixer";
 
 class FakeMedia implements MediaLike {
   currentTime = 0;
   playbackRate = 1;
+  volume = 1;
   muted = false;
   paused = true;
   seeking = false;
@@ -19,15 +21,23 @@ class FakeMedia implements MediaLike {
   constructor(public url = "") {}
 }
 
-function setup(mode: "ai" | "original" | "none" = "ai") {
+function setup(mode: "ai" | "original" | "none" = "ai", plan = testPlan) {
   let wall = 0;
   const frames: (() => void)[] = [];
   const audios: FakeMedia[] = [];
+  const mixer: Mixer = {
+    route: vi.fn(),
+    release: vi.fn(),
+    setGains: vi.fn(),
+    wake: vi.fn(),
+    destroy: vi.fn(),
+  };
   const onTick = vi.fn();
   const onEnd = vi.fn();
   const engine = new PlaybackEngine({
     onTick,
     onEnd,
+    mixer,
     now: () => wall,
     requestFrame: (cb) => frames.push(() => cb(wall)),
     cancelFrame: () => {},
@@ -40,12 +50,12 @@ function setup(mode: "ai" | "original" | "none" = "ai") {
   const a = new FakeMedia();
   const b = new FakeMedia();
   engine.setVideos(a, b);
-  engine.setPlan(testPlan, mode);
+  engine.setPlan(plan, mode);
   const advance = (s: number) => {
     wall += s * 1000;
     frames.shift()?.();
   };
-  return { engine, a, b, audios, onTick, onEnd, advance };
+  return { engine, a, b, audios, mixer, onTick, onEnd, advance };
 }
 
 describe("PlaybackEngine", () => {
@@ -90,6 +100,19 @@ describe("PlaybackEngine", () => {
     expect(a.muted).toBe(true);
     engine.pause();
     expect(line.paused).toBe(true);
+  });
+
+  it("applies each plan line's loudness gain in the browser", () => {
+    const plan = {
+      ...testPlan,
+      lines: testPlan.lines.map((line, index) => ({ ...line, gain: index === 0 ? 2 : 1 })),
+    };
+    const { audios, engine, mixer } = setup("ai", plan);
+    const audio = audios.find((audio) => audio.url === "a1.mp3")!;
+    expect(mixer.route).toHaveBeenLastCalledWith(audio, "narration", 2);
+    engine.setPlan({ ...plan, lines: plan.lines.map((line) => ({ ...line, gain: 1 })) }, "ai");
+    expect(mixer.route).toHaveBeenLastCalledWith(audio, "narration", 1);
+    expect(audios.filter((audio) => audio.url === "a1.mp3")).toHaveLength(1);
   });
 
   it("keeps the video's own audio in original mode and plays no line audio", () => {

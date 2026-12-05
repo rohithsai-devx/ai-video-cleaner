@@ -1,6 +1,7 @@
 """Share links: create one for a video, and the public share page data."""
 
 import secrets
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Response, status
@@ -10,9 +11,15 @@ from app.contracts.enums import ShareKind
 from app.renders.service import queue_render
 from app.shared.config import get_settings
 from app.shared.db import anon_tx, tenant_tx
-from app.shared.errors import not_found, problem
+from app.shared.errors import ApiProblem, not_found, problem
 from app.shared.storage import StorageDep
-from app.shares.schemas import ShareCreate, ShareCreated, ShareLink, SharePublic
+from app.shares.schemas import (
+    CleanedShareUnavailable,
+    ShareCreate,
+    ShareCreated,
+    ShareLink,
+    SharePublic,
+)
 
 router = APIRouter(tags=["shares"])
 
@@ -99,14 +106,41 @@ async def list_shares(video_id: UUID, user_id: CurrentUser) -> list[ShareLink]:
     ]
 
 
-@router.get("/s/{slug}")
+@router.get(
+    "/s/{slug}",
+    responses={
+        status.HTTP_409_CONFLICT: {
+            "model": CleanedShareUnavailable,
+            "description": "the cleaned export is still rendering or failed",
+        }
+    },
+)
 async def public_share(slug: str, storage: StorageDep) -> SharePublic:
     # anonymous viewer: no tenant identity; app.resolve_share (SECURITY DEFINER) returns only playback fields
     async with anon_tx() as conn:
-        cur = await conn.execute("select * from app.resolve_share(%s)", (slug,))
+        cur = await conn.execute(
+            """with playable as (select * from app.resolve_share(%s))
+               select title, uri, poster_uri, null::text as status from playable
+               union all
+               select null, null, null, status from app.cleaned_share_status(%s)
+               where not exists (select from playable)""",
+            (slug, slug),
+        )
         row = await cur.fetchone()
     if row is None:
         raise not_found("share")
+    job_status = row["status"]
+    if job_status is not None:
+        phase: Literal["pending", "failed"] = "pending" if job_status in ("queued", "running") else "failed"
+        raise ApiProblem(
+            status.HTTP_409_CONFLICT,
+            CleanedShareUnavailable(
+                message="This cleaned video is not ready to watch yet."
+                if phase == "pending"
+                else "This cleaned video could not be prepared for sharing.",
+                status=phase,
+            ),
+        )
     playback, poster = await storage.sign(row["uri"], row["poster_uri"])
     if playback is None:
         raise not_found("share")

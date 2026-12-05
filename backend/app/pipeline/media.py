@@ -22,6 +22,7 @@ from app.contracts.pipeline import Keyframe, PreprocessResult, Word
 from app.pipeline.segment import segment
 from app.providers.errors import ProviderError
 from app.providers.retry import retry_transport
+from app.shared.audio import measure_loudness
 from app.shared.config import MAX_RECORDING_SECONDS
 from app.shared.ffmpeg import MediaError as MediaError
 from app.shared.ffmpeg import Probe as Probe
@@ -307,17 +308,6 @@ def waveform_peaks(path: Path, *, rate: int = 50) -> WaveformPeaks:
                 samples.byteswap()
             peaks.append(max(abs(value) for value in samples) / 32768.0)
     return {"rate": rate, "peaks": peaks}
-
-
-async def measure_loudness(path: Path) -> float | None:
-    report = await _exec(
-        "ffmpeg", "-v", "error", "-i", str(path),
-        "-af", "ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-",
-        "-f", "null", "-",
-    )  # fmt: skip
-    levels = re.findall(rb"lavfi\.r128\.I=(-?\d+\.\d+)", report)
-    level = float(levels[-1]) if levels else -70.0
-    return level if level > -70.0 else None
 
 
 async def transcode(src: Path, mezz: Path, wav: Path, info: Probe) -> None:

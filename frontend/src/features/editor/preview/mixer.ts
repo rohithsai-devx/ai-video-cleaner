@@ -13,7 +13,7 @@ export type Volumed = { volume: number };
 
 /** Mixer seam for the engine (tests pass a fake). */
 export type Mixer = {
-  route(el: Volumed, channel: Channel): void;
+  route(el: Volumed, channel: Channel, gain?: number): void;
   release(el: Volumed): void;
   setGains(gains: Gains): void;
   /** Called on play (a user gesture): starts the audio graph if it can. */
@@ -55,16 +55,17 @@ export class WebAudioMixer implements Mixer {
   /** undefined: not tried yet; null: unavailable, so element volume carries the gain. */
   private graph: AudioGraph | null | undefined = undefined;
   private nodes = new Map<Channel, GainLike>();
-  private routed = new Map<Volumed, Channel>();
+  private routed = new Map<Volumed, { channel: Channel; gain: number }>();
   private sources = new Map<Volumed, SourceLike>();
+  private levels = new Map<Volumed, GainLike>();
   private gains: Gains = { source: 1, narration: 1 };
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private makeGraph: () => AudioGraph | null = defaultGraph) {}
 
-  route(el: Volumed, channel: Channel) {
+  route(el: Volumed, channel: Channel, gain = 1) {
     this.cancelClose();
-    this.routed.set(el, channel);
+    this.routed.set(el, { channel, gain: safeGain(gain) });
     if (this.graph) this.wire(el, channel);
     this.applyTo(el);
   }
@@ -80,6 +81,7 @@ export class WebAudioMixer implements Mixer {
       }
       this.sources.delete(el);
     }
+    this.levels.delete(el);
   }
 
   setGains(gains: Gains) {
@@ -91,7 +93,7 @@ export class WebAudioMixer implements Mixer {
   wake() {
     if (this.graph === undefined) {
       this.graph = this.makeGraph();
-      if (this.graph) for (const [el, channel] of this.routed) this.wire(el, channel);
+      if (this.graph) for (const [el, { channel }] of this.routed) this.wire(el, channel);
       for (const el of this.routed.keys()) this.applyTo(el);
     }
     const g = this.graph;
@@ -134,17 +136,24 @@ export class WebAudioMixer implements Mixer {
     const node = this.node(channel);
     if (!node || !this.graph) return;
     try {
+      const level = this.graph.createGain();
+      level.gain.value = this.routed.get(el)?.gain ?? 1;
+      level.connect(node as never);
       const src = this.graph.createMediaElementSource(el as never);
-      src.connect(node as never);
+      src.connect(level as never);
       this.sources.set(el, src);
+      this.levels.set(el, level);
     } catch {
       // Not a real media element, or already captured: element volume carries the gain.
     }
   }
 
   private applyTo(el: Volumed) {
-    const channel = this.routed.get(el);
-    if (!channel) return;
-    el.volume = this.sources.has(el) ? 1 : Math.min(1, this.gains[channel]);
+    const routed = this.routed.get(el);
+    if (!routed) return;
+    const gain = routed.gain * this.gains[routed.channel];
+    const level = this.levels.get(el);
+    if (level) level.gain.value = routed.gain;
+    el.volume = level ? 1 : Math.min(1, gain);
   }
 }

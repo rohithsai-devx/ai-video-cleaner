@@ -82,8 +82,8 @@ export function makePlan(): PlaybackPlan {
       },
     ],
     lines: [
-      { line_id: "l1", out_start: 2.5, dur: 2.4, audio_url: "/a/l1.mp3" },
-      { line_id: "l2", out_start: 10, dur: null, audio_url: null },
+      { line_id: "l1", out_start: 2.5, dur: 2.4, audio_url: "/a/l1.mp3", gain: 1 },
+      { line_id: "l2", out_start: 10, dur: null, audio_url: null, gain: 1 },
     ],
     captions: [],
     effects: {

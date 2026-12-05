@@ -192,6 +192,7 @@ class LineAudio(Closed):
     status: AudioStatus
     dur: float | None = None  # real duration when ready
     url: str | None = None
+    loudness_lufs: float | None = Field(default=None, exclude=True)
 
 
 class LineView(Line):
@@ -436,6 +437,7 @@ class PlaybackLine(ApiModel):
     out_start: float
     audio_url: str | None = None
     dur: float | None = None  # real when audio is ready, else words / the voice's measured wps
+    gain: float = 1.0  # bounded loudness correction; playback.audio.narration_gain carries user gain
 
 
 class PlaybackCaption(ApiModel):

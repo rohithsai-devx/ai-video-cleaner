@@ -125,3 +125,9 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Root cause:** Both lines are attached to one cached LineAudio instance. A deep copy preserves that alias, so mutating the first line changes the second line's lookup key.
 - **Fix:** Assign each signed line its own LineAudio copy with the replacement URL.
 - **Takeaway:** Treat content-addressed audio views as shared values when converting storage URIs to read URLs.
+
+### Backend fixtures can leave synthetic outbox rows (2026-12-05)
+- **Symptom:** The real worker exits with `KeyError: 'job_id'` when started after the backend test suite.
+- **Root cause:** Some database tests insert relay fixtures that do not contain a worker payload.
+- **Fix:** Run browser tests against a separate freshly migrated database.
+- **Takeaway:** Keep the real worker off the pytest database.

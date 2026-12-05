@@ -97,12 +97,16 @@ export class PlaybackEngine {
       }
     }
     if (voiceMode === "ai" && this.opts.makeAudio) {
-      for (const url of urls) {
-        if (this.audio.has(url)) continue;
-        const el = this.opts.makeAudio(url);
+      for (const line of plan.lines) {
+        const url = line.audio_url;
+        if (!url) continue;
+        const el = this.audio.get(url) ?? this.opts.makeAudio(url);
+        const gain = "gain" in line && typeof line.gain === "number" ? line.gain : 1;
         this.audio.set(url, el);
-        if (el.volume !== undefined)
-          this.opts.mixer?.route(el as Required<Pick<MediaLike, "volume">>, "narration");
+        if (el.volume !== undefined) {
+          el.volume = Math.min(1, gain);
+          this.opts.mixer?.route(el as Required<Pick<MediaLike, "volume">>, "narration", gain);
+        }
       }
     }
     this.stopAudio();

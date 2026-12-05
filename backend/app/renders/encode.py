@@ -73,9 +73,6 @@ async def encode_video(
             cwd=work,
         )
     else:
-        if doc.audio.normalize and doc.voice.mode == "ai" and audio_paths:
-            target = plan.effects.model.loudness.target_lufs
-            args.extend(["-af", f"loudnorm=I={target}:TP=-1.5:LRA=11,aresample={_RATE}"])
         await _ffmpeg(*args, "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart", output.name, cwd=work)
     return True
 
@@ -193,7 +190,8 @@ def _narration(
             args.extend(["-i", audio_paths[uri].name])
         delay = max(0, round((line.out_start - start) * _RATE))
         chains.append(
-            f"[{indexes[uri]}:a]aresample={_RATE},asetpts=PTS-STARTPTS,adelay={delay}S:all=1[speech{i}]"
+            f"[{indexes[uri]}:a]aresample={_RATE},asetpts=PTS-STARTPTS,"
+            f"volume={line.gain:.9f},adelay={delay}S:all=1[speech{i}]"
         )
         mix.append(f"[speech{i}]")
     return f"{''.join(mix)}amix=inputs={len(lines)}:normalize=0,volume={gain:.9f}"

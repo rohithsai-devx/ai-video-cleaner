@@ -35,6 +35,7 @@ import { ExportButton } from "./publish/export-button";
 import { ShareButton } from "./publish/share-button";
 import { EditorProvider, useEditor, type PanelId } from "./state/editor-store";
 import { draftKey, useDraft, useEditorDoc, useHistory } from "./state/use-draft";
+import { reconcileVideoStream } from "./video-stream-sync";
 import { Timeline } from "./timeline/timeline";
 import { SaveVersionButton } from "./versions/save-version-button";
 import { VersionBanner } from "./versions/version-banner";
@@ -280,6 +281,9 @@ function useVideoEvents() {
   const qc = useQueryClient();
   useEffect(() => {
     return streamVideo(videoId, {
+      onState: (state) => {
+        if (state === "open") reconcileVideoStream(qc, videoId);
+      },
       onEvent: (event) => {
         switch (event.type) {
           case "draft.changed":

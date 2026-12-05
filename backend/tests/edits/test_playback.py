@@ -1,4 +1,6 @@
-"""Pure playback-builder checks for effects that must respect holds."""
+"""Pure playback-builder checks for effects and gains that must respect holds."""
+
+import pytest
 
 from app.contracts import editdoc as e
 from app.edits.playback import build_playback
@@ -52,3 +54,49 @@ def test_blur_extends_through_hold_when_reaching_source_endpoint() -> None:
     assert narr_unit.hold_s > 0.0
     assert narr_unit.out_end > 2.0
     assert narr_blur.out_end == narr_unit.out_end
+
+
+def test_ai_narration_gain_is_bounded_and_shared_with_export() -> None:
+    doc = e.EditDocView(
+        clips=[e.Clip(id="c1", src=(0, 10))],
+        lines=[
+            e.LineView(
+                id="l1",
+                clip_id="c1",
+                offset=0,
+                text="ready",
+                audio=e.LineAudio(status="ready", dur=1, url="speech.wav", loudness_lufs=-20),
+            ),
+            e.LineView(
+                id="l2",
+                clip_id="c1",
+                offset=1,
+                text="legacy",
+                audio=e.LineAudio(status="ready", dur=1, url="legacy.wav"),
+            ),
+        ],
+        audio=e.AudioSettings(narration_gain_db=-6, normalize=True),
+    )
+    plan = build_playback(doc, mezz_url="x", loudness_lufs=-30)
+    assert plan.lines[0].gain == pytest.approx(10 ** (6 / 20))
+    assert plan.lines[1].gain == 1  # old ready clips use the same neutral fallback in both consumers
+    assert plan.audio.narration_gain == pytest.approx(10 ** (-6 / 20))
+    assert plan.audio.source_gain == pytest.approx(10 ** (12 / 20))
+
+    loud = doc.model_copy(deep=True)
+    assert loud.lines[0].audio is not None
+    loud.lines[0].audio.loudness_lufs = 0
+    assert build_playback(loud, mezz_url="x").lines[0].gain == pytest.approx(10 ** (-12 / 20))
+
+
+def test_narration_correction_only_applies_to_normalized_ai_audio() -> None:
+    audio = e.LineAudio(status="ready", dur=1, url="speech.wav", loudness_lufs=-20)
+    cases: list[tuple[e.VoiceMode, bool]] = [("ai", False), ("original", True), ("none", True)]
+    for mode, normalize in cases:
+        doc = e.EditDocView(
+            clips=[e.Clip(id="c1", src=(0, 2))],
+            lines=[e.LineView(id="l1", clip_id="c1", offset=0, text="line", audio=audio)],
+            voice=e.VoiceSettings(mode=mode),
+            audio=e.AudioSettings(normalize=normalize),
+        )
+        assert build_playback(doc, mezz_url="x").lines[0].gain == 1

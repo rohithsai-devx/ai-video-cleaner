@@ -2,13 +2,16 @@
 
 import asyncio
 import logging
+import tempfile
 from functools import lru_cache
+from pathlib import Path
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from app.providers import Call, ProviderError, Providers, build
 from app.providers.recorder import recorder
+from app.shared.audio import measure_loudness
 from app.shared.config import get_settings
 from app.shared.db import worker_tx
 from app.shared.events import publish
@@ -38,6 +41,10 @@ async def process_voice(workspace_id: UUID, video_id: UUID, job_id: UUID, storag
         call = Call(workspace_id=str(workspace_id), video_id=str(video_id), stage="tts")
         async with asyncio.timeout(120):
             spoken = await asyncio.to_thread(_providers().synthesize, call, clip["text"], clip["voice_id"])
+        with tempfile.TemporaryDirectory() as tmp:
+            audio_path = Path(tmp) / "narration.wav"
+            audio_path.write_bytes(spoken.audio)
+            loudness_lufs = await measure_loudness(audio_path)
         if not await update_job(workspace_id, video_id, job_id, pct=85, cancellable=False):
             return
         async with asyncio.timeout(120):
@@ -57,9 +64,9 @@ async def process_voice(workspace_id: UUID, video_id: UUID, job_id: UUID, storag
     )
     async with worker_tx(workspace_id) as conn:
         await conn.execute(
-            """update voice_clips set status = 'ready', uri = %s, dur = %s
+            """update voice_clips set status = 'ready', uri = %s, dur = %s, loudness_lufs = %s
                where job_id = %s and status = 'pending'""",
-            (uri, spoken.duration_s, job_id),
+            (uri, spoken.duration_s, loudness_lufs, job_id),
         )
         cur = await conn.execute(
             """select distinct docs.video_id, line->>'id' as line_id
