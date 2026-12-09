@@ -57,20 +57,61 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** The pre-record choices (§13). Controlled by useRecordingSetup; the recorder reads them on start. */
-export function RecordingSetupForm({ setup }: { setup: RecordingSetupState }) {
+/** Which step of the recording this form is on. `all` renders both, for tests. */
+export type SetupPart = "intent" | "agent" | "all";
+
+/** Intent before the take. Voice, cleanup, captions, and style after it is saved. */
+export function RecordingSetupForm({
+  setup,
+  part = "all",
+}: {
+  setup: RecordingSetupState;
+  part?: SetupPart;
+}) {
   const intentId = useId();
   const { prefs } = setup;
 
+  const intent = (
+    <section className="flex flex-col gap-2">
+      <label htmlFor={intentId} className="text-sm font-medium">
+        What is this video for?
+      </label>
+      <p id={`${intentId}-hint`} className="text-[13px] text-muted">
+        Optional. One line for who will watch it.
+      </p>
+      <textarea
+        id={intentId}
+        name="intent"
+        autoComplete="off"
+        aria-describedby={`${intentId}-hint`}
+        value={setup.intent}
+        maxLength={INTENT_MAX}
+        rows={2}
+        onChange={(e) => setup.setIntent(e.target.value)}
+        placeholder="A walkthrough of the billing page for the support team…"
+        className="resize-y rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+      />
+    </section>
+  );
+
+  if (part === "intent") return intent;
+
   if (setup.status === "error") {
-    return (
+    const alert = (
       <div role="alert" className="flex flex-col items-start gap-3">
         <p className="text-sm text-danger">
-          Could not load your recording settings. You can still record with the defaults.
+          Could not load your recording settings. The draft will use the defaults.
         </p>
         <Button variant="secondary" onClick={setup.retry}>
           Try again
         </Button>
+      </div>
+    );
+    if (part === "agent") return alert;
+    return (
+      <div className="flex flex-col gap-6">
+        {intent}
+        {alert}
       </div>
     );
   }
@@ -87,27 +128,8 @@ export function RecordingSetupForm({ setup }: { setup: RecordingSetupState }) {
   const set = <K extends keyof Preferences>(section: K, patch: Partial<Preferences[K]>) =>
     setup.setPrefs(patchSection(prefs, section, patch));
 
-  return (
+  const agent = (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-2">
-        <label htmlFor={intentId} className="text-lg font-semibold">
-          What is this video for?
-        </label>
-        <p id={`${intentId}-hint`} className="text-[13px] text-muted">
-          Optional. Tell the agent who will watch it and what they should take away.
-        </p>
-        <textarea
-          id={intentId}
-          aria-describedby={`${intentId}-hint`}
-          value={setup.intent}
-          maxLength={INTENT_MAX}
-          rows={3}
-          onChange={(e) => setup.setIntent(e.target.value)}
-          placeholder="A two-minute walkthrough of the new billing page for our support team"
-          className="min-h-24 resize-y rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-        />
-      </section>
-
       <Section title="Voice">
         <RadioGroup
           name="voice-mode"
@@ -177,7 +199,7 @@ export function RecordingSetupForm({ setup }: { setup: RecordingSetupState }) {
       <div className="flex flex-col gap-1 border-t border-line pt-4">
         <Checkbox
           label="Remember for next time"
-          hint="Saved as your defaults when you start recording."
+          hint="Saved as your defaults for the next recording."
           checked={setup.remember}
           onChange={(e) => setup.setRemember(e.target.checked)}
         />
@@ -187,6 +209,15 @@ export function RecordingSetupForm({ setup }: { setup: RecordingSetupState }) {
           </p>
         ) : null}
       </div>
+    </div>
+  );
+
+  if (part === "intent") return intent;
+  if (part === "agent") return agent;
+  return (
+    <div className="flex flex-col gap-6">
+      {intent}
+      {agent}
     </div>
   );
 }

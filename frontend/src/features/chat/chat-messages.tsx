@@ -38,9 +38,33 @@ export function ChatMessages({ items, ...rest }: Props) {
   return (
     <>
       {items.map((item) => (
-        <ChatItemView key={item.key} item={item} {...rest} />
+        // data-chat-item is how the scroller finds rows; it never re-renders them.
+        <div key={item.key} data-chat-item={item.key} className="flex flex-col">
+          <ChatItemView item={item} {...rest} />
+        </div>
       ))}
     </>
+  );
+}
+
+/** The live row at the end of a running turn: what the agent is doing, with a quiet animation. */
+export function WorkingRow({ label }: { label: string }) {
+  return (
+    <div
+      data-chat-item="working"
+      className="flex h-5 items-center gap-2 text-[12px] text-ed-muted motion-safe:animate-[fade-in_160ms_ease-out]"
+    >
+      <span aria-hidden="true" className="flex gap-[3px]">
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            style={{ animationDelay: `${i * 160}ms` }}
+            className="size-[5px] rounded-full bg-ed-accent2 motion-safe:animate-pulse"
+          />
+        ))}
+      </span>
+      <span className="min-w-0 truncate">{label}</span>
+    </div>
   );
 }
 
@@ -140,11 +164,7 @@ function ChatItemView({
           ) : item.status === "failed" ? (
             <span className="mr-1.5 font-medium text-ed-danger">Failed</span>
           ) : null}
-          {[
-            `${(item.durationMs / 1000).toFixed(1)}s`,
-            `$${item.costUsd.toFixed(item.costUsd < 0.01 ? 4 : 2)}`,
-            `${item.tokens >= 1000 ? `${(item.tokens / 1000).toFixed(1)}k` : item.tokens} tokens`,
-          ].join(" · ")}
+          {resultLine(item)}
         </p>
       );
     case "error":
@@ -170,6 +190,21 @@ function ChatItemView({
         </div>
       );
   }
+}
+
+/**
+ * "4.2s · $0.0062 · 1.2k tokens". A turn that called the model but saved no usage (turns from before
+ * usage was recorded) says so instead of showing a zero it did not cost.
+ */
+export function resultLine(item: Extract<ChatItem, { kind: "result" }>): string {
+  const parts = [`${(item.durationMs / 1000).toFixed(1)}s`];
+  if (item.tokens === 0 && item.modelCalled) parts.push("usage not recorded");
+  else
+    parts.push(
+      `$${item.costUsd.toFixed(item.costUsd > 0 && item.costUsd < 0.01 ? 4 : 2)}`,
+      `${item.tokens >= 1000 ? `${(item.tokens / 1000).toFixed(1)}k` : item.tokens} tokens`,
+    );
+  return parts.join(" · ");
 }
 
 export function MentionChip({ label, onClick }: { label: string; onClick?: () => void }) {

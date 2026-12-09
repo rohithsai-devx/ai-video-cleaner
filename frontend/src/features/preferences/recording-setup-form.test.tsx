@@ -138,7 +138,7 @@ describe("RecordingSetupForm", () => {
   it("explains a load failure and lets recording go ahead with the defaults", async () => {
     stubApi({ prefsStatus: 500 });
     renderForm();
-    expect(await screen.findByText(/still record with the defaults/)).toBeInTheDocument();
+    expect(await screen.findByText(/draft will use the defaults/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(started()).toBeNull();
   });

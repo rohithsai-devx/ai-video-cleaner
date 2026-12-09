@@ -10,15 +10,9 @@ from uuid import UUID
 from google.api_core.exceptions import NotFound
 from psycopg import OperationalError
 
-from app.contracts.editdoc import (
-    BackgroundSettings,
-    CaptionSettings,
-    Clip,
-    CursorSettings,
-    EditDoc,
-    Effects,
-    VoiceSettings,
-)
+from app.agent.seed import seed_doc
+from app.chats.service import ensure_draft_turn
+from app.contracts.editdoc import EditDoc
 from app.contracts.enums import VideoStatus
 from app.contracts.pipeline import PreprocessResult, Word
 from app.contracts.preferences import Preferences
@@ -106,11 +100,11 @@ async def _finish_draft(
                         for c in vision
                     ],
                 )
-        await create_initial_draft(conn, workspace_id, video_id, doc)
+        await create_initial_draft(conn, workspace_id, video_id, doc, name="AI draft")
         await conn.execute(
-            "update videos set status = 'ready', duration_s = %s, fps = %s, width = %s, height = %s,"
+            "update videos set duration_s = %s, fps = %s, width = %s, height = %s,"
             " mezz_uri = %s, audio_uri = %s, peaks_uri = %s, poster_uri = %s, context_uri = %s,"
-            " loudness_lufs = %s, error = null where id = %s",
+            " loudness_lufs = %s, error = null where id = %s and status = 'drafting'",
             (
                 media.duration,
                 media.fps,
@@ -125,8 +119,8 @@ async def _finish_draft(
                 video_id,
             ),
         )
+        await ensure_draft_turn(conn, workspace_id, video_id)
     await events.publish(video_id, "draft.changed", DraftChangedData(rev=1, by="agent"))
-    await _publish_status(video_id, "ready")
 
 
 async def _run(workspace_id: UUID, video_id: UUID, job_id: UUID, storage: GcsStorage) -> None:
@@ -172,15 +166,7 @@ async def _run(workspace_id: UUID, video_id: UUID, job_id: UUID, storage: GcsSto
     if not await update_job(workspace_id, video_id, job_id, pct=90):
         return
     prefs = Preferences.model_validate(row["settings"])
-    doc = EditDoc(
-        clips=[Clip(id=seg.seg_id, src=(seg.start, seg.end)) for seg in active_segments],
-        voice=VoiceSettings(mode="original"),
-        captions=CaptionSettings(enabled=prefs.captions.enabled, style=prefs.captions.style),
-        effects=Effects(
-            cursor=CursorSettings(highlight=prefs.style.cursor_highlight),
-            background=BackgroundSettings(enabled=prefs.style.background),
-        ),
-    )
+    doc = seed_doc(prefs, [(seg.seg_id, seg.start, seg.end) for seg in active_segments])
     await _finish_draft(workspace_id, video_id, media, storage, doc, vision)
 
 

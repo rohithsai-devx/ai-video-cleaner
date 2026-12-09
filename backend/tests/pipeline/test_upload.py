@@ -126,6 +126,22 @@ async def test_real_upload_reaches_persisted_first_draft(
             first = await anext(stream)
             assert isinstance(first.data, str) and json.loads(first.data)["data"]["status"] == "uploaded"
             await _dispatch(delivery, upload.process_upload, storage)
+
+            async def _quiet_turn(*_args: object, **_kwargs: object) -> tuple[str, int]:
+                return "Draft is ready.", 0
+
+            monkeypatch.setattr("app.agent.run.run_model", _quiet_turn)
+            async with await db.connect_as(settings.database_url_relay, db.RELAY_ROLE) as relay:
+                agent_rows = await (
+                    await relay.execute(
+                        "select payload from outbox where video_id = %s and queue = 'agent'",
+                        (video_id,),
+                    )
+                ).fetchall()
+            assert len(agent_rows) == 1
+            from app.agent.run import process_turn
+
+            await process_turn(workspace_id, video_id, UUID(agent_rows[0]["payload"]["job_id"]), storage)
             statuses = []
             while "ready" not in statuses:
                 event = await anext(stream)

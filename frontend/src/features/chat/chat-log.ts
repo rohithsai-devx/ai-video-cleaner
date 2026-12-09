@@ -114,6 +114,8 @@ export type ChatItem =
       durationMs: number;
       costUsd: number;
       tokens: number;
+      /** The turn shows model output (text, a thought, a tool step), so it called the model. */
+      modelCalled: boolean;
     }
   | { kind: "error"; key: string; code: string; message: string; retryable: boolean };
 
@@ -175,8 +177,21 @@ export function deriveView(log: ChatLog): ChatView {
   };
   const pendingKey = (turnId: string | null) => turnId ?? "";
 
+  // Turns that show model output: their usage cannot honestly be zero.
+  const modelTurns = new Set<string>();
+  const MODEL_OUTPUT = new Set<ChatEvent["type"]>([
+    "thinking",
+    "text_delta",
+    "assistant",
+    "tool_use",
+    "subagent",
+    "draft_change",
+    "ui_focus",
+  ]);
+
   for (const { key, event, source } of log.entries) {
     const turn = turnOf(event.turn_id);
+    if (event.turn_id !== null && MODEL_OUTPUT.has(event.type)) modelTurns.add(event.turn_id);
     switch (event.type) {
       case "user":
         items.push({
@@ -318,6 +333,7 @@ export function deriveView(log: ChatLog): ChatView {
           durationMs: event.data.duration_ms,
           costUsd: event.data.cost_usd,
           tokens: event.data.tokens,
+          modelCalled: event.turn_id !== null && modelTurns.has(event.turn_id),
         });
         endTurn(
           turn,

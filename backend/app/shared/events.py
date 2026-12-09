@@ -20,6 +20,10 @@ def channel(video_id: UUID | str) -> str:
     return f"video:{video_id}"
 
 
+def chat_channel(chat_id: UUID | str) -> str:
+    return f"chat:{chat_id}"
+
+
 def get_redis() -> aioredis.Redis:
     global _redis
     if _redis is None:
@@ -44,6 +48,14 @@ async def publish(video_id: UUID | str, event: str, data: BaseModel) -> None:
         await get_redis().publish(channel(video_id), encode(event, data))
     except Exception:  # noqa: BLE001 - events are best-effort by design
         log.warning("publish %s for video %s failed", event, video_id, exc_info=True)
+
+
+async def publish_chat(chat_id: UUID | str, event: BaseModel) -> None:
+    """Best effort. A client that reconnects reads saved events, so a lost frame is not fatal."""
+    try:
+        await get_redis().publish(chat_channel(chat_id), event.model_dump_json())
+    except Exception:  # noqa: BLE001 - events are best-effort by design
+        log.warning("publish chat %s failed", chat_id, exc_info=True)
 
 
 async def publish_all(video_id: UUID | str, events: list[Event]) -> None:

@@ -1,0 +1,154 @@
+<style>
+  .hero{padding:28px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(99,102,241,.15),rgba(16,185,129,.06));margin-bottom:24px}.hero h2{margin:0 0 8px;font-size:30px}.hero p{max-width:950px;margin:0;line-height:1.6}.badge{display:inline-block;padding:4px 9px;border-radius:999px;background:rgba(99,102,241,.16);color:#a5b4fc;font-size:12px;font-weight:700;letter-spacing:.04em;margin-bottom:12px}
+  .flow{display:flex;align-items:stretch;gap:7px;overflow-x:auto;padding:8px 0}.node{min-width:145px;flex:1;padding:14px;border:1px solid var(--border);border-radius:12px}.node strong{display:block;margin-bottom:5px;font-size:14px}.node small{display:block;opacity:.76;line-height:1.45}.node.skill{border-color:#a78bfa;background:rgba(167,139,250,.06)}.node.code{border-color:#38bdf8;background:rgba(56,189,248,.06)}.node.model{border-color:#818cf8;background:rgba(99,102,241,.07)}.node.write{border-color:#34d399}.arrow{align-self:center;font-size:20px;opacity:.5}
+  pre{padding:16px;border-radius:12px;overflow:auto;font-size:12px;line-height:1.55;border:1px solid var(--border)}code{overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}.card{padding:17px;border:1px solid var(--border);border-radius:12px}.card h3{margin:0 0 8px;font-size:16px}.card p,.card li{font-size:13px;line-height:1.55}.card ul{padding-left:19px}.skillrow{display:grid;grid-template-columns:130px 1fr;gap:12px;padding:11px 0;border-top:1px solid var(--border)}.skillrow:first-of-type{border-top:0}.skillrow strong{color:#c4b5fd}.skillrow span{font-size:13px;line-height:1.5;opacity:.8}.note{padding:14px 16px;border-left:3px solid #818cf8;background:rgba(99,102,241,.07);line-height:1.55;margin:12px 0}.warning{padding:14px 16px;border-left:3px solid #f59e0b;background:rgba(245,158,8,.07);line-height:1.55}.ok{border-left-color:#34d399;background:rgba(52,211,153,.06)}
+  .runtime{display:grid;grid-template-columns:190px 1fr;gap:0;border:1px solid var(--border);border-radius:14px;overflow:hidden}.side{padding:18px;background:rgba(99,102,241,.06);border-right:1px solid var(--border)}.side h3{margin-top:0}.main{padding:18px}.main h3{margin-top:0}.trace{padding:0;list-style:none}.trace li{position:relative;padding:0 0 15px 25px;font-size:13px;line-height:1.5}.trace li:before{content:"";position:absolute;left:3px;top:5px;width:8px;height:8px;border-radius:50%;background:#818cf8}.trace li:after{content:"";position:absolute;left:6px;top:17px;bottom:0;width:1px;background:var(--border)}.trace li:last-child:after{display:none}.trace code{color:#a5b4fc}.small{font-size:12px;opacity:.72}.label{margin-bottom:8px}@media(max-width:900px){.grid{grid-template-columns:1fr}.runtime{grid-template-columns:1fr}.side{border-right:0;border-bottom:1px solid var(--border)}.hero h2{font-size:24px}.skillrow{grid-template-columns:1fr;gap:3px}}
+</style>
+
+<div class="hero">
+  <span class="badge">DEEP AGENTS · ACTUAL EXECUTION MODEL</span>
+  <h2>Skills guide the model.<br>QuickJS executes its tool program.</h2>
+  <p>They are both inside every turn-0 and chat-agent run. Skills progressively add relevant instructions; programmatic tool calling lets one <code>eval</code> read the context index, filter it, call multiple tools, branch and return only a compact observation to the model.</p>
+</div>
+
+<div class="section">
+  <h2>1 · Real agent construction</h2>
+  <pre><code># Built for a turn by StepwiseAgent; context binds all tools to one tenant/video/turn.
+tools = tool_factory.build(context)
+
+graph = create_deep_agent(
+    model=models.chat_model("agent"),
+    tools=tools.all(),                       # direct model-callable tools
+    system_prompt=load_system_prompt(),
+    context_schema=AgentContext,
+    backend=ReadOnlyStepwiseBackend(...),    # /context, /edit, /skills
+    skills=["/skills/"],                   # directory containing skill directories
+    subagents=[vision_subagent],            # after its spike passes
+    checkpointer=MemorySaver(),              # within-turn graph state only
+    middleware=[
+        CodeInterpreterMiddleware(
+            ptc=[
+                "get_draft", "apply_ops", "speak_test", "check_draft",
+                "look", "map_time", "find_speech",
+            ],
+            fs=True,                         # JSON/text bridge over our read-only backend
+            mode="turn",                    # variables persist across evals in THIS turn only
+        ),
+        TurnControlMiddleware(...),           # model-call stop/steer and global controls
+    ],
+)</code></pre>
+  <div class="grid">
+    <div class="card"><h3>Direct tool calling still exists</h3><p>The model can call <code>get_draft</code> or <code>look</code> normally. PTC is an additional <code>eval</code> capability for composing allowlisted tools in JavaScript—not a replacement for every ordinary tool call.</p></div>
+    <div class="card"><h3>One turn, one interpreter</h3><p><code>mode="turn"</code> keeps variables across multiple <code>eval</code> calls during the turn. The next turn gets a fresh interpreter and re-reads the index. No cross-turn JavaScript snapshot or un-RLS’d checkpoint table.</p></div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>2 · What skills actually do</h2>
+  <div class="flow">
+    <div class="node model"><strong>Agent startup</strong><small>The system prompt receives only each skill’s name and description from YAML frontmatter.</small></div>
+    <div class="arrow">→</div>
+    <div class="node skill"><strong>Model selects a skill</strong><small>The request matches its description. No Python router chooses a skill.</small></div>
+    <div class="arrow">→</div>
+    <div class="node skill"><strong><code>read_file</code></strong><small>The model reads that skill’s full <code>SKILL.md</code>; its instructions join the conversation.</small></div>
+    <div class="arrow">→</div>
+    <div class="node model"><strong>Model acts</strong><small>It follows the skill while independently choosing tools and its next action.</small></div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <h3>Four versioned skills under <code>backend/app/agent/skills/</code></h3>
+    <div class="skillrow"><strong>first-draft</strong><span>How to use the index to plan cuts, narration and pacing. Turn 0’s generated request activates it naturally. After zooms, blurs and titles, its final guidance is one <code>look(range, sheet=true)</code>.</span></div>
+    <div class="skillrow"><strong>voice-fit</strong><span>How to fit narration to clips, use measured voice wps for estimates and <code>speak_test</code> for final wording, and respond to line-overrun advice without a hard redo loop.</span></div>
+    <div class="skillrow"><strong>captions</strong><span>How caption behavior differs for AI narration, original speech and silent narration; changes still use <code>captions.set</code> and optional dry runs.</span></div>
+    <div class="skillrow"><strong>zoom-and-cursor</strong><span>How to use source clicks, frame evidence, source/output time mapping, zoom/crop/cursor ops and output-frame verification.</span></div>
+  </div>
+  <div class="note"><strong>Progressive disclosure:</strong> startup metadata → full <code>SKILL.md</code> when selected → supporting reference files only if the skill asks for them. Skills are guidance, not hidden Python stages. We are not adding skill-specific tool gating or a separate <code>docs</code> tool.</div>
+</div>
+
+<div class="section">
+  <h2>3 · What PTC actually executes</h2>
+  <p class="subtitle">Example chat request: “Zoom into the Members click and make captions bold. Preview it before changing the draft.”</p>
+  <div class="flow">
+    <div class="node skill"><strong>Skill</strong><small>Model reads <code>zoom-and-cursor/SKILL.md</code> and <code>captions/SKILL.md</code> if needed.</small></div>
+    <div class="arrow">→</div>
+    <div class="node model"><strong>Model emits <code>eval</code></strong><small>It writes JavaScript; our code never prescribes this particular program.</small></div>
+    <div class="arrow">→</div>
+    <div class="node code"><strong>QuickJS runs it</strong><small>Reads JSON, filters frames/clicks/speech, calls tools, inspects the result.</small></div>
+    <div class="arrow">→</div>
+    <div class="node model"><strong>Compact observation</strong><small>Only the final expression returns to the model for its next decision.</small></div>
+  </div>
+  <pre><code>// JavaScript emitted by the model for eval. PTC names become camelCase.
+const index = JSON.parse(await fs.readFile("/context/index.json"));
+
+const speech = await tools.findSpeech({ text: "open Members" });
+const hit = speech[0];
+
+// Use the existing timestamp → frame → scene → click map.
+const rows = index.timeline.filter(
+  row => row.t >= Math.floor(hit.src[0]) - 2
+      && row.t <= Math.ceil(hit.src[1]) + 2
+);
+const click = rows.flatMap(row => row.clicks.map(i => index.clicks[i]))[0];
+const draft = await tools.getDraft({});
+
+// This whole candidate edit is dry-run only. Nothing is persisted.
+const preview = await tools.applyOps({
+  base_rev: draft.rev,
+  dry_run: true,
+  ops: [
+    {
+      op: "zoom.upsert",
+      temp_id: "tmp_zoom",
+      src: [click.t - 0.4, click.t + 2.0],
+      x: click.x,
+      y: click.y,
+      scale: 2.5,
+      ease_s: 0.4
+    },
+    { op: "captions.set", enabled: true, style: "bold" }
+  ]
+});
+
+// Only this small object goes back into model context.
+({
+  frames: rows.map(row => row.frame),
+  dry_run_rev: preview.rev,
+  changed: preview.changed,
+  introduced: preview.issues.introduced
+});</code></pre>
+  <p>The model can now inspect <code>preview.issues</code>, call <code>look</code>, revise the program, or end with a question/answer. A later real write must call <code>get_draft</code> again and use a real <code>apply_ops</code>; it must never reuse a <code>new:N</code> dry-run id.</p>
+</div>
+
+<div class="section">
+  <h2>4 · One real loop iteration, end to end</h2>
+  <div class="runtime">
+    <div class="side">
+      <div class="label">PERSISTENT / SCOPED INPUTS</div>
+      <p class="small">Runtime context<br><code>workspace_id, video_id, chat_id, turn_id, intent, cleanup, base_rev</code></p>
+      <p class="small">Read-only files<br><code>/context/index.json</code><br><code>/context/frames/*</code><br><code>/context/notes.json</code><br><code>/edit/doc.json</code><br><code>/skills/*</code></p>
+      <p class="small">Chat input<br>message + mentions + playhead + selection + panel</p>
+    </div>
+    <div class="main">
+      <ol class="trace">
+        <li><strong>Model call.</strong> Receives the base prompt, runtime/user context and skill metadata—not every skill body or the entire video index.</li>
+        <li><strong>Skill read.</strong> If relevant, the model calls <code>read_file("/skills/zoom-and-cursor/SKILL.md")</code>.</li>
+        <li><strong>Next action: eval.</strong> The model chooses QuickJS because filtering/index work and several tools belong together.</li>
+        <li><strong>Python tools execute.</strong> PTC calls the same factory-bound functions as direct tool calls. <code>apply_ops</code> enters the existing ops/CAS implementation; there is no second write path.</li>
+        <li><strong>Events and controls execute.</strong> Tool wrappers count calls/cost, check stop, and emit tool/draft events for both direct and PTC invocation.</li>
+        <li><strong>Eval returns one compact result.</strong> Intermediate index rows, docs and tool payloads need not fill model context.</li>
+        <li><strong>Loop continues.</strong> Deep Agents sends the observation to the model, which chooses another tool/eval, a vision task, <code>focus</code>, or the final assistant response.</li>
+        <li><strong>Turn ends.</strong> Persist assistant/result events. Turn 0 additionally saves v1 and marks ready; chat leaves version saving to the user.</li>
+      </ol>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>5 · Non-negotiable safety and observability wiring</h2>
+  <div class="grid">
+    <div class="warning"><strong>PTC bypasses normal per-tool approval hooks.</strong><br>The LangChain MCP documentation says <code>interrupt_on</code> is not enforced for PTC-invoked tools. Stepwise has no approval cards, but stop/call/cost enforcement and tool event recording must therefore live inside the factory-wrapped Python functions as well as model middleware.</div>
+    <div class="warning"><strong><code>fs=True</code> bypasses filesystem permissions.</strong><br>The backend itself must physically reject every write/delete. QuickJS gets JSON/text reads only; images go through <code>read_file</code>/vision, notes use their scoped cache path, and draft mutation goes only through <code>apply_ops</code>.</div>
+  </div>
+  <div class="note ok"><strong>Fallback does not change the product contract:</strong> if QuickJS fails its spike, the same tools, prompts, skills, events and lifecycle run with ordinary model tool calling. If Gemma cannot drive tools, <code>describe_range(src, question)</code> replaces only the vision subagent.</div>
+</div>
+
+<p class="small">Documentation consulted through the configured LangChain MCP: <code>create_deep_agent</code> reference; Deep Agents <code>skills</code> (discovery/read/execute and progressive disclosure); Deep Agents <code>interpreters</code> (PTC naming, <code>fs=True</code>, dynamic subagents, <code>mode="turn"</code>, approval/permission warnings). Product behavior remains governed by <code>docs/design/stepwise-editor.md</code> §14.</p>

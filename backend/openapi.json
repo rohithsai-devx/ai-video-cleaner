@@ -3134,7 +3134,8 @@
             "enum": [
               "render",
               "voice",
-              "preprocess"
+              "preprocess",
+              "agent"
             ],
             "title": "Kind",
             "type": "string"
@@ -5715,8 +5716,19 @@
         "type": "object"
       },
       "TurnRunning": {
-        "description": "A turn is queued or running for this video and the message was not a steer.",
+        "description": "A turn is queued or running for this video, and the message was not a steer or was sent to\nanother chat. `chat_id` is the chat that owns the running turn; only that chat can steer it.",
         "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
           "code": {
             "const": "turn_running",
             "default": "turn_running",
@@ -5735,7 +5747,8 @@
         "required": [
           "code",
           "message",
-          "turn_id"
+          "turn_id",
+          "chat_id"
         ],
         "title": "TurnRunning",
         "type": "object"
@@ -6205,6 +6218,19 @@
             ],
             "title": "Error"
           },
+          "failed_runs": {
+            "items": {
+              "enum": [
+                "preprocess",
+                "draft",
+                "render",
+                "voice"
+              ],
+              "type": "string"
+            },
+            "title": "Failed Runs",
+            "type": "array"
+          },
           "fps": {
             "anyOf": [
               {
@@ -6351,7 +6377,8 @@
           "settings",
           "capture_surface",
           "error",
-          "head_version_n"
+          "head_version_n",
+          "failed_runs"
         ],
         "title": "Video",
         "type": "object"
@@ -7359,16 +7386,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -7447,16 +7464,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -7481,7 +7488,7 @@
     },
     "/chats/{chat_id}/stream": {
       "get": {
-        "description": "Server-sent events: frames are `event: <type>`, `id: <seq>` (saved events only), `data: <ChatEvent>`.\nSaved events after Last-Event-ID are replayed first, then live ones follow.",
+        "description": "Server-sent events: `event: <type>`, `id: <seq>` for saved events, `data: <ChatEvent>`.",
         "operationId": "stream_events_chats__chat_id__stream_get",
         "parameters": [
           {
@@ -7586,16 +7593,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -7936,16 +7933,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -8387,16 +8374,6 @@
             },
             "description": "Validation Error"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -8452,16 +8429,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Not built yet"
           },
           "default": {
             "content": {
@@ -9063,6 +9030,65 @@
         "summary": "Create Render",
         "tags": [
           "renders"
+        ]
+      }
+    },
+    "/videos/{video_id}/retry": {
+      "post": {
+        "description": "Re-queue every run on this video whose latest attempt failed. 409 when nothing failed.",
+        "operationId": "retry_video_videos__video_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "video_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Video Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Video"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Video",
+        "tags": [
+          "videos"
         ]
       }
     },

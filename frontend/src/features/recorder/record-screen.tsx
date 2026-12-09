@@ -38,19 +38,26 @@ type UploadState =
 const LIMIT_LABEL = formatClock(MAX_RECORDING_MS);
 const LIMIT_MINUTES = Math.round(MAX_RECORDING_MS / 60_000);
 
-/** The pre-record choices a recording starts with (sent in POST /videos). */
+/** The choices a saved recording is prepared with (sent in POST /videos). */
 type RecordingSetup = { intent: string | null; settings: PreferencesInput };
 
 export type RecordScreenProps = {
-  /** The pre-record choices (intent, voice, cleanup, captions, style), shown before sharing starts. */
-  setupPanel?: ReactNode;
-  /** False until the choices have loaded; recording cannot start before then. */
-  setupReady?: boolean;
-  /** Called as recording starts; returns the setup to send with the upload. Must not block. */
-  onStart?: () => RecordingSetup | null;
+  /** Optional one-line brief, shown with the capture controls. */
+  intent?: ReactNode;
+  /** Voice, cleanup, captions, and style. Shown after the take is saved. */
+  agent?: ReactNode;
+  /** False while those settings are still loading. */
+  agentReady?: boolean;
+  /** Called when the saved take is prepared. Must not block the click. */
+  onPrepare?: () => RecordingSetup | null;
 };
 
-export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordScreenProps = {}) {
+export function RecordScreen({
+  intent,
+  agent,
+  agentReady = true,
+  onPrepare,
+}: RecordScreenProps = {}) {
   const router = useRouter();
   const [state, dispatch] = useReducer(recorderReducer, initialRecorderState);
   const [title, setTitle] = useState("Untitled recording");
@@ -74,6 +81,8 @@ export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordS
   const surfaceRef = useRef<string | null>(null);
   const sessionRef = useRef<UploadSession | null>(null);
   const setupRef = useRef<RecordingSetup | null>(null);
+  const waitForAgentRef = useRef(false);
+  waitForAgentRef.current = agent != null;
   const posterRef = useRef<Promise<Blob | null>>(Promise.resolve(null));
   // Advances the clock; the interval drives it while visible, recorder chunks while the tab is hidden (timers throttle).
   const clockRef = useRef<() => void>(() => {});
@@ -199,7 +208,7 @@ export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordS
         micRef.current?.close();
         micRef.current = null;
         dispatch({ type: "RECORDER_STOPPED" });
-        void runUpload();
+        if (!waitForAgentRef.current) void runUpload();
       })
       .catch((err: Error) => dispatch({ type: "FAIL", message: err.message }));
   }, [state.status, state.elapsedMs, runUpload]);
@@ -227,8 +236,12 @@ export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordS
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [state.status]);
 
+  function prepare() {
+    setupRef.current = onPrepare?.() ?? null;
+    void runUpload();
+  }
+
   async function start() {
-    setupRef.current = onStart?.() ?? null;
     dispatch({ type: "START" });
     stopStartedRef.current = false;
     posterRef.current = Promise.resolve(null);
@@ -301,25 +314,16 @@ export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordS
       </header>
 
       {state.status === "idle" || state.status === "choosing" ? (
-        <main className="mx-auto grid max-w-[1120px] items-start gap-8 px-4 py-12 sm:px-8 lg:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="flex flex-col gap-1.5 lg:col-span-2">
-            <h1 className="font-display text-4xl">Record your screen</h1>
-            <p className="text-[15px] leading-normal text-muted">
-              Talk through it as you go. Mistakes and pauses are fine: the agent drafts a cleaned
-              cut for you to review in the editor.
+        <main className="mx-auto flex max-w-[640px] flex-col gap-8 px-4 py-12 sm:px-8">
+          <div className="flex flex-col gap-1.5">
+            <h1 className="font-display text-4xl text-balance">Record your screen</h1>
+            <p className="text-[15px] leading-normal text-pretty text-muted">
+              Talk through it as you go. Voice, cuts, and captions come after this take is saved.
             </p>
           </div>
-          {setupPanel ? (
-            <section
-              aria-label="Recording settings"
-              className="min-w-0 rounded-3xl border border-line bg-surface p-6 sm:p-8"
-            >
-              {setupPanel}
-            </section>
-          ) : null}
           <section
             aria-label="Record"
-            className="flex min-w-0 flex-col gap-5 rounded-3xl border border-line bg-surface p-6 sm:p-8 lg:sticky lg:top-8"
+            className="flex min-w-0 flex-col gap-5 rounded-3xl border border-line bg-surface p-6 sm:p-8"
           >
             <Field
               label="Title"
@@ -327,6 +331,7 @@ export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordS
               maxLength={200}
               onChange={(e) => setTitle(e.target.value)}
             />
+            {intent}
             <div className="flex flex-col gap-2">
               <label htmlFor="mic" className="text-sm font-medium">
                 Microphone
@@ -361,7 +366,7 @@ export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordS
             </label>
             <Button
               onClick={start}
-              disabled={state.status === "choosing" || !setupReady}
+              disabled={state.status === "choosing"}
               className="h-12 gap-2.5"
             >
               <span className="size-2.5 rounded-full bg-record" aria-hidden />
@@ -437,7 +442,53 @@ export function RecordScreen({ setupPanel, setupReady = true, onStart }: RecordS
         </main>
       ) : null}
 
-      {afterStop ? (
+      {state.status === "stopping" ? (
+        <main className="mx-auto flex max-w-[640px] flex-col gap-4 px-4 py-16 sm:px-8">
+          <h1 aria-live="polite" className="font-display text-2xl">
+            Saving the recording…
+          </h1>
+        </main>
+      ) : null}
+
+      {state.status === "recorded" && upload.phase === "idle" && agent ? (
+        <main className="mx-auto flex max-w-[640px] flex-col gap-6 px-4 py-12 sm:px-8">
+          <div className="flex flex-col gap-1.5">
+            <h1 className="font-display text-4xl text-balance">Recording saved</h1>
+            <p className="text-[15px] leading-normal text-pretty text-muted">
+              Recorded {formatClock(state.elapsedMs)}. Choose how the draft should treat it.
+            </p>
+          </div>
+          <section
+            aria-label="Draft settings"
+            className="flex min-w-0 flex-col gap-6 rounded-3xl border border-line bg-surface p-6 sm:p-8"
+          >
+            {agent}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={prepare} disabled={!agentReady} className="h-12">
+                Prepare the draft
+              </Button>
+              <Button variant="ghost" onClick={() => setConfirmDiscard(true)}>
+                Discard
+              </Button>
+            </div>
+            <ConfirmDialog
+              open={confirmDiscard}
+              title="Discard this recording?"
+              description="It is saved in this tab only. Discarding it removes the take."
+              confirmLabel="Discard recording"
+              cancelLabel="Keep it"
+              danger
+              onCancel={() => setConfirmDiscard(false)}
+              onConfirm={() => {
+                setConfirmDiscard(false);
+                reset();
+              }}
+            />
+          </section>
+        </main>
+      ) : null}
+
+      {afterStop && upload.phase !== "idle" ? (
         <main className="mx-auto flex max-w-[560px] flex-col gap-4 px-4 py-16 sm:px-8">
           <section className="flex flex-col gap-4 rounded-3xl border border-line bg-surface p-6 sm:p-8">
             <h1 aria-live="polite" className="font-display text-2xl">

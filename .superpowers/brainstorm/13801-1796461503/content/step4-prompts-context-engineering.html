@@ -1,0 +1,98 @@
+<style>
+  .hero{padding:28px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(99,102,241,.15),rgba(56,189,248,.06));margin-bottom:24px}.hero h2{margin:0 0 8px;font-size:30px}.hero p{max-width:950px;margin:0;line-height:1.6}.badge{display:inline-block;padding:4px 9px;border-radius:999px;background:rgba(99,102,241,.16);color:#a5b4fc;font-size:12px;font-weight:700;letter-spacing:.04em;margin-bottom:12px}
+  .stack{display:grid;gap:8px}.layer{display:grid;grid-template-columns:160px 1fr 180px;gap:14px;align-items:center;padding:14px 16px;border:1px solid var(--border);border-radius:11px}.layer strong{font-size:14px}.layer p{margin:0;font-size:13px;line-height:1.5;opacity:.8}.scope{font-size:11px;text-align:right;text-transform:uppercase;letter-spacing:.05em;opacity:.6}.layer.base{border-left:3px solid #818cf8}.layer.skill{border-left:3px solid #a78bfa}.layer.turn{border-left:3px solid #38bdf8}.layer.observation{border-left:3px solid #34d399}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}.card{padding:17px;border:1px solid var(--border);border-radius:12px}.card h3{margin:0 0 8px;font-size:16px}.card p,.card li{font-size:13px;line-height:1.55}.card ul{padding-left:19px}.note{padding:14px 16px;border-left:3px solid #818cf8;background:rgba(99,102,241,.07);line-height:1.55;margin:12px 0}.warning{padding:14px 16px;border-left:3px solid #f59e0b;background:rgba(245,158,8,.07);line-height:1.55}.ok{border-left-color:#34d399;background:rgba(52,211,153,.06)}
+  pre{padding:16px;border-radius:12px;overflow:auto;font-size:12px;line-height:1.55;border:1px solid var(--border)}code{overflow-wrap:anywhere}.flow{display:flex;align-items:stretch;gap:7px;overflow-x:auto;padding:8px 0}.node{min-width:145px;flex:1;padding:14px;border:1px solid var(--border);border-radius:12px}.node strong{display:block;margin-bottom:5px;font-size:14px}.node small{display:block;opacity:.76;line-height:1.45}.node.model{border-color:#818cf8;background:rgba(99,102,241,.07)}.node.data{border-color:#38bdf8}.node.vision{border-color:#a78bfa}.arrow{align-self:center;font-size:20px;opacity:.5}.small{font-size:12px;opacity:.72}.tag{display:inline-block;padding:3px 7px;border-radius:6px;background:rgba(56,189,248,.1);font-size:11px;margin:2px}.two-col{columns:2;column-gap:30px}.two-col li{break-inside:avoid}@media(max-width:900px){.grid{grid-template-columns:1fr}.layer{grid-template-columns:1fr;gap:4px}.scope{text-align:left}.hero h2{font-size:24px}.two-col{columns:1}}
+</style>
+
+<div class="hero">
+  <span class="badge">STEP 4 · PROMPT + CONTEXT ENGINEERING</span>
+  <h2>Small stable prompt.<br>Large evidence stays outside until needed.</h2>
+  <p>The model receives Stepwise’s role and editing principles, tool contracts, skill metadata, rebuilt conversation history and the current request. Tenant identifiers stay in runtime context. The full video index, images, notes and draft stay in scoped storage until the model, QuickJS or vision reads them.</p>
+</div>
+
+<div class="section">
+  <h2>1 · The actual prompt stack</h2>
+  <div class="stack">
+    <div class="layer base"><strong>Custom system prompt</strong><p>Stepwise editor role; EditDoc/op concepts; decide from context; checks are advice; short replies that say what changed.</p><span class="scope">Every turn</span></div>
+    <div class="layer base"><strong>Tool contracts</strong><p>Typed schemas and short one-pitfall descriptions for get_draft, apply_ops, look, map_time, find_speech, voice, jobs and focus.</p><span class="scope">Every model call</span></div>
+    <div class="layer base"><strong>Deep Agents guidance</strong><p>Read-only filesystem usage, QuickJS/eval usage and vision-subagent usage supplied by the configured middleware.</p><span class="scope">Assembled by SDK</span></div>
+    <div class="layer skill"><strong>Skill catalog</strong><p>Only name + description for first-draft, voice-fit, captions and zoom-and-cursor.</p><span class="scope">At startup</span></div>
+    <div class="layer skill"><strong>Activated skill body</strong><p>Full SKILL.md enters only after the model selects it through read_file. Supporting references remain on demand.</p><span class="scope">When relevant</span></div>
+    <div class="layer turn"><strong>Rebuilt messages</strong><p>Saved user, assistant, tool_use/tool_result summaries and draft_change events, followed by the current generated or human user message.</p><span class="scope">Per turn</span></div>
+    <div class="layer observation"><strong>Working observations</strong><p>Compact tool results, filtered QuickJS output, source/output spans and vision answers. These drive the model’s next action.</p><span class="scope">During loop</span></div>
+  </div>
+  <p class="small">Deep Agents assembles the custom prompt with its harness, filesystem, skills and subagent prompts. We do not paste the whole design document, all skill bodies, or the full ContextIndex into the system prompt.</p>
+</div>
+
+<div class="section">
+  <h2>2 · What is prompt content versus runtime context?</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Runtime context — control plane</h3>
+      <pre><code>class AgentContext(TypedDict):
+    workspace_id: str
+    video_id: str
+    chat_id: str
+    turn_id: str
+    intent: str | None
+    cleanup: CleanupSettings
+    base_rev: int</code></pre>
+      <p>Passed at invocation through <code>context=...</code>. Tools and middleware use it to scope DB/GCS access, revisions, events and limits.</p>
+      <div class="note"><strong>LangChain MCP clarification:</strong> runtime context is not automatically included in the model prompt. Intent and cleanup therefore also appear in turn 0’s generated user instruction. IDs remain implementation context unless a tool result needs one.</div>
+    </div>
+    <div class="card">
+      <h3>User/message context — model plane</h3>
+      <p><strong>Turn 0:</strong></p>
+      <pre><code>Make the first draft of this recording.
+
+Intent: {video.intent}
+Cleanup preferences:
+  pauses: {enabled}
+  filler: {enabled}
+  retakes: {enabled}
+  slow_parts: {enabled}</code></pre>
+      <p><strong>Chat:</strong> the user’s text plus resolved mentions and current view. The server maps output playhead to source time and clip, then adds that information as text so “this” and “here” resolve without a question.</p>
+      <p>Disabled cleanup categories mean the agent leaves them alone. Chat overrides this video’s draft, never saved preferences.</p>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>3 · The recording context is evidence, not a giant prompt</h2>
+  <div class="flow">
+    <div class="node data"><strong>Immutable index</strong><small><code>/context/index.json</code>: video, per-second timeline, words, utterances, scenes, clicks and frame ids.</small></div>
+    <div class="arrow">→</div>
+    <div class="node model"><strong>QuickJS working set</strong><small><code>fs.readFile</code> loads JSON inside the interpreter. JavaScript filters by range, speech, scene, click or frame.</small></div>
+    <div class="arrow">→</div>
+    <div class="node model"><strong>Compact observation</strong><small>Only selected rows/matches/tool outcomes return to the model, with source and output spans.</small></div>
+    <div class="arrow">→</div>
+    <div class="node vision"><strong>Vision only when needed</strong><small>Frames and filmstrips stay in the vision subagent’s context; its short answer returns to the main agent.</small></div>
+  </div>
+  <div class="grid">
+    <div class="card"><h3>Available on demand</h3><ul class="two-col"><li>source second + timestamp</li><li>frame id + image path</li><li>visual change score</li><li>scene id + VLM description</li><li>spoken words + timings</li><li>utterance id + text</li><li>click time + coordinates</li><li>cached vision notes</li><li>current EditDoc + rev</li><li>PlaybackPlan time mapping</li></ul></div>
+    <div class="card"><h3> deliberately not prompt stuffing</h3><p>No raw audio blob, whole video, every frame, entire chat database, all notes, all skills or complete design document is placed in the initial model call.</p><p>The model asks for evidence through tools/eval. QuickJS and vision keep bulky intermediate data out of the main conversation.</p></div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>4 · History, compression, and isolation</h2>
+  <div class="grid">
+    <div class="card"><h3>Across turns</h3><p>No persistent LangGraph checkpoint and no <code>/memories/</code> in v1. Each turn reconstructs messages from the RLS-scoped append-only chat events. Interpreter state resets after the turn; the index is re-read. Preferences already cover user settings.</p></div>
+    <div class="card"><h3>Within a turn</h3><p>An in-memory saver holds graph state. Multiple eval calls share QuickJS variables with <code>mode="turn"</code>. Deep Agents supplies automatic context compression and summarization for long work; vision isolates image-heavy analysis.</p></div>
+  </div>
+  <div class="warning" style="margin-top:14px"><strong>Integration issue the spike must resolve:</strong> current Deep Agents documentation says large-result offloading and summarization can preserve content through filesystem writes. A completely read-only backend conflicts with that behavior. Recommended builder solution: a composite backend with physically read-only <code>/context</code>, <code>/edit</code> and <code>/skills</code>, plus an ephemeral per-turn <code>/scratch</code> writable only by the harness. It is not long-term memory and cannot modify the draft. If the pinned SDK cannot support this safely, replace/disable the affected compression path rather than weakening context permissions.</div>
+</div>
+
+<div class="section">
+  <h2>5 · Prompt files and ownership</h2>
+  <div class="grid">
+    <div class="card"><h3><code>agent/prompts/system.md</code></h3><p>Stable role and principles only. The final wording is a builder choice, but its content is constrained by §14: Stepwise editor, doc/op model, autonomous next-step decisions, advisory checks and concise change summaries.</p></div>
+    <div class="card"><h3><code>agent/context.py</code> + history builder</h3><p>Runtime TypedDict, chat-event-to-message reconstruction, generated turn-0 instruction, mention/view resolution and compact tool history.</p></div>
+    <div class="card"><h3><code>agent/backend.py</code></h3><p>Scoped virtual files for context/draft/skills and any proven-safe ephemeral scratch route. GCS objects and tenant identity remain behind existing infrastructure.</p></div>
+    <div class="card"><h3><code>agent/skills/</code> + tool descriptions</h3><p>Progressive technique guidance and one pitfall per tool. Mechanical validation remains in Python/Pydantic; prompts never substitute for it.</p></div>
+  </div>
+  <div class="note ok"><strong>Result:</strong> the model sees a small stable instruction set plus the current request, then pulls exactly the video/frame/audio-text/draft evidence it needs. Its next action comes from those observations—not from a hidden stage prompt or a fixed workflow.</div>
+</div>
+
+<p class="small">Sources: <code>docs/design/stepwise-editor.md</code> §8, §10–§14; configured LangChain MCP documentation for Deep Agents context engineering, skills, interpreters and <code>create_deep_agent</code>. Runtime context’s non-automatic prompt inclusion and compression filesystem behavior come from the current MCP documentation and must be covered by the Step 4 spike.</p>

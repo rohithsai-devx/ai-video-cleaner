@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     modal_proxy_token_id: str = ""
     modal_proxy_token_secret: SecretStr = SecretStr("")
     gemma_model: str = "gemma-4"
+    # What one million chat tokens costs, and the most one editor turn may spend.
+    agent_usd_per_million_tokens: float = 5.0
+    agent_turn_max_cost_usd: float = 2.0
 
     # Line-anchored AI narration: each line starts on the moment it describes. False runs today's
     # path exactly: no named moments, no lines, one clip per block. Off by default: on the phase B

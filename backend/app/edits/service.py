@@ -376,6 +376,43 @@ async def save_version(
     return VersionCreated(id=str(version["id"]), n=n)
 
 
+async def save_agent_version(conn: Conn, video_id: UUID, name: str = "AI draft") -> int | None:
+    """Save a dirty agent draft as the next version. Unchanged drafts stay on their current version."""
+    row = await _draft(conn, video_id, write=True)
+    if not row["dirty"]:
+        return None
+    cur = await conn.execute(
+        "select coalesce(max(n), 0) + 1 as n from edit_versions where video_id = %s",
+        (video_id,),
+    )
+    number = await cur.fetchone()
+    assert number is not None
+    n = number["n"]
+    doc = EditDoc.model_validate(row["doc"])
+    cur = await conn.execute(
+        """insert into edit_versions
+             (workspace_id, video_id, parent_id, n, name, author, doc, doc_sha)
+           values (%s, %s, %s, %s, %s, 'agent', %s, %s) returning id""",
+        (
+            row["workspace_id"],
+            video_id,
+            row["base_version_id"],
+            n,
+            name,
+            _doc_json(doc),
+            _digest(doc),
+        ),
+    )
+    version = await cur.fetchone()
+    assert version is not None
+    cur = await conn.execute(
+        "update edit_drafts set base_version_id = %s, dirty = false where video_id = %s and rev = %s",
+        (version["id"], video_id, row["rev"]),
+    )
+    assert cur.rowcount == 1
+    return n
+
+
 def _version_info(row: DictRow) -> dict[str, object]:
     return {
         "id": str(row["id"]),

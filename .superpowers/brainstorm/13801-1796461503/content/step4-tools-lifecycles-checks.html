@@ -1,0 +1,262 @@
+<style>
+  .hero { padding:28px; border:1px solid var(--border); border-radius:18px; background:linear-gradient(135deg,rgba(99,102,241,.13),rgba(16,185,129,.06)); margin-bottom:24px; }
+  .hero h2 { margin:0 0 8px; font-size:30px; }
+  .hero p { max-width:940px; margin:0; line-height:1.6; }
+  .badge { display:inline-block; padding:4px 9px; border-radius:999px; background:rgba(99,102,241,.15); color:#a5b4fc; font-size:12px; font-weight:700; letter-spacing:.04em; margin-bottom:12px; }
+  .note { padding:14px 16px; border-left:3px solid #818cf8; background:rgba(99,102,241,.07); line-height:1.55; margin:12px 0; }
+  .warning { padding:14px 16px; border-left:3px solid #f59e0b; background:rgba(245,158,8,.07); line-height:1.55; }
+  .flow { display:flex; align-items:stretch; gap:7px; overflow-x:auto; padding:8px 0; }
+  .node { min-width:142px; flex:1; padding:13px; border:1px solid var(--border); border-radius:12px; background:var(--card-bg); }
+  .node strong { display:block; margin-bottom:5px; font-size:14px; }
+  .node small { display:block; opacity:.76; line-height:1.45; }
+  .node.agent { border-color:#818cf8; background:rgba(99,102,241,.07); }
+  .node.write { border-color:#34d399; }
+  .node.request { border-color:#38bdf8; }
+  .arrow { align-self:center; font-size:20px; opacity:.5; }
+  .lifecycle { display:grid; grid-template-columns:1fr; gap:16px; }
+  .lane { padding:18px; border:1px solid var(--border); border-radius:14px; }
+  .lane h3 { margin:0 0 4px; }
+  .lane-sub { margin:0 0 12px; opacity:.7; font-size:13px; }
+  .loop { margin:12px 0 0; padding:16px; border:1px dashed #818cf8; border-radius:14px; background:rgba(99,102,241,.045); }
+  .loop-track { display:flex; gap:7px; align-items:center; justify-content:center; flex-wrap:wrap; }
+  .loop-step { padding:8px 11px; border-radius:9px; background:rgba(99,102,241,.13); font-weight:650; font-size:13px; }
+  .loop-caption { text-align:center; margin:10px 0 0; font-size:12px; opacity:.75; }
+  .tools { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .tool { padding:15px; border:1px solid var(--border); border-radius:12px; }
+  .tool h3 { margin:0 0 8px; font-size:15px; }
+  .mapping { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  .from,.to { padding:4px 7px; border-radius:6px; font-size:12px; }
+  .from { background:rgba(148,163,184,.12); opacity:.75; }
+  .to { background:rgba(52,211,153,.12); color:#34d399; font-weight:700; }
+  .tool p { margin:5px 0; font-size:12px; line-height:1.5; opacity:.8; }
+  .pitfall { padding-top:7px; border-top:1px solid var(--border); }
+  .pitfall strong { color:#fbbf24; }
+  .checks { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .check-group { padding:17px; border:1px solid var(--border); border-radius:12px; }
+  .check-group h3 { margin:0 0 8px; font-size:16px; }
+  .check-group ul { margin:8px 0 0; padding-left:20px; }
+  .check-group li { margin:7px 0; line-height:1.45; font-size:13px; }
+  .advisory { border-color:rgba(52,211,153,.5); }
+  .mechanical { border-color:rgba(56,189,248,.45); }
+  .limits { border-color:rgba(251,191,36,.45); }
+  .rule { display:grid; grid-template-columns:145px 1fr; gap:10px; padding:8px 0; border-top:1px solid var(--border); font-size:13px; line-height:1.45; }
+  .rule:first-of-type { border-top:0; }
+  .rule code { font-size:12px; }
+  .rule span { opacity:.78; }
+  .split { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .mini { padding:15px; border:1px solid var(--border); border-radius:12px; }
+  .mini h3 { margin:0 0 8px; font-size:15px; }
+  .mini p,.mini li { font-size:13px; line-height:1.5; }
+  .skipped { opacity:.78; }
+  .src { font-size:12px; opacity:.72; margin-top:10px; }
+  code { overflow-wrap:anywhere; }
+  @media(max-width:900px){.tools,.checks,.split{grid-template-columns:1fr}.hero h2{font-size:24px}.rule{grid-template-columns:1fr;gap:2px}}
+</style>
+
+<div class="hero">
+  <span class="badge">STEP 4 · FINAL DESIGN VIEW</span>
+  <h2>Tools, request lifecycles, and checks</h2>
+  <p>What Stepwise takes from Cardboard’s MCP structure, how turn 0 and chat requests actually move through the system, and exactly which checks are mechanical, advisory, or absent.</p>
+</div>
+
+<div class="note"><strong>Source rule:</strong> the final contract is <code>docs/design/stepwise-editor.md</code> §7–§14. <code>docs/research/cardboard-mcp-tools*.md</code> explains the inspiration and observed failures, but its early proposals are not automatically agreed behavior.</div>
+
+<div class="section">
+  <h2>1 · Cardboard-inspired tool surface</h2>
+  <p class="subtitle">The pattern is read → optionally dry-run → write → inspect. The agent decides when to use it; code does not force the sequence.</p>
+  <div class="tools">
+    <div class="tool">
+      <div class="mapping"><code class="from">print_timeline</code><span>→</span><code class="to">get_draft()</code></div>
+      <p>Returns <code>{ rev, doc, issues }</code>, including line audio state and durations. Typed EditDoc JSON replaces Cardboard’s TSX text projection; QuickJS filters the document, so no paging interface is needed.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> ids and rev can become stale after any write; read again.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">check_timeline + apply_timeline</code><span>→</span><code class="to">apply_ops(base_rev, ops, dry_run=false)</code></div>
+      <p>Typed, atomic ops instead of exact-text edits. Real writes return rev, doc, playback, changed ids, created-id mappings and introduced/existing issues. Dry runs write nothing and use explicit <code>new:N</code> placeholders.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> use <code>temp_id</code> and the returned <code>created</code> map; never reuse dry-run ids.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">verify_timeline</code><span>→</span><code class="to">check_draft()</code></div>
+      <p>One Issue shape everywhere. Unlike Cardboard’s suggestions, each optional <code>fix</code> is a batch in Stepwise’s own op vocabulary, ready to pass to <code>apply_ops</code>.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> react to issues introduced by your write; existing issues may be intentional.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">look</code><span>→</span><code class="to">look(out_t[] | range, every?, sheet?)</code></div>
+      <p>Up to 12 composited output frames or one labelled contact sheet. Rendered server-side from PlaybackPlan with shared export effect math—no running desktop client required.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> pass output seconds, not source seconds; use <code>map_time</code>.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">generate_voice + list_voices</code><span>→</span><code class="to">speak_test() + list_voices()</code></div>
+      <p><code>speak_test(text, voice_id)</code> measures the real duration and uses content-addressed caching. Changed narration lines use the existing pending → ready voice-clip path. The final tool does not include Cardboard’s target-duration or speed parameters.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> new wording is a paid synthesis; test final wording, not every draft. <code>wps</code> is only an estimate.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">search_transcript + timeline:true</code><span>→</span><code class="to">find_speech() + map_time()</code></div>
+      <p>Search recording words and return source and output spans together. A cut source range maps to <code>out_t: null</code>. These may begin as QuickJS helpers over the context index, with the same contract.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> speech matches recording words, not generated narration lines; cut time has no output time.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">app_context + seek</code><span>→</span><code class="to">message.view + focus()</code></div>
+      <p>User context arrives with the message: output playhead, selection/range and panel. The server maps the playhead to source time and clip. After an edit, <code>focus(out_t | id, label)</code> emits a saved <code>ui_focus</code> event.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> point at the result once per edit; the client does not move while the user is playing.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">job_status + cancel_job</code><span>→</span><code class="to">same names, durable jobs</code></div>
+      <p>Slow tools hand off after 20 seconds. Status polling may wait up to 20 seconds for a change. Jobs survive restart, reads are idempotent, and unsupported cancellation returns typed <code>not_cancellable</code>.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> poll the existing job id; do not restart the work.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">filmstrip + grab_frame</code><span>→</span><code class="to">vision-only frame tools</code></div>
+      <p>The vision subagent reads context frames, uses <code>sample_frames(src, fps ≤ 4)</code> for denser ranges, and <code>filmstrip(src, count | every)</code> for at most 16 timestamped tiles. Answers are cached by source range in notes.</p>
+      <p class="pitfall"><strong>Pitfall:</strong> ask one concrete question about one source range; narrow the range rather than overdensity the strip.</p>
+    </div>
+    <div class="tool">
+      <div class="mapping"><code class="from">docs(topic) + tool guidance</code><span>→</span><code class="to">Deep Agents skills</code></div>
+      <p>No duplicate docs tool. Four progressively disclosed Markdown skills: <code>first-draft</code>, <code>voice-fit</code>, <code>captions</code>, and <code>zoom-and-cursor</code>. Every tool description carries its main pitfall and a human-readable activity label.</p>
+      <p class="pitfall"><strong>Main agent access:</strong> <code>task("vision", question)</code>, or the agreed plain <code>describe_range</code> fallback if Gemma tool calling fails its spike.</p>
+    </div>
+  </div>
+
+  <div class="split" style="margin-top:14px">
+    <div class="mini">
+      <h3>Also available, but not Cardboard tools</h3>
+      <p>Read-only filesystem tools for <code>/context/</code> and <code>/edit/doc.json</code>, plus QuickJS <code>eval</code> with PTC for <code>apply_ops</code>, <code>get_draft</code>, <code>speak_test</code>, <code>check_draft</code>, <code>look</code>, <code>map_time</code>, <code>find_speech</code> and the context <code>fs</code> bridge.</p>
+    </div>
+    <div class="mini skipped">
+      <h3>Explicitly not agent tools in v1</h3>
+      <p>Export/share (user actions), general playback control, <code>ask_user</code>, TSX editing, media import, stock/music/SFX, generated footage, voice cloning/search, audio cleanup, <code>preview</code>, and a separate undo tool. Existing user undo/redo endpoints remain.</p>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>2 · Request lifecycle: first draft (turn 0)</h2>
+  <div class="lane">
+    <h3>Upload → context → agent draft → v1</h3>
+    <p class="lane-sub">Turn 0 is not a different agent or pipeline. It is the first <code>kind="draft"</code> turn of the same loop.</p>
+    <div class="flow">
+      <div class="node request"><strong>1 · Record + upload</strong><small>Video stores intent, preference snapshot and capture surface. Uploaded endpoint enqueues preprocess.</small></div>
+      <div class="arrow">→</div>
+      <div class="node"><strong>2 · Preprocess</strong><small>Plain code builds mezzanine, words, utterances, frames, scenes, clicks and immutable ContextIndex.</small></div>
+      <div class="arrow">→</div>
+      <div class="node request"><strong>3 · Queue draft turn</strong><small>Video becomes drafting. Create chat + turn and agent outbox row transactionally; one active turn per video.</small></div>
+      <div class="arrow">→</div>
+      <div class="node agent"><strong>4 · Prepare agent</strong><small>Load index, draft state, intent and cleanup flags. Seed voice/captions/style from the snapshot.</small></div>
+    </div>
+    <div class="loop">
+      <div class="label">5 · GENERATED USER MESSAGE: “MAKE THE FIRST DRAFT OF THIS RECORDING” + INTENT + CLEANUP FLAGS</div>
+      <div class="loop-track">
+        <span class="loop-step">Read index</span><span>→</span>
+        <span class="loop-step">Plan cuts + lines</span><span>→</span>
+        <span class="loop-step">Inspect / fit / edit</span><span>→</span>
+        <span class="loop-step">Observe + choose next</span><span>↺</span>
+      </div>
+      <p class="loop-caption">The first-draft skill guides pacing and tool usage. After zooms, blurs and titles, it calls <code>look(range, sheet=true)</code> once. Checks remain advice.</p>
+    </div>
+    <div class="flow">
+      <div class="node write"><strong>6 · Persist as it works</strong><small>Each real apply_ops batch creates one CAS revision and undo step; voice work and chat/draft events follow the existing contracts.</small></div>
+      <div class="arrow">→</div>
+      <div class="node write"><strong>7 · Complete turn 0</strong><small>Save immutable v1 as author agent, name “AI draft”, then mark video ready.</small></div>
+      <div class="arrow">→</div>
+      <div class="node"><strong>8 · Editor opens</strong><small>Draft-first UI reads the real draft and PlaybackPlan; chat events form the readable agent trace.</small></div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>3 · Request lifecycle: chat message</h2>
+  <div class="lane">
+    <h3>Message → queued turn → agent edit → streamed result</h3>
+    <p class="lane-sub">Chat always edits the current draft, never a saved version. Chat completion does not automatically create a version.</p>
+    <div class="flow">
+      <div class="node request"><strong>1 · POST message</strong><small><code>text + mentions + view + steer</code>. View supplies playhead, selection and panel.</small></div>
+      <div class="arrow">→</div>
+      <div class="node request"><strong>2 · Accept or steer</strong><small>No active turn: save user event, create turn + outbox, return 202. Active + steer=false: 409 turn_running.</small></div>
+      <div class="arrow">→</div>
+      <div class="node agent"><strong>3 · Rebuild context</strong><small>Load current draft and history from user/assistant/tool/draft_change events. Map view playhead to source time and clip.</small></div>
+      <div class="arrow">→</div>
+      <div class="node agent"><strong>4 · Same Deep Agent</strong><small>System prompt, tools, skills and per-turn QuickJS are shared with turn 0; only the user request and runtime context differ.</small></div>
+    </div>
+    <div class="loop">
+      <div class="loop-track">
+        <span class="loop-step">Model decides</span><span>→</span>
+        <span class="loop-step">Tool / PTC</span><span>→</span>
+        <span class="loop-step">Result observed</span><span>→</span>
+        <span class="loop-step">Next best action</span><span>↺</span>
+      </div>
+      <p class="loop-caption">Before every model or tool call, the runtime checks stop and consumes steering. Applied edits are kept even when the turn is stopped.</p>
+    </div>
+    <div class="flow">
+      <div class="node write"><strong>5 · Emit changes</strong><small>Saved tool_use/tool_result, draft_change, ui_focus and assistant events; live phase/text_delta events over SSE.</small></div>
+      <div class="arrow">→</div>
+      <div class="node"><strong>6 · Client follows safely</strong><small>Editor refreshes the draft. Focus moves playhead/selection only when the user is not playing; “Show me” remains available.</small></div>
+      <div class="arrow">→</div>
+      <div class="node write"><strong>7 · Finish</strong><small>Short assistant summary plus result: complete/stopped/failed, duration, cost and tokens. No automatic version save.</small></div>
+    </div>
+    <div class="split" style="margin-top:12px">
+      <div class="mini"><h3>Steer while running</h3><p><code>steer=true</code> saves the user event against the running turn and injects it before the next model call. It does not start a competing turn.</p></div>
+      <div class="mini"><h3>Reconnect</h3><p><code>GET events?after=seq</code> reads saved history. SSE with <code>Last-Event-ID</code> replays saved events first, then follows live ones. Live-only phases and token deltas have no sequence id.</p></div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>4 · Agreed checks</h2>
+  <div class="checks">
+    <div class="check-group mechanical">
+      <h3>A · Mechanical validation — rejected</h3>
+      <p class="subtitle">These are global correctness rules, not agent taste.</p>
+      <ul>
+        <li>Closed Pydantic models: <code>extra="forbid"</code>, closed enums and documented numeric/string/count bounds.</li>
+        <li>Each batch contains 1–200 ops; the whole batch validates and applies atomically or returns <code>422 invalid_op</code> with its index and field message.</li>
+        <li>Source spans stay inside the recording; source clips do not overlap; zooms do not overlap; referenced ids exist.</li>
+        <li>Server assigns real ids. Same-batch <code>temp_id</code> references resolve through <code>created</code>; dry-run <code>new:N</code> ids are never persisted.</li>
+      </ul>
+    </div>
+    <div class="check-group mechanical">
+      <h3>B · Concurrency checks — refused safely</h3>
+      <ul>
+        <li>User PATCH is strict CAS on <code>base_rev</code>; stale writes return the current draft and conflicts.</li>
+        <li>Agent writes may rebase only when every touched resource is unchanged. Same-item/resource conflicts return <code>stale_rev</code>; the agent re-reads and decides.</li>
+        <li>No <code>prefer=file/editor</code> auto-resolution. Clip order and each document-level setting are shared resources.</li>
+        <li>One queued/running turn per video. Stop is checked before every model and tool call.</li>
+      </ul>
+    </div>
+    <div class="check-group advisory">
+      <h3>C · <code>check_draft</code> issues — advisory only</h3>
+      <p class="subtitle">Computed from the whole doc and PlaybackPlan. Even severity <code>error</code> does not force a redo or block completion.</p>
+      <div class="rule"><code>line_overrun</code><span>Narration runs beyond its clip, so the last frame holds; report the hold and a safe fix when known.</span></div>
+      <div class="rule"><code>line_past_clip</code><span>A narration line starts after its clip ends.</span></div>
+      <div class="rule"><code>audio_pending</code><span>Required narration audio is not ready.</span></div>
+      <div class="rule"><code>audio_failed</code><span>Required narration synthesis failed.</span></div>
+      <div class="rule"><code>zoom_unused</code><span>The zoom’s source range occurs in no kept clip.</span></div>
+      <div class="rule"><code>blur_unused</code><span>The blur’s source range occurs in no kept clip.</span></div>
+      <div class="rule"><code>clip_short</code><span>A clip is shorter than 0.3 output seconds.</span></div>
+      <p style="font-size:13px;margin-top:12px">Write results split issues into <strong>introduced</strong> versus <strong>existing</strong>. An Issue may include source/output spans, ids, a human message and a machine-applicable <code>fix</code> in Stepwise ops.</p>
+    </div>
+    <div class="check-group limits">
+      <h3>D · Execution limits + visual verification</h3>
+      <ul>
+        <li>At most 60 tool calls per turn, configured cost ceiling, and 10-minute wall clock.</li>
+        <li>Hitting a limit ends with <code>result.status="complete"</code> and an assistant note that it stopped early—not an automatic retry loop.</li>
+        <li>Stop produces <code>result.status="stopped"</code>; already-applied ops remain individual undo steps.</li>
+        <li>The first-draft skill asks for one <code>look(range, sheet=true)</code> after placing zooms, blurs and titles. This is agent guidance, not a code-enforced quality gate.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="warning" style="margin-top:14px"><strong>Not agreed as v1 agent checks:</strong> accept thresholds, redo budgets, quality scores, hard stage gates, “cut mid word”, caption/zoom collision, title readability, or other Cardboard-inspired lint proposals. The final §9 list above is the agreed check surface.</div>
+</div>
+
+<div class="section">
+  <h2>What changes in code</h2>
+  <div class="flow">
+    <div class="node"><strong>Reuse preprocessing</strong><small><code>pipeline/context.py</code> already builds the timestamp/frame/speech map.</small></div>
+    <div class="arrow">→</div>
+    <div class="node agent"><strong>Add agent runtime + tool factory</strong><small>Implement the final §14 contracts, not the research document’s superseded proposals.</small></div>
+    <div class="arrow">→</div>
+    <div class="node request"><strong>Make chat routes real</strong><small>Persist chats/turns/events, outbox delivery, steer/stop and SSE resume.</small></div>
+    <div class="arrow">→</div>
+    <div class="node write"><strong>Replace only the stub</strong><small>Turn 0 calls the same agent, then creates v1. Existing ops, playback, render and frontend remain the shared foundation.</small></div>
+  </div>
+  <p class="src">Sources: <code>docs/design/stepwise-editor.md</code> §7–§14, §17; <code>docs/research/cardboard-mcp-tools.md</code>; <code>docs/research/cardboard-mcp-tools-deep.md</code> §§2–5, 9, 12. Cardboard is a structure reference only; no code, CSS, assets, or proprietary descriptions are copied.</p>
+</div>

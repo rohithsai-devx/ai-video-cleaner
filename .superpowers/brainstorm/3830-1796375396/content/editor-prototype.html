@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stepwise Editor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{
+  --page:#0b0c0f; --chrome:#111317; --panel:#14161b; --raised:#1a1d23; --hover:#21252d; --line:#252a33; --line2:#313744;
+  --text:#e6e8ec; --muted:#8b919c; --dim:#5d636e; --accent:#8b7cff; --accent2:#b3a8ff; --ok:#5fd39a; --warn:#f0b35a;
+  --video:#3b4f78; --video-hi:#5875b3; --voice:#5a3f7a; --voice-hi:#8a62bb; --cap:#2f5a55; --cap-hi:#4a9088;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--page);color:var(--text);font:13px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+.app{display:flex;flex-direction:column;height:100vh}
+
+/* top bar */
+.top{height:48px;display:flex;align-items:center;gap:10px;padding:0 12px;background:var(--chrome);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:-.2px}
+.logo i{color:var(--accent);font-size:18px}
+.crumb{color:var(--dim)}
+.title-in{background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 6px;font-weight:500;width:200px}
+.title-in:hover{border-color:var(--line2)} .title-in:focus{outline:none;border-color:var(--accent);background:var(--panel)}
+.vbtn{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);font-size:12.5px}
+.vbtn:hover{background:var(--hover)}
+.vbtn .tag{font-family:'JetBrains Mono';font-size:11px;color:var(--accent2);background:#8b7cff1f;padding:1px 6px;border-radius:4px}
+.dirty{display:none;align-items:center;gap:6px;color:var(--warn);font-size:12px}
+.dirty.on{display:flex}
+.dirty::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn)}
+.sp{flex:1}
+.btn{height:30px;padding:0 12px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;font-weight:500;font-size:12.5px;border:1px solid var(--line2);background:var(--panel)}
+.btn:hover{background:var(--hover)}
+.btn.primary{background:var(--text);color:#0b0c0f;border-color:var(--text)}
+.btn.primary:hover{background:#fff}
+.btn:disabled{opacity:.4;cursor:default}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted)}
+.icon-btn:hover{background:var(--hover);color:var(--text)}
+
+/* versions dropdown */
+.vwrap{position:relative}
+.vmenu{position:absolute;top:38px;left:0;width:340px;background:var(--raised);border:1px solid var(--line2);border-radius:12px;box-shadow:0 18px 50px #000a;padding:6px;z-index:50;display:none;transform-origin:top left;animation:pop .14s ease-out}
+.vmenu.on{display:block}
+@keyframes pop{from{opacity:0;transform:scale(.97) translateY(-4px)}to{opacity:1;transform:none}}
+.vhead{display:flex;justify-content:space-between;align-items:center;padding:6px 8px 8px;color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.vrow{display:flex;gap:10px;padding:8px;border-radius:8px;cursor:pointer;position:relative}
+.vrow:hover{background:var(--hover)}
+.vrow.viewing{background:#8b7cff14}
+.vgraph{width:14px;display:flex;flex-direction:column;align-items:center;position:relative}
+.vdot{width:10px;height:10px;border-radius:50%;border:2px solid var(--muted);background:var(--raised);margin-top:4px;z-index:1}
+.vrow.head .vdot{border-color:var(--ok);background:var(--ok);box-shadow:0 0 0 4px #5fd39a26}
+.vline{position:absolute;top:14px;bottom:-12px;width:2px;background:var(--line2)}
+.vrow:last-child .vline{display:none}
+.vrow.branch{padding-left:30px}
+.vrow.branch::before{content:"";position:absolute;left:14px;top:-4px;width:14px;height:14px;border-left:2px solid var(--line2);border-bottom:2px solid var(--line2);border-bottom-left-radius:8px}
+.vname{font-weight:500;display:flex;gap:6px;align-items:center}
+.vname .tag{font-family:'JetBrains Mono';font-size:10.5px;color:var(--muted)}
+.vmeta{color:var(--dim);font-size:11.5px}
+.headbadge{font-size:10px;color:var(--ok);border:1px solid #5fd39a55;border-radius:4px;padding:0 5px}
+
+/* body */
+.body{flex:1;display:flex;min-height:0}
+.rail{width:56px;background:var(--chrome);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding-top:8px;gap:2px}
+.rail button{width:44px;height:48px;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--muted);font-size:10px}
+.rail button i{font-size:19px}
+.rail button:hover{background:var(--hover);color:var(--text)}
+.rail button.on{color:var(--text);background:var(--raised)}
+.left{width:280px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;transition:width .2s}
+.left.closed{width:0;overflow:hidden;border:0}
+.phead{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-weight:600;border-bottom:1px solid var(--line)}
+.pbody{flex:1;overflow:auto;padding:12px}
+.lbl{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:10px 0 8px}
+.media{display:flex;gap:10px;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--raised);margin-bottom:8px;align-items:center}
+.thumb{width:64px;height:40px;border-radius:6px;background:linear-gradient(135deg,#2b3550,#1b2030);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.small{color:var(--muted);font-size:11.5px}
+.sline{padding:10px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;background:var(--raised);cursor:text;transition:border-color .15s}
+.sline:hover{border-color:var(--line2)}
+.sline.sel{border-color:var(--accent)}
+.sline .t{font-family:'JetBrains Mono';font-size:10.5px;color:var(--dim);margin-bottom:4px;display:flex;justify-content:space-between}
+.sline [contenteditable]{outline:none}
+.sline.flash{animation:flash 1.2s ease-out}
+@keyframes flash{0%{background:#8b7cff40}100%{background:var(--raised)}}
+.voice{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer}
+.voice:hover{background:var(--hover)}
+.voice.on{border-color:var(--accent);background:#8b7cff12}
+.av{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px}
+.capstyle{padding:14px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer;text-align:center;background:#0c0d10}
+.capstyle.on{border-color:var(--accent)}
+.toggle{display:flex;justify-content:space-between;align-items:center;padding:10px 0}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--line2);position:relative;cursor:pointer;transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on{background:var(--accent)} .sw.on::after{left:16px}
+
+/* center */
+.center{flex:1;display:flex;flex-direction:column;min-width:0}
+.viewbanner{display:none;align-items:center;gap:10px;padding:8px 14px;background:#8b7cff18;border-bottom:1px solid #8b7cff40;font-size:12.5px}
+.viewbanner.on{display:flex}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:18px;min-height:0;background:radial-gradient(ellipse at center,#14161c 0%,var(--page) 70%)}
+.screen{position:relative;height:100%;max-height:100%;aspect-ratio:16/9;max-width:100%;border-radius:10px;overflow:hidden;background:#f6f7f9;box-shadow:0 20px 60px #0009;color:#1b1e24}
+.fake{position:absolute;inset:0;display:flex;flex-direction:column;transition:opacity .25s}
+.fbar{height:7%;background:#e9ebef;display:flex;align-items:center;gap:1%;padding:0 2%}
+.fbar span{width:1.2%;aspect-ratio:1;border-radius:50%;background:#c9cdd5}
+.furl{flex:1;height:55%;background:#fff;border-radius:20px;margin-left:2%;font-size:clamp(7px,1.1vw,12px);display:flex;align-items:center;padding-left:2%;color:#6b7280}
+.fmain{flex:1;display:flex}
+.fside{width:18%;background:#fff;border-right:1px solid #e5e7eb;padding:2%}
+.fside div{height:3.2%;min-height:6px;background:#eef0f3;border-radius:3px;margin-bottom:12%}
+.fcontent{flex:1;padding:3%}
+.fh{font-weight:700;font-size:clamp(10px,2vw,24px);margin-bottom:3%}
+.fcards{display:grid;grid-template-columns:repeat(3,1fr);gap:3%}
+.fcard{aspect-ratio:4/3;background:#fff;border-radius:8px;border:1px solid #e5e7eb}
+.fbtn{position:absolute;padding:1% 2%;border-radius:6px;color:#fff;font-size:clamp(7px,1vw,12px);font-weight:600}
+.cursor{position:absolute;width:2.2%;aspect-ratio:1;transition:left .9s ease,top .9s ease}
+.cursor::before{content:"";position:absolute;inset:0;border-radius:50%;background:#ffcc0066;animation:ring 1.4s infinite}
+@keyframes ring{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.8);opacity:0}}
+.caption{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);max-width:80%;text-align:center;font-weight:600;font-size:clamp(9px,1.5vw,18px);padding:.5em .9em;border-radius:8px;background:#000c;color:#fff;transition:opacity .2s}
+.caption.bold{background:none;color:#fff;-webkit-text-stroke:0;text-shadow:0 2px 0 #000,0 0 12px #000;font-weight:800;text-transform:uppercase;letter-spacing:.02em}
+.caption.min{background:none;color:#fff;text-shadow:0 1px 6px #000;font-weight:500}
+.caption.off{opacity:0}
+.zoomtag{position:absolute;top:3%;right:2%;font-size:clamp(7px,.9vw,11px);background:#111c;color:#fff;padding:.3em .6em;border-radius:5px;font-family:'JetBrains Mono'}
+
+.transport{height:44px;display:flex;align-items:center;gap:10px;padding:0 14px;border-top:1px solid var(--line);background:var(--chrome)}
+.play{width:32px;height:32px;border-radius:50%;background:var(--text);color:#0b0c0f;display:flex;align-items:center;justify-content:center;font-size:15px}
+.tc{font-family:'JetBrains Mono';font-size:12px;color:var(--muted)}
+.tc b{color:var(--text);font-weight:500}
+
+/* timeline */
+.timeline{height:196px;background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;user-select:none}
+.tltools{height:34px;display:flex;align-items:center;gap:4px;padding:0 10px;border-bottom:1px solid var(--line)}
+.tltools .small{margin-left:auto}
+.tlbody{flex:1;display:flex;min-height:0}
+.tlabels{width:92px;border-right:1px solid var(--line);padding-top:22px}
+.tlabels div{height:38px;display:flex;align-items:center;gap:6px;padding-left:12px;color:var(--muted);font-size:11.5px}
+.tracks{flex:1;position:relative;overflow:hidden;padding:0 10px}
+.ruler{height:22px;position:relative;font-family:'JetBrains Mono';font-size:10px;color:var(--dim);cursor:pointer}
+.ruler span{position:absolute;top:5px;transform:translateX(-50%)}
+.ruler i{position:absolute;bottom:0;width:1px;height:5px;background:var(--line2)}
+.track{height:38px;position:relative}
+.clip{position:absolute;top:5px;bottom:5px;border-radius:6px;padding:4px 7px;font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer;border:1px solid transparent;transition:left .35s ease,width .35s ease,box-shadow .15s}
+.clip.v{background:var(--video);border-color:#ffffff10}
+.clip.a{background:var(--voice)}
+.clip.c{background:var(--cap)}
+.clip:hover{filter:brightness(1.15)}
+.clip.sel{box-shadow:0 0 0 2px var(--accent2);z-index:2}
+.clip.v.sel{background:var(--video-hi)}
+.clip .wave{position:absolute;inset:auto 6px 4px 6px;height:10px;background:repeating-linear-gradient(90deg,#ffffff40 0 2px,transparent 2px 4px);mask:linear-gradient(90deg,#000 0,#000 100%);opacity:.6}
+.clip.changed{animation:changed 1.4s ease-out}
+@keyframes changed{0%{box-shadow:0 0 0 3px var(--ok)}100%{box-shadow:0 0 0 0 transparent}}
+.playhead{position:absolute;top:0;bottom:0;width:2px;background:#fff;z-index:5;pointer-events:none}
+.playhead::before{content:"";position:absolute;top:0;left:-5px;border:6px solid transparent;border-top:8px solid #fff}
+.askchip{position:absolute;z-index:6;display:none;gap:4px;background:var(--raised);border:1px solid var(--line2);border-radius:8px;padding:3px;box-shadow:0 8px 24px #0008}
+.askchip.on{display:flex}
+.askchip button{padding:4px 8px;border-radius:6px;font-size:11.5px;display:flex;gap:5px;align-items:center}
+.askchip button:hover{background:var(--hover)}
+
+/* chat */
+.chat{width:360px;background:var(--chrome);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.chead{height:44px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;border-bottom:1px solid var(--line);font-weight:600}
+.agentdot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.agentdot.busy{background:var(--accent);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.cstatus{font-weight:400;color:var(--muted);font-size:12px}
+.msgs{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px;scroll-behavior:smooth}
+.m{max-width:100%;animation:fadein .25s ease-out}
+@keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.m.user{align-self:flex-end;max-width:85%;background:var(--raised);border:1px solid var(--line2);padding:8px 11px;border-radius:12px 12px 4px 12px}
+.m.agent{color:#d8dbe1}
+.m.agent p{margin-bottom:6px}
+.mention{display:inline-flex;align-items:center;gap:4px;background:#8b7cff26;color:var(--accent2);border-radius:5px;padding:0 6px;font-size:12px}
+.steps{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:4px 0 8px;background:var(--panel)}
+.step{display:flex;gap:8px;align-items:center;padding:7px 10px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
+.step:first-child{border-top:0}
+.step i{font-size:14px}
+.step.done i{color:var(--ok)}
+.step .spin{animation:spin .8s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+.step code{font-family:'JetBrains Mono';font-size:11px;color:var(--text);background:var(--raised);padding:0 5px;border-radius:4px}
+.frames{display:flex;gap:4px;padding:0 10px 8px 32px}
+.frames div{width:52px;height:30px;border-radius:4px;background:linear-gradient(135deg,#e9ebef,#c9cdd5);border:1px solid #ffffff20}
+.diff{font-family:'JetBrains Mono';font-size:11.5px;border-radius:8px;border:1px solid var(--line);overflow:hidden;margin:4px 0 8px}
+.diff div{padding:3px 9px}
+.diff .rm{background:#ff6b6b14;color:#ff9b9b}
+.diff .ad{background:#5fd39a14;color:#8fe4b9}
+.actions{display:flex;gap:6px;margin-top:4px}
+.chip{height:26px;padding:0 9px;border-radius:7px;border:1px solid var(--line2);font-size:12px;display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
+.chip:hover{color:var(--text);background:var(--hover)}
+.caret::after{content:"▍";animation:pulse .8s infinite;color:var(--accent2)}
+.suggest{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
+.suggest button{border:1px solid var(--line2);border-radius:20px;padding:5px 11px;font-size:12px;color:var(--muted)}
+.suggest button:hover{color:var(--text);background:var(--hover)}
+.composer{margin:0 12px 12px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);transition:border-color .15s}
+.composer:focus-within{border-color:#8b7cff88}
+.ctx{display:none;padding:8px 10px 0;gap:6px;flex-wrap:wrap}
+.ctx.on{display:flex}
+.ctx .mention button{color:var(--accent2);margin-left:2px}
+.composer textarea{width:100%;background:none;border:0;resize:none;padding:10px 12px;min-height:44px;max-height:140px;outline:none}
+.cbar{display:flex;align-items:center;gap:4px;padding:0 8px 8px}
+.send{margin-left:auto;width:30px;height:30px;border-radius:9px;background:var(--text);color:#0b0c0f;display:flex;align-items:center;justify-content:center}
+.send.stop{background:var(--raised);color:var(--text);border:1px solid var(--line2)}
+
+/* modal */
+.scrim{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:100}
+.scrim.on{display:flex}
+.modal{width:440px;background:var(--raised);border:1px solid var(--line2);border-radius:16px;padding:20px;animation:pop .16s ease-out}
+.modal h3{font-size:16px;margin-bottom:4px}
+.modal .field{width:100%;margin:14px 0 6px;background:var(--panel);border:1px solid var(--line2);border-radius:9px;padding:9px 11px;outline:none}
+.modal .field:focus{border-color:var(--accent)}
+.mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.seg{display:flex;gap:6px;margin-top:12px}
+.seg button{flex:1;padding:9px;border:1px solid var(--line2);border-radius:9px;font-size:12px}
+.seg button.on{border-color:var(--accent);background:#8b7cff14}
+.bar{height:6px;border-radius:3px;background:var(--panel);overflow:hidden;margin-top:14px}
+.bar div{height:100%;width:0;background:var(--accent);transition:width .2s}
+.changes{margin-top:10px;font-size:12px;color:var(--muted);background:var(--panel);border-radius:9px;padding:10px;border:1px solid var(--line)}
+.changes div{padding:2px 0}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--text);color:#0b0c0f;padding:9px 14px;border-radius:10px;font-weight:500;opacity:0;transition:all .25s;z-index:200;display:flex;gap:8px;align-items:center}
+.toast.on{opacity:1;transform:translateX(-50%)}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="logo"><i class="ph-fill ph-steps"></i>Stepwise</div>
+    <span class="crumb">/</span>
+    <input class="title-in" value="Workspace onboarding">
+    <div class="vwrap">
+      <button class="vbtn" id="vbtn"><i class="ph ph-git-branch"></i><span class="tag" id="vtag">v1</span><span id="vlabel">AI draft</span><i class="ph ph-caret-down" style="color:var(--dim)"></i></button>
+      <div class="vmenu" id="vmenu"></div>
+    </div>
+    <span class="dirty" id="dirty">Unsaved changes</span>
+    <span class="sp"></span>
+    <button class="icon-btn" title="Undo (⌘Z)" id="undoBtn"><i class="ph ph-arrow-counter-clockwise"></i></button>
+    <button class="btn" id="saveBtn" disabled><i class="ph ph-floppy-disk"></i>Save version</button>
+    <button class="btn" id="shareBtn"><i class="ph ph-link"></i>Share</button>
+    <button class="btn primary" id="exportBtn"><i class="ph ph-export"></i>Export</button>
+  </header>
+
+  <div class="body">
+    <nav class="rail" id="rail">
+      <button data-p="script" class="on"><i class="ph ph-text-align-left"></i>Script</button>
+      <button data-p="media"><i class="ph ph-film-strip"></i>Media</button>
+      <button data-p="voice"><i class="ph ph-microphone"></i>Voice</button>
+      <button data-p="captions"><i class="ph ph-closed-captioning"></i>Captions</button>
+      <button data-p="style"><i class="ph ph-magic-wand"></i>Style</button>
+    </nav>
+    <aside class="left" id="left">
+      <div class="phead"><span id="ptitle">Script</span><button class="icon-btn" id="pclose"><i class="ph ph-sidebar-simple"></i></button></div>
+      <div class="pbody" id="pbody"></div>
+    </aside>
+
+    <main class="center">
+      <div class="viewbanner" id="viewbanner">
+        <i class="ph ph-clock-counter-clockwise"></i><span id="viewtext"></span><span class="sp"></span>
+        <button class="btn" id="branchBtn"><i class="ph ph-git-branch"></i>Branch from here</button>
+        <button class="btn primary" id="restoreBtn">Restore this version</button>
+        <button class="btn" id="backBtn">Back to latest</button>
+      </div>
+      <div class="stage"><div class="screen" id="screen"></div></div>
+      <div class="transport">
+        <button class="play" id="play"><i class="ph-fill ph-play"></i></button>
+        <span class="tc"><b id="tcur">0:00</b> / <span id="tdur">0:00</span></span>
+        <span class="sp"></span>
+        <span class="small" id="savedNote">Original recording 2:10 → <b style="color:var(--text)" id="cutTo">1:41</b></span>
+        <button class="icon-btn"><i class="ph ph-corners-out"></i></button>
+      </div>
+      <section class="timeline">
+        <div class="tltools">
+          <button class="icon-btn" title="Split"><i class="ph ph-scissors"></i></button>
+          <button class="icon-btn" title="Delete" id="delClip"><i class="ph ph-trash"></i></button>
+          <button class="icon-btn" title="Snap"><i class="ph ph-magnet"></i></button>
+          <span class="small">Select a clip and ask the agent about it</span>
+        </div>
+        <div class="tlbody">
+          <div class="tlabels"><div><i class="ph ph-video"></i>Video</div><div><i class="ph ph-waveform"></i>Voice</div><div><i class="ph ph-closed-captioning"></i>Captions</div></div>
+          <div class="tracks" id="tracks">
+            <div class="ruler" id="ruler"></div>
+            <div class="track" id="tv"></div>
+            <div class="track" id="ta"></div>
+            <div class="track" id="tcap"></div>
+            <div class="playhead" id="ph"></div>
+            <div class="askchip" id="askchip">
+              <button id="askBtn"><i class="ph ph-chat-circle-dots"></i>Ask about this</button>
+              <button id="cutBtn"><i class="ph ph-trash"></i>Remove</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="chat">
+      <div class="chead"><span class="agentdot" id="adot"></span>Editor agent<span class="cstatus" id="cstatus">· ready</span><span class="sp"></span><button class="icon-btn" title="History"><i class="ph ph-clock-counter-clockwise"></i></button><button class="icon-btn" title="New chat"><i class="ph ph-note-pencil"></i></button></div>
+      <div class="msgs" id="msgs"></div>
+      <div class="suggest" id="suggest"></div>
+      <div class="composer">
+        <div class="ctx" id="ctx"></div>
+        <textarea id="input" placeholder="Describe the edit…" rows="1"></textarea>
+        <div class="cbar">
+          <button class="icon-btn" title="Attach"><i class="ph ph-paperclip"></i></button>
+          <button class="icon-btn" title="Mention a clip (@)"><i class="ph ph-at"></i></button>
+          <button class="send" id="send"><i class="ph-bold ph-arrow-up"></i></button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const fmt=t=>{t=Math.max(0,t);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
+const clone=o=>JSON.parse(JSON.stringify(o));
+
+const SCENES={
+  tab:{title:"New tab",url:"chrome://newtab",accent:"#9aa3b2",btn:null,cur:[50,45]},
+  dash:{title:"Projects",url:"app.acme.io/projects",accent:"#6c5ce7",btn:"New project",cur:[78,22]},
+  create:{title:"New project",url:"app.acme.io/projects/new",accent:"#0984e3",btn:"Create",cur:[70,78]},
+  invite:{title:"Members",url:"app.acme.io/settings/members",accent:"#00b894",btn:"Invite",cur:[82,24]},
+  notif:{title:"Notifications",url:"app.acme.io/settings/notifications",accent:"#e17055",btn:"Save",cur:[60,70]},
+};
+const ORIG=130;
+let work={
+  voice:"Ava · warm",capStyle:"box",caps:true,zoom:true,
+  clips:[
+    {id:"c1",scene:"tab",in:2,out:15,line:"Hi! Let me show you how to set up your workspace in under two minutes."},
+    {id:"c2",scene:"dash",in:19,out:42,line:"This is your dashboard. Every project your team owns lives here."},
+    {id:"c3",scene:"create",in:47,out:74,line:"Click New project, give it a name, and pick a template to start from."},
+    {id:"c4",scene:"invite",in:80,out:103,line:"Next, open Members and invite teammates by email. They'll get access right away."},
+    {id:"c5",scene:"notif",in:108,out:123,line:"Finally, choose which notifications you want, and you're all set."},
+  ]};
+let versions=[{id:"v1",name:"AI draft",by:"agent",parent:null,at:Date.now()-60*60e3,state:clone(work),note:"First draft from your recording"}];
+let head="v1", viewing=null, dirty=false, undo=[], sel=null, t=0, playing=false, busy=false, stopReq=false, mention=null, panel="script";
+
+const total=()=>work.clips.reduce((s,c)=>s+(c.out-c.in),0);
+function clipAt(time){let acc=0;for(const c of work.clips){const d=c.out-c.in;if(time<acc+d)return{c,acc};acc+=d}return{c:work.clips.at(-1),acc:total()-(work.clips.at(-1).out-work.clips.at(-1).in)}}
+const nextId=()=>"v"+(versions.length+1);
+
+/* ---------- render ---------- */
+function renderScreen(){
+  const {c,acc}=clipAt(t), s=SCENES[c.scene], local=(t-acc)/(c.out-c.in);
+  const cards=c.scene==="tab"?"":Array.from({length:6},(_,i)=>`<div class="fcard" style="${i===0&&c.scene!=="notif"?`border-color:${s.accent}55`:""}"></div>`).join("");
+  const words=c.line.split(" "), shown=Math.max(1,Math.ceil(words.length*Math.min(1,local*1.15)));
+  const cap=work.caps?words.slice(Math.max(0,shown-9),shown).join(" "):"";
+  const cx=s.cur[0]*(.75+.25*local), cy=s.cur[1]*(.8+.2*Math.sin(local*3));
+  $("#screen").innerHTML=`<div class="fake" style="${work.zoom&&local>.5&&c.scene!=="tab"?"transform:scale(1.12);transform-origin:"+s.cur[0]+"% "+s.cur[1]+"%;transition:transform .8s":"transition:transform .8s"}">
+    <div class="fbar"><span></span><span></span><span></span><div class="furl">${s.url}</div></div>
+    <div class="fmain">${c.scene==="tab"?`<div style="flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3%"><div style="font-size:clamp(14px,3vw,34px);font-weight:700;color:#9aa3b2">Google</div><div style="width:40%;height:7%;border:1px solid #dfe1e5;border-radius:30px;background:#fff"></div></div>`:
+    `<div class="fside">${"<div></div>".repeat(7)}</div><div class="fcontent"><div class="fh" style="color:${s.accent}">${s.title}</div><div class="fcards">${cards}</div></div>`}</div>
+    ${s.btn?`<div class="fbtn" style="left:${s.cur[0]-4}%;top:${s.cur[1]-2}%;background:${s.accent}">${s.btn}</div>`:""}
+    <div class="cursor" style="left:${cx}%;top:${cy}%"><svg viewBox="0 0 24 24" width="100%"><path d="M4 2l16 9-7 2-3 7z" fill="#111" stroke="#fff" stroke-width="1.5"/></svg></div>
+  </div>
+  <div class="caption ${work.capStyle} ${cap?"":"off"}">${cap}</div>
+  ${work.zoom&&local>.5&&c.scene!=="tab"?'<div class="zoomtag">auto-zoom</div>':""}`;
+  $("#tcur").textContent=fmt(t);
+}
+function renderTimeline(){
+  const W=$("#tracks").clientWidth-20, T=Math.max(total(),1), pps=W/T;
+  let r="";for(let s=0;s<=T;s+=10){r+=`<i style="left:${s*pps}px"></i>`;if(s%20===0)r+=`<span style="left:${Math.max(10,s*pps)}px">${fmt(s)}</span>`}
+  $("#ruler").innerHTML=r;
+  let acc=0,v="",a="",cp="";
+  work.clips.forEach((c,i)=>{const d=c.out-c.in,L=acc*pps,w=d*pps-3,S=sel===c.id?" sel":"";
+    v+=`<div class="clip v${S}" data-id="${c.id}" style="left:${L}px;width:${w}px">${i+1} · ${SCENES[c.scene].title}</div>`;
+    a+=`<div class="clip a${S}" data-id="${c.id}" style="left:${L}px;width:${w}px">${work.voice.split(" ")[0]}<div class="wave"></div></div>`;
+    if(work.caps)cp+=`<div class="clip c${S}" data-id="${c.id}" style="left:${L}px;width:${w}px">${c.line}</div>`;
+    acc+=d});
+  $("#tv").innerHTML=v;$("#ta").innerHTML=a;$("#tcap").innerHTML=cp;
+  $("#tdur").textContent=fmt(T);$("#cutTo").textContent=fmt(T);
+  $("#ph").style.left=(10+t*pps)+"px";
+  const chip=$("#askchip");
+  if(sel){const el=document.querySelector(`#tv .clip[data-id="${sel}"]`);if(el){chip.classList.add("on");chip.style.left=Math.min(el.offsetLeft+10,W-170)+"px";chip.style.top="0px"}}else chip.classList.remove("on");
+}
+function renderPanel(){
+  const p=panel, b=$("#pbody"); $("#ptitle").textContent={script:"Script",media:"Media",voice:"Voice",captions:"Captions",style:"Style"}[p];
+  if(p==="script"){b.innerHTML=`<div class="small" style="margin-bottom:10px">What the voiceover says. Edit a line, or ask the agent to rewrite it.</div>`+
+    work.clips.map((c,i)=>{let s=0;for(const x of work.clips){if(x===c)break;s+=x.out-x.in}
+      return `<div class="sline${sel===c.id?" sel":""}" data-id="${c.id}"><div class="t"><span>${i+1} · ${SCENES[c.scene].title}</span><span>${fmt(s)}</span></div><div contenteditable="true" data-id="${c.id}">${c.line}</div></div>`}).join("");
+    b.querySelectorAll("[contenteditable]").forEach(el=>el.addEventListener("input",()=>{const c=work.clips.find(x=>x.id===el.dataset.id);snapshot();c.line=el.textContent;markDirty();renderTimeline()}));
+    b.querySelectorAll(".sline").forEach(el=>el.addEventListener("click",()=>{selectClip(el.dataset.id,false)}));
+  }
+  if(p==="media")b.innerHTML=`<div class="lbl">Source</div><div class="media"><div class="thumb"><i class="ph ph-monitor-play"></i></div><div><div>Screen recording</div><div class="small">2:10 · 1920×1080 · mic</div></div></div>
+    <div class="lbl">Generated</div><div class="media"><div class="thumb" style="background:linear-gradient(135deg,#4a2f6b,#2a1d3d)"><i class="ph ph-waveform"></i></div><div><div>Voiceover</div><div class="small">${work.voice} · ${work.clips.length} clips</div></div></div>
+    <div class="small" style="margin-top:14px;line-height:1.6">Versions store only the edit (cuts, script, voice, captions). Export renders from the original recording.</div>`;
+  if(p==="voice"){const vs=[["Ava · warm","#c56cf0"],["Leo · calm","#4bcffa"],["Mira · upbeat","#ffb142"],["Your voice (clone)","#5fd39a"],["No voiceover","#57606f"]];
+    b.innerHTML=vs.map(([n,col])=>`<div class="voice${work.voice===n?" on":""}" data-v="${n}"><div class="av" style="background:${col}33;color:${col}">${n[0]}</div><div style="flex:1"><div>${n}</div><div class="small">${n.startsWith("No")?"Keep original audio":"English · natural pace"}</div></div><i class="ph ph-play-circle" style="font-size:20px;color:var(--muted)"></i></div>`).join("");
+    b.querySelectorAll(".voice").forEach(el=>el.onclick=()=>{snapshot();work.voice=el.dataset.v;markDirty();renderAll()})}
+  if(p==="captions"){b.innerHTML=`<div class="toggle"><span>Show captions</span><div class="sw${work.caps?" on":""}" id="capsw"></div></div><div class="lbl">Style</div>`+
+    [["box","Boxed"],["bold","BOLD POP"],["min","Minimal"]].map(([k,n])=>`<div class="capstyle${work.capStyle===k?" on":""}" data-k="${k}"><span class="caption ${k}" style="position:static;transform:none;display:inline-block;font-size:13px">${n}</span></div>`).join("");
+    $("#capsw").onclick=()=>{snapshot();work.caps=!work.caps;markDirty();renderAll()};
+    b.querySelectorAll(".capstyle").forEach(el=>el.onclick=()=>{snapshot();work.capStyle=el.dataset.k;markDirty();renderAll()})}
+  if(p==="style")b.innerHTML=`<div class="toggle"><span>Auto-zoom on clicks</span><div class="sw${work.zoom?" on":""}" id="zsw"></div></div><div class="toggle"><span>Background & padding</span><div class="sw"></div></div><div class="toggle"><span>Cursor highlight</span><div class="sw on"></div></div><div class="toggle"><span>Intro title card</span><div class="sw"></div></div>`,
+    $("#zsw").onclick=()=>{snapshot();work.zoom=!work.zoom;markDirty();renderAll()};
+}
+function renderVersions(){
+  const cur=viewing||head, v=versions.find(x=>x.id===cur);
+  $("#vtag").textContent=v.id;$("#vlabel").textContent=v.name;
+  const ago=ms=>{const m=Math.round((Date.now()-ms)/60e3);return m<1?"just now":m<60?m+" min ago":Math.round(m/60)+" h ago"};
+  const order=[];const kids=p=>versions.filter(x=>x.parent===p).sort((a,b)=>b.at-a.at);
+  // main line = chain to head reversed; branches shown under their parent
+  const walk=(p,depth)=>kids(p).forEach(k=>{walk(k.id,depth+(kids(p).indexOf(k)>0?1:0));order.push([k,depth+(kids(p).indexOf(k)>0?1:0)])});
+  walk(null,0);order.reverse();
+  $("#vmenu").innerHTML=`<div class="vhead"><span>Versions</span><span style="text-transform:none;letter-spacing:0">${versions.length} saved</span></div>`+
+    order.map(([x,d])=>`<div class="vrow${x.id===head?" head":""}${x.id===viewing?" viewing":""}${d?" branch":""}" data-id="${x.id}"><div class="vgraph"><div class="vdot"></div>${d?"":'<div class="vline"></div>'}</div><div style="flex:1"><div class="vname">${x.name}<span class="tag">${x.id}</span>${x.id===head?'<span class="headbadge">current</span>':""}</div><div class="vmeta">${x.by==="agent"?"Agent":"You"} · ${ago(x.at)}${x.note?" · "+x.note:""}</div></div></div>`).join("")+
+    `<div class="vmeta" style="padding:8px 8px 4px;border-top:1px solid var(--line);margin-top:4px">Open a version to preview it. Restoring never deletes anything.</div>`;
+  $("#vmenu").querySelectorAll(".vrow").forEach(el=>el.onclick=()=>openVersion(el.dataset.id));
+  const vb=$("#viewbanner");
+  if(viewing){vb.classList.add("on");$("#viewtext").innerHTML=`Viewing <b>${v.id} · ${v.name}</b> (read-only). Current is ${head}.`}else vb.classList.remove("on");
+}
+function renderAll(){renderScreen();renderTimeline();renderPanel();renderVersions();
+  $("#dirty").classList.toggle("on",dirty&&!viewing);$("#saveBtn").disabled=!dirty||!!viewing;$("#undoBtn").style.opacity=undo.length?1:.4}
+
+/* ---------- state ops ---------- */
+function snapshot(){undo.push(clone(work));if(undo.length>50)undo.shift()}
+function markDirty(){dirty=true;renderAll()}
+function selectClip(id,seek=true){sel=sel===id?null:id;if(sel&&seek){let s=0;for(const c of work.clips){if(c.id===id)break;s+=c.out-c.in}t=s+.01}renderAll();updateCtx()}
+function openVersion(id){$("#vmenu").classList.remove("on");if(id===head&&!viewing)return;
+  if(id===head){viewing=null;work=clone(stash||work);stash=null}else{if(!viewing)stash=clone(work);viewing=id;work=clone(versions.find(v=>v.id===id).state)}
+  sel=null;t=0;renderAll()}
+let stash=null;
+function commit(name,note,by="you",parent=head){const id=nextId();versions.push({id,name,by,parent,at:Date.now(),state:clone(work),note});head=id;dirty=false;viewing=null;stash=null;renderAll();return id}
+
+/* ---------- chat ---------- */
+const msgs=$("#msgs");
+function addMsg(html,who){const d=document.createElement("div");d.className="m "+who;d.innerHTML=html;msgs.appendChild(d);msgs.scrollTop=1e9;return d}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function stream(el,text){el.classList.add("caret");for(const w of text.split(/(\s+)/)){if(stopReq)break;el.innerHTML+=w;msgs.scrollTop=1e9;await sleep(18)}el.classList.remove("caret")}
+function setBusy(b,label){busy=b;$("#adot").classList.toggle("busy",b);$("#cstatus").textContent="· "+(b?label:"ready");
+  const s=$("#send");s.classList.toggle("stop",b);s.innerHTML=b?'<i class="ph-fill ph-stop"></i>':'<i class="ph-bold ph-arrow-up"></i>'}
+async function steps(box,list){for(const [icon,txt,ms,frames] of list){if(stopReq)return;const st=document.createElement("div");st.className="step";st.innerHTML=`<i class="ph ph-circle-notch spin"></i><span>${txt}</span>`;box.appendChild(st);msgs.scrollTop=1e9;setBusy(true,txt.replace(/<[^>]+>/g,"").toLowerCase());await sleep(ms);st.classList.add("done");st.querySelector("i").className="ph ph-"+icon;
+  if(frames){const f=document.createElement("div");f.className="frames";f.innerHTML="<div></div>".repeat(frames);box.appendChild(f)}}}
+function flash(ids){setTimeout(()=>ids.forEach(id=>document.querySelectorAll(`.clip[data-id="${id}"],.sline[data-id="${id}"]`).forEach(e=>e.classList.add(e.classList.contains("sline")?"flash":"changed"))),30)}
+
+const SHORT={c1:"Here's how to set up your workspace in two minutes.",c2:"Your dashboard holds every project your team owns.",c3:"Click New project, name it, and pick a template.",c4:"Open Members and invite teammates by email.",c5:"Pick your notifications, and you're done."};
+
+async function agent(text){
+  const q=text.toLowerCase(), m=mention; mention=null; updateCtx();
+  stopReq=false; const before=clone(work);
+  const wrap=addMsg("","agent"); const box=document.createElement("div");box.className="steps";wrap.appendChild(box);
+  await steps(box,[["file-text","Read the current edit <code>edit.json</code>",500]]);
+  let reply="",changed=[],diff="";
+  if(/first|intro|start|opening/.test(q)&&/cut|trim|remove|skip/.test(q)){
+    const n=parseInt(q.match(/(\d+)\s*s/)?.[1]||"8");
+    await steps(box,[["eye","Looked at 0:00–0:14 (4 frames)",900,4],["scissors",`Trim clip 1 start by <code>${n}s</code>`,600]]);
+    snapshot();work.clips[0].in+=n;changed=["c1"];
+    diff=`<div class="rm">- clip 1  in 0:02 → out 0:15</div><div class="ad">+ clip 1  in ${fmt(2+n)} → out 0:15</div>`;
+    reply=`Trimmed the first ${n}s. The video now opens right as the new tab loads, so the intro line starts on a clean frame.`;
+  }else if(m&&/short|rewrite|tight|concise/.test(q)){
+    await steps(box,[["eye",`Looked at clip ${work.clips.findIndex(c=>c.id===m)+1} (3 frames)`,700,3],["pencil-simple","Rewrote the line to fit the picture",700]]);
+    snapshot();const c=work.clips.find(x=>x.id===m);diff=`<div class="rm">- ${c.line}</div><div class="ad">+ ${SHORT[m]}</div>`;c.line=SHORT[m];changed=[m];
+    reply="Shorter line, same meaning. It now ends before the cursor moves to the next button.";
+  }else if(/short|tight|faster|pace|pauses|long/.test(q)){
+    await steps(box,[["waveform","Found pauses and slow stretches",800],["eye","Checked 5 clips for dead time (10 frames)",1100,6],["scissors","Tightened 5 clips",600]]);
+    snapshot();const b=total();work.clips.forEach(c=>{const d=c.out-c.in;c.out-=Math.round(d*.15)});changed=work.clips.map(c=>c.id);
+    diff=`<div class="rm">- length ${fmt(b)}</div><div class="ad">+ length ${fmt(total())}</div>`;
+    reply=`Cut ${Math.round(b-total())}s of waiting and slow cursor moves. I kept every step on screen long enough to read.`;
+  }else if(m&&/remove|delete|cut|drop/.test(q)||/remove|delete|drop/.test(q)&&/notification|last|settings|end/.test(q)){
+    const id=m||"c5", i=work.clips.findIndex(c=>c.id===id);
+    await steps(box,[["eye",`Looked at clip ${i+1}`,700,3],["trash",`Removed clip ${i+1}`,500],["text-align-left","Smoothed the line before it",600]]);
+    snapshot();const gone=work.clips.splice(i,1)[0];diff=`<div class="rm">- clip ${i+1} · ${SCENES[gone.scene].title} (${gone.out-gone.in}s)</div>`;
+    if(i>0&&id==="c5"){work.clips[i-1].line=work.clips[i-1].line.replace("They'll get access right away.","And that's it, you're set up.");changed=[work.clips[i-1].id]}
+    reply=`Removed the ${SCENES[gone.scene].title.toLowerCase()} section${id==="c5"?" and changed the last line so the video still ends cleanly":""}.`;
+  }else if(/voice|calm|warm|upbeat|tone/.test(q)){
+    await steps(box,[["microphone","Compared 4 voices against your script",900],["waveform","Re-voiced 5 lines with Leo · calm",1000]]);
+    snapshot();work.voice="Leo · calm";changed=work.clips.map(c=>c.id);diff=`<div class="rm">- voice Ava · warm</div><div class="ad">+ voice Leo · calm</div>`;
+    reply="Switched to a calmer voice and slowed the pace a little. Lines still fit their clips.";
+  }else if(/caption|subtitle/.test(q)){
+    await steps(box,[["closed-captioning","Restyled captions",600]]);
+    snapshot();work.caps=true;work.capStyle="bold";changed=work.clips.map(c=>c.id);diff=`<div class="ad">+ captions: BOLD POP</div>`;
+    reply="Captions are on, with a bolder style that reads well over a busy screen.";
+  }else if(/zoom/.test(q)){
+    await steps(box,[["cursor-click","Found 4 clicks worth zooming",800],["magnifying-glass-plus","Toggled auto-zoom",400]]);
+    snapshot();work.zoom=!work.zoom;diff=`<div class="${work.zoom?"ad":"rm"}">${work.zoom?"+":"-"} auto-zoom on clicks</div>`;
+    reply=work.zoom?"Auto-zoom is on: the picture pushes in when you click something.":"Auto-zoom is off. The full screen stays in view.";
+  }else{
+    await steps(box,[["eye","Watched the current cut (8 frames)",900,6]]);
+    reply="This prototype only fakes a few edits. Try <b>cut the first 8s</b>, <b>make it tighter</b>, <b>use a calmer voice</b>, <b>remove the notifications part</b>, or select a clip in the timeline and say <b>rewrite this shorter</b>.";
+  }
+  if(stopReq){work=before;addMsg('<span class="small">Stopped. Nothing was changed.</span>',"agent");setBusy(false);renderAll();return}
+  if(diff){const d=document.createElement("div");d.className="diff";d.innerHTML=diff;wrap.appendChild(d)}
+  const p=document.createElement("p");wrap.appendChild(p);renderAll();flash(changed);
+  if(changed.length||diff)markDirty();
+  await stream(p,reply);
+  if(diff){const a=document.createElement("div");a.className="actions";a.innerHTML=`<button class="chip" data-a="undo"><i class="ph ph-arrow-counter-clockwise"></i>Undo</button><button class="chip" data-a="save"><i class="ph ph-floppy-disk"></i>Save as version</button><button class="chip" data-a="play"><i class="ph ph-play"></i>Play change</button>`;wrap.appendChild(a);
+    a.querySelector('[data-a=undo]').onclick=()=>{work=before;renderAll();a.innerHTML='<span class="small">Undone.</span>'};
+    a.querySelector('[data-a=save]').onclick=()=>openSave(text);
+    a.querySelector('[data-a=play]').onclick=()=>{let s=0;for(const c of work.clips){if(c.id===(changed[0]||""))break;s+=c.out-c.in}t=changed.length?s:0;togglePlay(true)}}
+  msgs.scrollTop=1e9;setBusy(false);
+}
+async function send(){
+  if(busy){stopReq=true;return}
+  const el=$("#input"),text=el.value.trim();if(!text)return;
+  if(viewing){toast("Restore or branch from this version to edit it");return}
+  const mtag=mention?`<span class="mention"><i class="ph ph-film-strip"></i>Clip ${work.clips.findIndex(c=>c.id===mention)+1}</span> `:"";
+  addMsg(mtag+text.replace(/</g,"&lt;"),"user");el.value="";autosize();$("#suggest").innerHTML="";
+  await agent(text);renderSuggest();
+}
+function renderSuggest(){const s=["Make it tighter","Cut the first 8s","Use a calmer voice","Remove the notifications part"];$("#suggest").innerHTML=s.map(x=>`<button>${x}</button>`).join("");$("#suggest").querySelectorAll("button").forEach(b=>b.onclick=()=>{$("#input").value=b.textContent;send()})}
+function updateCtx(){const c=$("#ctx");if(mention){const i=work.clips.findIndex(x=>x.id===mention);c.innerHTML=`<span class="mention"><i class="ph ph-film-strip"></i>Clip ${i+1} · ${SCENES[work.clips[i].scene].title} <button id="unm"><i class="ph ph-x"></i></button></span>`;c.classList.add("on");$("#unm").onclick=()=>{mention=null;updateCtx()}}else c.classList.remove("on")}
+
+/* ---------- playback ---------- */
+let last=0;
+function loop(ts){if(playing){const dt=(ts-last)/1000;t+=dt;if(t>=total()){t=total();togglePlay(false)}renderScreen();const W=$("#tracks").clientWidth-20;$("#ph").style.left=(10+t*W/total())+"px"}last=ts;requestAnimationFrame(loop)}
+function togglePlay(on){playing=on??!playing;if(playing&&t>=total()-.1)t=0;$("#play").innerHTML=playing?'<i class="ph-fill ph-pause"></i>':'<i class="ph-fill ph-play"></i>'}
+requestAnimationFrame(loop);
+
+/* ---------- modals ---------- */
+function modal(html){$("#modal").innerHTML=html;$("#scrim").classList.add("on")}
+function closeModal(){$("#scrim").classList.remove("on")}
+$("#scrim").onclick=e=>{if(e.target.id==="scrim")closeModal()};
+function openSave(hint){
+  const base=versions.find(v=>v.id===head).state,ch=[];
+  if(base.clips.length!==work.clips.length)ch.push(`${base.clips.length-work.clips.length} clip removed`);
+  const dl=Math.round(base.clips.reduce((s,c)=>s+c.out-c.in,0)-total());if(dl)ch.push(`${dl>0?dl+"s shorter":-dl+"s longer"}`);
+  if(base.voice!==work.voice)ch.push("voice → "+work.voice);
+  if(work.clips.some(c=>base.clips.find(b=>b.id===c.id)?.line!==c.line))ch.push("script lines edited");
+  if(base.caps!==work.caps||base.capStyle!==work.capStyle)ch.push("captions changed");
+  modal(`<h3>Save version</h3><div class="small">Saves the edit only. Nothing is rendered until you export or share.</div>
+    <input class="field" id="vname" value="${(hint||"").slice(0,40)}" placeholder="Name this version">
+    <div class="changes"><div style="color:var(--text);margin-bottom:4px">Changes since ${head}</div>${(ch.length?ch:["minor edits"]).map(x=>"<div>• "+x+"</div>").join("")}</div>
+    <div class="mfoot"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="doSave">Save as ${nextId()}</button></div>`);
+  $("#vname").focus();$("#vname").select();
+  $("#doSave").onclick=()=>{const id=commit($("#vname").value||"Untitled",ch.join(", "));closeModal();toast(`Saved ${id}`)};
+}
+function openExport(){
+  const v=versions.find(x=>x.id===(viewing||head));
+  modal(`<h3>Export ${v.id} · ${v.name}</h3><div class="small">Rendered from the original recording using this version's edit.${dirty&&!viewing?' <span style="color:var(--warn)">Unsaved changes will be saved as a new version first.</span>':""}</div>
+    <div class="seg"><button>720p</button><button class="on">1080p</button><button>4K</button></div><div class="seg"><button class="on">MP4</button><button>GIF</button><button>Captions .srt</button></div>
+    <div class="bar"><div id="pbar"></div></div><div class="small" id="pnote" style="margin-top:6px">${fmt(total())} · about 40s to render</div>
+    <div class="mfoot"><button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="doExp">Render</button></div>`);
+  $("#doExp").onclick=async()=>{if(dirty&&!viewing)commit("Before export","auto-saved");$("#doExp").disabled=true;for(let i=0;i<=100;i+=4){$("#pbar").style.width=i+"%";$("#pnote").textContent=i<100?`Rendering… ${i}%`:"Done · workspace-onboarding.mp4";await sleep(60)}}
+}
+function toast(s){const e=$("#toast");e.innerHTML='<i class="ph-fill ph-check-circle" style="color:#2e9e6a"></i>'+s;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),2200)}
+
+/* ---------- wiring ---------- */
+$("#rail").onclick=e=>{const b=e.target.closest("button");if(!b)return;const was=panel===b.dataset.p&&!$("#left").classList.contains("closed");
+  document.querySelectorAll("#rail button").forEach(x=>x.classList.toggle("on",x===b&&!was));panel=b.dataset.p;$("#left").classList.toggle("closed",was);renderPanel();setTimeout(renderTimeline,220)};
+$("#pclose").onclick=()=>{$("#left").classList.add("closed");document.querySelectorAll("#rail button").forEach(x=>x.classList.remove("on"));setTimeout(renderTimeline,220)};
+$("#vbtn").onclick=e=>{e.stopPropagation();$("#vmenu").classList.toggle("on")};
+document.addEventListener("click",e=>{if(!e.target.closest(".vwrap"))$("#vmenu").classList.remove("on")});
+$("#tracks").addEventListener("click",e=>{const c=e.target.closest(".clip");if(c)return selectClip(c.dataset.id);
+  if(e.target.closest(".askchip"))return;const r=$("#tracks").getBoundingClientRect(),W=r.width-20;t=Math.max(0,Math.min(total(),(e.clientX-r.left-10)/W*total()));sel=null;renderAll()});
+$("#askBtn").onclick=e=>{e.stopPropagation();mention=sel;updateCtx();$("#input").focus()};
+const removeSel=()=>{if(!sel||viewing)return;snapshot();const i=work.clips.findIndex(c=>c.id===sel);work.clips.splice(i,1);sel=null;t=Math.min(t,total());markDirty()};
+$("#cutBtn").onclick=e=>{e.stopPropagation();removeSel()};$("#delClip").onclick=removeSel;
+$("#play").onclick=()=>togglePlay();
+$("#send").onclick=send;
+const autosize=()=>{const i=$("#input");i.style.height="auto";i.style.height=Math.min(140,i.scrollHeight)+"px"};
+$("#input").addEventListener("input",autosize);
+$("#input").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});
+$("#saveBtn").onclick=()=>openSave("");
+$("#exportBtn").onclick=openExport;
+$("#shareBtn").onclick=()=>modal(`<h3>Share ${viewing||head}</h3><div class="small">Anyone with the link can watch. The share renders this version once, then the link is ready.</div><input class="field" value="stepwise.app/s/k3x9-onboarding" readonly><div class="mfoot"><button class="btn" onclick="closeModal()">Done</button><button class="btn primary" onclick="toast('Link copied');closeModal()"><i class="ph ph-copy"></i>Copy link</button></div>`);
+$("#undoBtn").onclick=()=>{if(!undo.length||viewing)return;work=undo.pop();renderAll()};
+$("#restoreBtn").onclick=()=>{const v=versions.find(x=>x.id===viewing);work=clone(v.state);const id=commit(`Restored ${v.id}`,`copy of ${v.id}`,"you",head);toast(`${v.id} restored as ${id}`)};
+$("#branchBtn").onclick=()=>{const from=viewing;work=clone(versions.find(x=>x.id===from).state);viewing=null;stash=null;versions.push({id:nextId(),name:"Branch of "+from,by:"you",parent:from,at:Date.now(),state:clone(work),note:"new branch"});head=versions.at(-1).id;dirty=false;renderAll();toast(`Branched from ${from} → ${head}`)};
+$("#backBtn").onclick=()=>openVersion(head);
+document.addEventListener("keydown",e=>{if(e.target.matches("textarea,input,[contenteditable]"))return;if(e.code==="Space"){e.preventDefault();togglePlay()}if((e.metaKey||e.ctrlKey)&&e.key==="z"){e.preventDefault();$("#undoBtn").click()}if((e.metaKey||e.ctrlKey)&&e.key==="s"){e.preventDefault();if(dirty)openSave("")}if(e.key==="Backspace")removeSel()});
+window.addEventListener("resize",renderTimeline);
+
+/* ---------- boot ---------- */
+renderAll();
+addMsg(`<div class="steps"><div class="step done"><i class="ph ph-check-circle"></i>Transcribed your recording (2:10)</div><div class="step done"><i class="ph ph-check-circle"></i>Watched it: 5 steps, 41s of pauses and retakes</div><div class="step done"><i class="ph ph-check-circle"></i>Wrote the script and cut plan</div><div class="step done"><i class="ph ph-check-circle"></i>Voiced 5 lines with Ava · warm</div></div><p>Your first draft is ready: <b>2:10 → ${fmt(total())}</b>. I removed the pauses and the retake at 0:44, rewrote your narration into five short steps, and added captions.</p><p>Watch it, then tell me what to change. You can also select a clip in the timeline and ask about just that part.</p>`,"agent");
+renderSuggest();
+</script>
+</body>
+</html>

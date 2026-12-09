@@ -68,10 +68,12 @@ class UnsavedChanges(ApiError):
 
 
 class TurnRunning(ApiError):
-    """A turn is queued or running for this video and the message was not a steer."""
+    """A turn is queued or running for this video, and the message was not a steer or was sent to
+    another chat. `chat_id` is the chat that owns the running turn; only that chat can steer it."""
 
     code: Literal["turn_running"] = "turn_running"  # pyright: ignore[reportIncompatibleVariableOverride]
     turn_id: str
+    chat_id: str | None = None
 
 
 class NotCancellable(ApiError):

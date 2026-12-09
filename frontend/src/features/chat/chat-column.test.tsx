@@ -8,8 +8,15 @@ import { ChatColumn, type ChatColumnProps } from "./chat-column";
 type Call = { method: string; path: string; body: unknown };
 
 /** A small fake of the chat API behind globalThis.fetch, with a stream the test can push to. */
-function fakeApi(opts: { chats?: { chat_id: string }[]; history?: ChatEvent[]; message?: number }) {
+function fakeApi(opts: {
+  chats?: { chat_id: string }[];
+  history?: ChatEvent[];
+  message?: number;
+  /** The id POST /videos/v1/chats answers; it then appears in the chat list. */
+  newChat?: string;
+}) {
   const calls: Call[] = [];
+  const chats = [...(opts.chats ?? [])];
   let push: ((e: ChatEvent) => void) | null = null;
   const enc = new TextEncoder();
   const json = (status: number, body: unknown) =>
@@ -25,21 +32,26 @@ function fakeApi(opts: { chats?: { chat_id: string }[]; history?: ChatEvent[]; m
     if (path === "/videos/v1/chats" && req.method === "GET")
       return json(
         200,
-        (opts.chats ?? []).map((c) => ({
+        chats.map((c) => ({
           ...c,
           title: "Chat",
           created_at: "2026-12-04T00:00:00Z",
         })),
       );
-    if (path === "/videos/v1/chats") return json(201, { chat_id: "c1" });
+    if (path === "/videos/v1/chats") {
+      const chat_id = opts.newChat ?? "c1";
+      chats.push({ chat_id });
+      return json(201, { chat_id });
+    }
     if (path === "/chats/c1/events") return json(200, opts.history ?? []);
+    if (/^\/chats\/c\d+\/events$/.test(path)) return json(200, []);
     if (path === "/chats/c1/messages") {
       if (opts.message === 409)
         return json(409, { code: "turn_running", message: "busy", turn_id: "t1" });
       return json(202, { turn_id: "t9", seq: 100 });
     }
     if (path.startsWith("/turns/")) return json(202, {});
-    if (path === "/chats/c1/stream") {
+    if (/^\/chats\/c\d+\/stream$/.test(path)) {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           push = (e) =>
@@ -281,8 +293,14 @@ describe("ChatColumn", () => {
     api.push(ev("text_delta", { delta: "Trimmed " }, null));
     api.push(ev("text_delta", { delta: "it." }, null));
     await screen.findByText("Trimmed it.");
+    api.push(ev("phase", { phase: "running-tool" }, null));
     api.push(
-      ev("result", { status: "complete", duration_ms: 1000, cost_usd: 0.01, tokens: 900 }, 2),
+      ev("tool_use", { call_id: "a", tool: "get_draft", label: "Read the draft", input: {} }, 3),
+    );
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Read the draft…"));
+    expect(screen.getByRole("status")).not.toHaveTextContent("Done");
+    api.push(
+      ev("result", { status: "complete", duration_ms: 1000, cost_usd: 0.01, tokens: 900 }, 4),
     );
     api.push(ev("phase", { phase: "complete" }, null));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Done"));
@@ -306,5 +324,61 @@ describe("ChatColumn", () => {
       mentions: [],
       steer: false,
     });
+  });
+
+  const done = [
+    userEv(1, "Old ask"),
+    ev("result", { status: "complete", duration_ms: 1, cost_usd: 0, tokens: 0 }, 2),
+  ];
+
+  it("starts a new chat from the button and keeps the old one readable", async () => {
+    const api = fakeApi({ chats: [{ chat_id: "c1" }], history: done, newChat: "c2" });
+    setup();
+    expect(await screen.findByText("Old ask")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(screen.queryByText("Old ask")).not.toBeInTheDocument());
+    expect(api.posts("/videos/v1/chats")).toHaveLength(1);
+    expect(api.posts("/chats/c1/messages")).toHaveLength(0);
+    const picker = await screen.findByRole("combobox", { name: "Chat session" });
+    expect(picker).toHaveValue("c2");
+    fireEvent.change(picker, { target: { value: "c1" } });
+    expect(await screen.findByText("Old ask")).toBeInTheDocument();
+  });
+
+  it("/new starts a new chat instead of sending a message", async () => {
+    const api = fakeApi({ chats: [{ chat_id: "c1" }], history: done, newChat: "c2" });
+    setup();
+    await screen.findByText("Old ask");
+    await ready();
+    fireEvent.change(box(), { target: { value: "/new" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(api.posts("/videos/v1/chats")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText("Old ask")).not.toBeInTheDocument());
+    expect(api.calls.filter((c) => c.path.endsWith("/messages"))).toHaveLength(0);
+    expect(box()).toHaveValue("");
+  });
+
+  it("shows the real cost and tokens under a turn that called the model", async () => {
+    const result = (seq: number, cost_usd: number, tokens: number, turn: string) =>
+      ev("result", { status: "complete", duration_ms: 900, cost_usd, tokens }, seq, turn);
+    fakeApi({
+      chats: [{ chat_id: "c1" }],
+      history: [
+        userEv(1, "Trim the intro"),
+        ev("assistant", { text: "Trimmed." }, 2),
+        result(3, 0.00617, 1234, "t1"),
+        // Saved before usage was recorded: it called the model, so zero would be false.
+        ev("user", { text: "And the outro", mentions: [], steer: false }, 4, "t2"),
+        ev("assistant", { text: "Done." }, 5, "t2"),
+        result(6, 0, 0, "t2"),
+        // Stopped before the model ran: zero is the truth.
+        ev("user", { text: "Wait", mentions: [], steer: false }, 7, "t3"),
+        result(8, 0, 0, "t3"),
+      ],
+    });
+    setup();
+    expect(await screen.findByText("0.9s · $0.0062 · 1.2k tokens")).toBeInTheDocument();
+    expect(screen.getByText("0.9s · usage not recorded")).toBeInTheDocument();
+    expect(screen.getAllByText(/\$0\.00 · 0 tokens/)).toHaveLength(1);
   });
 });

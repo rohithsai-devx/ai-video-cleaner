@@ -131,3 +131,27 @@ When you hit a non-obvious failure (bad data shape, 404-with-auth, migration col
 - **Root cause:** Some database tests insert relay fixtures that do not contain a worker payload.
 - **Fix:** Run browser tests against a separate freshly migrated database.
 - **Takeaway:** Keep the real worker off the pytest database.
+
+### A new jobs kind check does not match `kind in` (2026-12-07)
+- **Symptom:** `08_agent_jobs.sql` fails with `constraint "jobs_kind_check" for relation "jobs" already exists`.
+- **Root cause:** Postgres stores a `check (kind in (...))` as `kind = ANY (ARRAY[...])`, so a lookup for `kind in` never finds the constraint from `01_schema.sql` and the named add collides.
+- **Fix:** Drop the jobs check whose definition mentions both `kind` and `render`, then add the constraint that includes `agent`.
+- **Takeaway:** Match `pg_get_constraintdef` output, which rewrites `IN` to `ANY`, when a later migration replaces a check.
+
+### Sync stream_events v2 is not implemented (2026-12-07)
+- **Symptom:** The first editor turn fails with `NotImplementedError: stream_events(version='v2') is not supported` and the UI says the editor failed unexpectedly.
+- **Root cause:** langchain-core's synchronous `stream_events` only exists for v3 on a subclass that implements it. LangGraph tells you to use `astream_events` for v2.
+- **Fix:** Run `agent.astream_events(..., version="v2")` with `asyncio.run` on the producer thread. Tools still `wait()` onto the worker loop, which stays free while it blocks on the event queue.
+- **Takeaway:** Do not call synchronous `stream_events` v2. Keep the agent stream off the worker loop so tool coroutines can run there.
+
+### gpt-6-luna rejects tools unless reasoning effort is none (2026-12-08)
+- **Symptom:** The editor turn reaches OpenAI and fails with 400: `Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions`.
+- **Root cause:** The direct chat helper sets `reasoning_effort` to `none` when tools are present. The LangChain `ChatOpenAI` used by the agent did not, so the API default plus the bound tools was rejected.
+- **Fix:** Construct the agent and summarizer models with `reasoning_effort="none"`.
+- **Takeaway:** Any gpt-6-luna call that binds tools on `/v1/chat/completions` must send `reasoning_effort=none`.
+
+### Vision on OpenAI uses gpt-5.4, not Astra (2026-12-08)
+- **Symptom:** The Modal vision endpoint 429s after the first scene, and pointing vision at gpt-6.2-astra would still fail the subagent.
+- **Root cause:** gpt-6.2-astra accepts images on chat completions, but its tool calls require the Responses API. The vision client uses chat completions and binds tools.
+- **Fix:** Set `GEMMA_BASE_URL` to `https://api.openai.com/v1`, copy `OPENAI_API_KEY` into `GEMMA_API_KEY`, and set `GEMMA_MODEL=gpt-5.4`. The vision client sends `reasoning_effort=none`.
+- **Takeaway:** For this client, the vision model must accept images and function tools on `/v1/chat/completions`. That is `gpt-5.4`.

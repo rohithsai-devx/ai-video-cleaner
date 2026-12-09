@@ -84,8 +84,7 @@ export interface paths {
         };
         /**
          * Stream Events
-         * @description Server-sent events: frames are `event: <type>`, `id: <seq>` (saved events only), `data: <ChatEvent>`.
-         *     Saved events after Last-Event-ID are replayed first, then live ones follow.
+         * @description Server-sent events: `event: <type>`, `id: <seq>` for saved events, `data: <ChatEvent>`.
          */
         get: operations["stream_events_chats__chat_id__stream_get"];
         put?: never;
@@ -395,6 +394,26 @@ export interface paths {
         put?: never;
         /** Create Render */
         post: operations["create_render_videos__video_id__renders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{video_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Video
+         * @description Re-queue every run on this video whose latest attempt failed. 409 when nothing failed.
+         */
+        post: operations["retry_video_videos__video_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1575,7 +1594,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "render" | "voice" | "preprocess";
+            kind: "render" | "voice" | "preprocess" | "agent";
             /** Pct */
             pct: number;
             /**
@@ -2582,9 +2601,12 @@ export interface components {
         };
         /**
          * TurnRunning
-         * @description A turn is queued or running for this video and the message was not a steer.
+         * @description A turn is queued or running for this video, and the message was not a steer or was sent to
+         *     another chat. `chat_id` is the chat that owns the running turn; only that chat can steer it.
          */
         TurnRunning: {
+            /** Chat Id */
+            chat_id: string | null;
             /**
              * Code
              * @default turn_running
@@ -2766,6 +2788,8 @@ export interface components {
             duration_s: number | null;
             /** Error */
             error: string | null;
+            /** Failed Runs */
+            failed_runs: ("preprocess" | "draft" | "render" | "voice")[];
             /** Fps */
             fps: number | null;
             /** Head Version N */
@@ -3209,15 +3233,6 @@ export interface operations {
                     "application/json": components["schemas"]["InvalidRequest"];
                 };
             };
-            /** @description Not built yet */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
             /** @description Error */
             default: {
                 headers: {
@@ -3271,15 +3286,6 @@ export interface operations {
                     "application/json": components["schemas"]["InvalidRequest"];
                 };
             };
-            /** @description Not built yet */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
             /** @description Error */
             default: {
                 headers: {
@@ -3320,15 +3326,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvalidRequest"];
-                };
-            };
-            /** @description Not built yet */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Error */
@@ -3576,15 +3573,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvalidRequest"];
-                };
-            };
-            /** @description Not built yet */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Error */
@@ -3873,15 +3861,6 @@ export interface operations {
                     "application/json": components["schemas"]["InvalidRequest"];
                 };
             };
-            /** @description Not built yet */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
             /** @description Error */
             default: {
                 headers: {
@@ -3920,15 +3899,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvalidRequest"];
-                };
-            };
-            /** @description Not built yet */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Error */
@@ -4298,6 +4268,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RenderQueued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    retry_video_videos__video_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Video"];
                 };
             };
             /** @description Validation Error */

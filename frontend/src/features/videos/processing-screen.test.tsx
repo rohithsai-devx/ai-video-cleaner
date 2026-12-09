@@ -34,6 +34,7 @@ const video: Video = {
   updated_at: "2026-12-04T00:00:00Z",
   duration_s: 60,
   error: null,
+  failed_runs: [],
   fps: null,
   head_version_n: null,
   width: 1920,

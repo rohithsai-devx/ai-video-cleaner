@@ -19,6 +19,7 @@ const base: Video = {
   updated_at: "2026-12-01T00:00:00Z",
   duration_s: 95,
   error: null,
+  failed_runs: [],
   fps: null,
   head_version_n: 3,
   width: null,
@@ -37,6 +38,7 @@ function stubApi() {
   const videos = [
     base,
     { ...base, id: "v2", title: "Onboarding", status: "drafting" as const, head_version_n: null },
+    { ...base, id: "v3", title: "Export demo", failed_runs: ["render" as const] },
   ];
   vi.stubGlobal(
     "fetch",
@@ -57,6 +59,11 @@ function stubApi() {
         return Response.json({ ...v, ...JSON.parse(text) });
       }
       if (m && input.method === "DELETE") return new Response(null, { status: 204 });
+      const retry = /^\/videos\/(v\d)\/retry$/.exec(path);
+      if (retry && input.method === "POST") {
+        const v = videos.find((x) => x.id === retry[1])!;
+        return Response.json({ ...v, failed_runs: [] }, { status: 202 });
+      }
       return new Response(null, { status: 404 });
     }),
   );
@@ -138,5 +145,17 @@ describe("LibraryScreen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete video" }));
     expect(await screen.findByText("Could not delete this video.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Billing demo" })).toBeInTheDocument();
+  });
+
+  it("offers Retry only on a card with a failed run and re-queues it", async () => {
+    renderLibrary();
+    const card = (await screen.findByRole("link", { name: "Export demo" })).closest("article")!;
+    expect(within(card).getByText("An export failed")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Retry / })).toHaveLength(1);
+    fireEvent.click(within(card).getByRole("button", { name: "Retry Export demo" }));
+    await waitFor(() =>
+      expect(within(card).queryByText("An export failed")).not.toBeInTheDocument(),
+    );
+    expect(writes()).toEqual([{ method: "POST", path: "/videos/v3/retry", body: null }]);
   });
 });

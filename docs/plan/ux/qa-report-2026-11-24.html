@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Stepwise QA, 24 Nov</title>
+<style>
+  :root { --sp-measure: 78ch; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; display: grid; gap: 28px; }
+  header p { color: var(--sp-muted); max-width: var(--sp-measure); margin: 6px 0 0; }
+  .eyebrow { font: 500 12px/1 var(--sp-font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--sp-muted); }
+  h1 { margin: 6px 0 0; }
+  h2 { margin: 0 0 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .tile { border: 1px solid var(--sp-border); border-radius: var(--sp-radius); padding: 12px 14px; background: var(--sp-surface); }
+  .tile b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--sp-muted); font-size: 13px; }
+  .wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--sp-border); }
+  th { color: var(--sp-muted); font-weight: 500; white-space: nowrap; }
+  td.num, th.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  code { font-size: 12.5px; }
+  .score { font: 600 13px var(--sp-font-mono); white-space: nowrap; }
+  .pill { display: inline-block; font: 600 11px var(--sp-font-mono); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--sp-border); white-space: nowrap; }
+  .fixed { color: var(--sp-chart-2); border-color: currentColor; }
+  .open { color: var(--sp-chart-4); border-color: currentColor; }
+  .ok { color: var(--sp-chart-1); border-color: currentColor; }
+  ul { margin: 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  .note { color: var(--sp-muted); font-size: 13px; }
+</style>
+</head>
+<body class="auto">
+<main>
+  <header>
+    <span class="eyebrow">Real-user QA · local stack · real providers · 24 Nov 2026</span>
+    <h1>Stepwise QA after the review UX waves</h1>
+    <p>I signed in as the owner of videos 1 and 2 and used only the UI: Fix with AI, a hand edit, an open question, a render, the Done screen and Clean again on video 1, then Send to AI and Undo on video 2. A log watcher tied each click to its API and worker lines. Bugs I could fix safely are fixed and committed (<code>229dd79</code>). Design questions are listed for you at the end.</p>
+  </header>
+
+  <section class="tiles" aria-label="Headline numbers">
+    <div class="tile"><b>7.0/10</b><span>overall experience, up from roughly 4 before the waves</span></div>
+    <div class="tile"><b>0</b><span>5xx errors or failures on your runs</span></div>
+    <div class="tile"><b>4m 14s</b><span>video 1 rerun to review (estimate said ~8 min), no agent flags</span></div>
+    <div class="tile"><b>−16.6 LUFS</b><span>render loudness, true peak −2.4 dBTP (passes)</span></div>
+    <div class="tile"><b>13</b><span>bugs fixed with a regression test each</span></div>
+    <div class="tile"><b>5</b><span>open questions for you</span></div>
+  </section>
+
+  <section>
+    <h2>Ratings</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>Area</th><th>Score</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>Sign in and library</td><td class="score">8/10</td><td>Fast and clear. Weak points: "Needs review" cards open the run page instead of the editor, and the status label read "Agent writing the script" during preprocessing.</td></tr>
+        <tr><td>Run progress</td><td class="score">7/10</td><td>The steps and the "1 change ready. 1 needs your call." banner are clear, and the estimate was pessimistic (4 min actual). The title was not a link back to the video page (fixed).</td></tr>
+        <tr><td>Review editor</td><td class="score">7/10</td><td>The fixing state, Undo bar, counts and render dialog all behaved as designed. Before the fixes, scroll jumps and stale per-scene targets made it feel unstable. The suggestion copy is still repetitive.</td></tr>
+        <tr><td>Fix with AI / Send to AI</td><td class="score">6/10</td><td>Fixes take ~85 s when the worker is free and up to 5 min when it is busy, with no progress beyond a banner. A card fix also reworded lines it was not asked about.</td></tr>
+        <tr><td>Questions (spots)</td><td class="score">6/10</td><td>Answers survive a fix, and the default is shown at render. The choices do not always answer the question asked, and there is no "keep as is".</td></tr>
+        <tr><td>Done screen and Clean again</td><td class="score">7/10</td><td>Past attempts, the right run's stats and remembered settings all work. Before the fixes the caption and summary contradicted the stats, and the Clean again page played the wrong file.</td></tr>
+        <tr><td>Output quality</td><td class="score">7/10</td><td>The rerun's script is specific and follows the screen, loudness is correct, and the agent converged without hitting the cap. AI narration made video 1 slightly longer than the original (0:49 vs 0:48).</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Action to backend timeline</h2>
+    <div class="wrap"><table>
+      <thead><tr><th class="num">Time</th><th>What I did</th><th>Backend</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td class="num">19:23</td><td>Signed in, opened library</td><td>200s</td><td><span class="pill ok">ok</span> 2 videos, both "Needs review"</td></tr>
+        <tr><td class="num">19:24:10</td><td>Video 1 · Fix with AI on 0:00–0:10</td><td><code>POST /fix 202</code>, worker calls the providers</td><td><span class="pill ok">ok</span> landed v3 at 19:25:36; earlier answer kept</td></tr>
+        <tr><td class="num">19:26:14</td><td>Edited a script line, saved</td><td><code>POST /preview 200</code>, <code>PUT /proposal 200</code></td><td><span class="pill ok">ok</span> v4; Undo bar cleared</td></tr>
+        <tr><td class="num">19:26:35</td><td>Render anyway, 1 question open</td><td><code>POST /approve 202</code></td><td><span class="pill ok">ok</span> done 19:26:57; dialog named the AI's default</td></tr>
+        <tr><td class="num">19:27:32</td><td>Clean again (AI voice, review on, settings remembered)</td><td><code>POST /videos/{id}/runs 202</code></td><td><span class="pill ok">ok</span> review at 19:31:46, flags [] (converged)</td></tr>
+        <tr><td class="num">19:28:22</td><td>Video 2 · Send to AI (free text)</td><td><code>POST /fix 202</code>, queued behind video 1</td><td><span class="pill open">slow</span> landed 19:33:46 (5 min 24 s)</td></tr>
+        <tr><td class="num">19:34:00</td><td>Video 2 · Undo</td><td><code>POST /proposal/restore 200</code></td><td><span class="pill ok">ok</span> v3 restored; a real 1.2 s freeze blocks render</td></tr>
+        <tr><td class="num">19:35:18</td><td>Video 1 rerun · answered, saved, rendered</td><td><code>PUT 200</code>, <code>POST /approve 202</code></td><td><span class="pill ok">ok</span> done 19:35:37; output run moved to the rerun</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">No 5xx responses and no errors on your runs. The only worker errors came from leftover test runs in the shared local database (see Environment).</p>
+  </section>
+
+  <section>
+    <h2>Fixed during QA</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>Seen</th><th>Now</th><th></th></tr></thead>
+      <tbody>
+        <tr><td>Editor promised 0:48 → 0:41; the render was 49.4 s (AI voice stretches the picture)</td><td>Header shows the fitted length that will render</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Page jumped to mid-page on load, after a fix and after Undo</td><td>No window scroll; the panel scrolls only on a seek or click</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Badge said "Ready to render" while fixing or with unsaved edits</td><td>"Fixing…" / "Save to render"</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Script tab showed retired "target 4 to 9.7 s" and stale Flagged badges</td><td>Measured seconds only; flagged only for a real blocking issue</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Undo bar listed "Kept 0:15–0:15"</td><td>Zero-length items dropped</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>"1 change ready. All are applied already." and "1 problem … Fix them"</td><td>Singular and plural agree</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Done caption said "of your original recording" on the Cleaned tab</td><td>Follows the tab</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Done summary said pauses and retakes were gone while stats showed 0</td><td>Built from the stats</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Clean again page played the cleaned render beside "saved as it is"</td><td>Plays the original</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>No UI route from a run to its video page</td><td>Run title links to the video</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Key-term card said "the speaker said" for on-screen headings</td><td>"said or the screen shows"</td><td><span class="pill fixed">fixed</span></td></tr>
+        <tr><td>Worker logged nothing on success, so actions could not be traced</td><td>Stage start/end with elapsed seconds, and the fix outcome</td><td><span class="pill fixed">fixed</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Open: your call</h2>
+    <ul>
+      <li><b>A card fix reaches beyond its card.</b> Fix with AI on 0:00–0:10 also reworded 0:26 and 0:37. Scope a card fix to its block, or keep letting the loop fix whatever the hard checks need?</li>
+      <li><b>Question choices.</b> "Should the Jev article walkthrough stay?" offered "Speed up the article tour" / "Skip the cover-story intro", with no "keep as is". Should the spot writer always add a keep option and match the question's form?</li>
+      <li><b>One worker, one task at a time.</b> A fix waited ~5 min behind a full run. Run fixes on their own queue or worker?</li>
+      <li><b>Suggestion volume.</b> Key-term suggestions repeat the same nav-bar terms on 4 cards. Group them into one card per run, or drop terms that only appear in navigation chrome?</li>
+      <li><b>Cleaned can be longer than the original</b> under AI voice (0:49 vs 0:48), and the Done screen then says "0:00 shorter". Allow it and say "about the same length", or ask the writer to stay under the source length?</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Environment notes</h2>
+    <ul>
+      <li>The local database is shared with the test suites (about 21k test users, ~35k outbox rows). The dev worker drains leftover test runs and logs failures for <code>gs://test*</code> buckets. This is harmless, but it hides real errors and races the tests (the project notes already warn about it). Suggest a separate dev database, or a cleanup script.</li>
+      <li>The worker and API were stopped while the fix workflow ran the backend tests, then restarted. All checks pass: backend 535, frontend 292, pyright, ruff, typecheck, lint, layout.</li>
+      <li>The recording of the session was saved to your Downloads as <code>stepwise_qa_review_fix_render_rerun.gif</code>.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

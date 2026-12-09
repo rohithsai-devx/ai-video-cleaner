@@ -33,6 +33,12 @@ import { removeVideo, replaceVideo, type LibraryData } from "./library-cache";
 import { formatDuration, statusBadge, videoHref } from "./video-status";
 
 const PAGE_SIZE = 12;
+const FAILED_LABEL: Record<Video["failed_runs"][number], string> = {
+  preprocess: "Preparing the recording failed",
+  draft: "The first draft failed",
+  render: "An export failed",
+  voice: "Narration failed",
+};
 const LIST_KEY = ["videos", "list"];
 const TITLE_MAX = 200;
 
@@ -257,6 +263,7 @@ function VideoCard({
   const [error, setError] = useState<string | null>(null);
   const rename = $api.useMutation("patch", "/videos/{video_id}");
   const remove = $api.useMutation("delete", "/videos/{video_id}");
+  const retry = $api.useMutation("post", "/videos/{video_id}/retry");
   const menuButton = useRef<HTMLButtonElement>(null);
   const badge = statusBadge(video);
   const dur = formatDuration(video.duration_s);
@@ -288,6 +295,14 @@ function VideoCard({
     remove.mutate(path, {
       onSuccess: onDeleted,
       onError: () => setError("Could not delete this video."),
+    });
+  }
+
+  function retryFailed() {
+    setError(null);
+    retry.mutate(path, {
+      onSuccess: (data) => onRenamed(asSchema("Video", data)),
+      onError: () => setError("Could not retry this video."),
     });
   }
 
@@ -347,6 +362,19 @@ function VideoCard({
             <Badge tone={badge.tone}>{badge.label}</Badge>
             <span>{cardMeta(video, now)}</span>
           </div>
+          {video.failed_runs.length ? (
+            <div className="flex flex-wrap items-center gap-2 text-[13px] text-danger">
+              <span>{video.failed_runs.map((run) => FAILED_LABEL[run]).join(" · ")}</span>
+              <Button
+                variant="secondary"
+                onClick={retryFailed}
+                disabled={retry.isPending}
+                aria-label={`Retry ${video.title}`}
+              >
+                {retry.isPending ? "Retrying…" : "Retry"}
+              </Button>
+            </div>
+          ) : null}
           {error ? (
             <p role="alert" className="text-[13px] text-danger">
               {error}

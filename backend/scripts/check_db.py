@@ -1,4 +1,4 @@
-"""Fresh-migrate a throwaway database, run 03_rls_tests.sql, exit nonzero on any FAIL or ERROR.
+"""Fresh-migrate a throwaway database, run every *_tests.sql file, exit nonzero on any FAIL or ERROR.
 
 The test file is psql-flavoured; it is run statement by statement (like psql with ON_ERROR_STOP off),
 so no psql binary is needed. Seeding runs as the admin role, which is test-only.
@@ -13,7 +13,7 @@ import uuid
 import psycopg
 from migrate import SQL_DIR, apply_migrations, drop_database, load_dotenv, recreate_database, with_dbname
 
-TESTS = SQL_DIR / "03_rls_tests.sql"
+TESTS = sorted(SQL_DIR.glob("*_tests.sql"))
 
 
 def split_statements(text: str) -> list[str]:
@@ -77,20 +77,21 @@ def run_tests(url: str) -> tuple[int, int, int]:
 
     with psycopg.connect(url, autocommit=True) as conn:
         conn.add_notice_handler(note)
-        for stmt in split_statements(TESTS.read_text()):
-            try:
-                cur = conn.execute(stmt.encode())
-                if cur.description is not None:
-                    for row in cur.fetchall():
-                        text = " ".join(str(v) for v in row)
-                        if "PASS" in text or "FAIL" in text:
-                            print(text)
-                        passes += text.startswith("PASS")
-                        fails += "FAIL" in text
-            except psycopg.Error as e:
-                errors += 1
-                first = stmt.splitlines()[0][:100]
-                print(f"ERROR: {str(e).strip().splitlines()[0]}  <- {first}")
+        for path in TESTS:
+            for stmt in split_statements(path.read_text()):
+                try:
+                    cur = conn.execute(stmt.encode())
+                    if cur.description is not None:
+                        for row in cur.fetchall():
+                            text = " ".join(str(v) for v in row)
+                            if "PASS" in text or "FAIL" in text:
+                                print(text)
+                            passes += text.startswith("PASS")
+                            fails += "FAIL" in text
+                except psycopg.Error as e:
+                    errors += 1
+                    first = stmt.splitlines()[0][:100]
+                    print(f"ERROR: {str(e).strip().splitlines()[0]}  <- {first}")
     return passes, fails, errors
 
 

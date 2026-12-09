@@ -26,6 +26,7 @@ test("record a few seconds, stop, upload, and land on the uploaded video", async
   await expect(timer).toBeVisible();
   await expect(timer).toContainText("00:03", { timeout: 10_000 });
   await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "Prepare the draft" }).click();
 
   await page.waitForURL(/\/videos\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   const videoId = page.url().split("/").pop()!;

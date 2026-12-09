@@ -1,4 +1,4 @@
-"""Deferred chat routes accept their typed requests."""
+"""Chat routes answer for a real chat; a missing one is a normal not-found."""
 
 import uuid
 
@@ -22,11 +22,13 @@ ROUTES: list[tuple[str, str, object]] = [
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES, ids=[f"{m} {p}" for m, p, _ in ROUTES])
-async def test_route_is_a_501_contract(api: httpx.AsyncClient, method: str, path: str, body: object) -> None:
+async def test_missing_chat_is_not_found(
+    api: httpx.AsyncClient, method: str, path: str, body: object
+) -> None:
     h = await _user(api)
     r = await api.request(method, path, json=body, headers=h)
-    assert r.status_code == 501, r.text
-    assert r.json()["code"] == "not_implemented"
+    assert r.status_code == 404, r.text
+    assert r.json()["code"] == "not_found"
 
 
 async def test_routes_still_require_auth(api: httpx.AsyncClient) -> None:
@@ -51,4 +53,4 @@ async def test_chat_view_parses_before_the_501(api: httpx.AsyncClient) -> None:
     h = await _user(api)
     view = {"playhead_out_t": 3.5, "selection": {"kind": "title", "ids": ["t1"]}, "panel": "style"}
     r = await api.post(f"/chats/{ID}/messages", json={"text": "make this shorter", "view": view}, headers=h)
-    assert r.status_code == 501, r.text
+    assert r.status_code == 404, r.text

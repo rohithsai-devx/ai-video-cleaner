@@ -1,0 +1,190 @@
+<style>
+  .hero { padding: 28px; border: 1px solid var(--border); border-radius: 18px; background: linear-gradient(135deg, rgba(99,102,241,.12), rgba(16,185,129,.06)); margin-bottom: 24px; }
+  .hero h2 { margin: 0 0 8px; font-size: 30px; }
+  .hero p { max-width: 920px; margin: 0; line-height: 1.6; }
+  .badge { display:inline-block; padding:4px 9px; border-radius:999px; background:rgba(16,185,129,.14); color:#34d399; font-size:12px; font-weight:700; letter-spacing:.04em; margin-bottom:12px; }
+  .flow { display:flex; align-items:stretch; gap:8px; overflow-x:auto; padding:8px 0 14px; }
+  .node { min-width:150px; flex:1; padding:14px; border:1px solid var(--border); border-radius:12px; background:var(--card-bg); }
+  .node strong { display:block; margin-bottom:6px; }
+  .node small { display:block; opacity:.75; line-height:1.45; }
+  .node.agent { border-color:#818cf8; box-shadow:inset 0 0 0 1px rgba(129,140,248,.15); }
+  .node.safe { border-color:#34d399; }
+  .arrow { align-self:center; font-size:22px; opacity:.55; }
+  .loop { margin: 8px 0 0; padding:18px; border:1px dashed #818cf8; border-radius:14px; background:rgba(99,102,241,.055); }
+  .loop-track { display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap; }
+  .loop-step { padding:9px 13px; border-radius:9px; background:rgba(99,102,241,.13); font-weight:650; }
+  .loop-caption { text-align:center; margin:12px 0 0; font-size:13px; opacity:.78; }
+  .compare { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .panel { padding:18px; border:1px solid var(--border); border-radius:14px; }
+  .panel.current { opacity:.82; }
+  .panel.proposed { border-color:rgba(52,211,153,.55); }
+  .panel h3 { margin-top:0; }
+  .filemap { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .filegroup { padding:16px; border:1px solid var(--border); border-radius:12px; }
+  .filegroup h3 { margin:0 0 10px; font-size:16px; }
+  .file { padding:9px 0; border-top:1px solid var(--border); }
+  .file:first-of-type { border-top:0; }
+  .file code { font-size:12px; overflow-wrap:anywhere; }
+  .file div { font-size:12px; opacity:.75; margin-top:3px; line-height:1.45; }
+  pre { padding:16px; border-radius:12px; overflow:auto; font-size:12px; line-height:1.55; border:1px solid var(--border); }
+  .warning { padding:14px 16px; border-left:3px solid #f59e0b; background:rgba(245,158,8,.08); line-height:1.55; }
+  .docs { font-size:13px; line-height:1.7; }
+  .docs a { color:#818cf8; }
+  .phase { display:grid; grid-template-columns:34px 1fr; gap:10px; margin:12px 0; }
+  .phase-num { width:30px; height:30px; display:grid; place-items:center; border-radius:50%; background:rgba(99,102,241,.15); color:#a5b4fc; font-weight:700; }
+  .phase p { margin:3px 0 0; opacity:.76; font-size:13px; line-height:1.5; }
+  @media (max-width: 850px) { .compare,.filemap { grid-template-columns:1fr; } .hero h2 { font-size:24px; } }
+</style>
+
+<div class="hero">
+  <span class="badge">STEP 4 · PROPOSED CHANGE MAP</span>
+  <h2>One agent module. One per-turn tool factory.<br>No hand-written stage graph.</h2>
+  <p>The agent chooses its next action through Deep Agents. Our code supplies scoped context, safe tools, versioned prompts/skills, mechanical limits, persistence, and streaming. Turn 0 and chat turns use the same definition.</p>
+</div>
+
+<div class="section">
+  <h2>Before → after</h2>
+  <div class="compare">
+    <div class="panel current">
+      <h3>Today: Step 3 stub</h3>
+      <div class="flow" style="display:block">
+        <div class="node"><strong>Preprocess</strong><small>Build context index and frames</small></div>
+        <div style="text-align:center;padding:4px">↓</div>
+        <div class="node"><strong><code>pipeline/upload.py</code></strong><small>Python directly constructs one clip per active segment</small></div>
+        <div style="text-align:center;padding:4px">↓</div>
+        <div class="node"><strong>Draft + v1 → ready</strong><small>No agent decision-making</small></div>
+      </div>
+      <p><code>chats/router.py</code> exists, but every chat and turn route returns <strong>501</strong>.</p>
+    </div>
+    <div class="panel proposed">
+      <h3>Proposed: one agent, two entry kinds</h3>
+      <div class="flow" style="display:block">
+        <div class="node safe"><strong>Turn 0 or chat message</strong><small>Same agent definition; different user input and completion behavior</small></div>
+        <div style="text-align:center;padding:4px">↓</div>
+        <div class="node agent"><strong><code>StepwiseAgent.run()</code></strong><small>Build scoped graph, stream Deep Agents events, enforce stop and limits</small></div>
+        <div style="text-align:center;padding:4px">↓</div>
+        <div class="node safe"><strong>Draft revisions + chat events</strong><small>Every edit uses the existing ops/CAS module; clients receive SSE</small></div>
+      </div>
+      <p>Turn 0 additionally saves <strong>“AI draft” v1</strong> and marks the video ready.</p>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Runtime wiring</h2>
+  <div class="flow">
+    <div class="node"><strong>HTTP / upload</strong><small>Create chat + queued turn and outbox row in one transaction</small></div>
+    <div class="arrow">→</div>
+    <div class="node"><strong>Agent worker</strong><small>Claim one turn; bind <code>app.workspace_id</code> per transaction</small></div>
+    <div class="arrow">→</div>
+    <div class="node agent"><strong>StepwiseAgent</strong><small>Load history, current draft, runtime context, prompt and skills</small></div>
+    <div class="arrow">→</div>
+    <div class="node safe"><strong>Event mapper</strong><small>Save durable events; publish live phases/deltas; finalize result</small></div>
+  </div>
+
+  <div class="loop">
+    <div class="label">DEEP AGENTS OWNS THIS LOOP</div>
+    <div class="loop-track">
+      <span class="loop-step">Read context</span><span>→</span>
+      <span class="loop-step">Choose next action</span><span>→</span>
+      <span class="loop-step">Call tool / QuickJS</span><span>→</span>
+      <span class="loop-step">Observe result</span><span>↺</span>
+    </div>
+    <p class="loop-caption">Exit on the agent’s answer, stop request, or mechanical limit. We do <strong>not</strong> add stages, redo gates, quality thresholds, or a separate planner.</p>
+  </div>
+</div>
+
+<div class="section">
+  <h2>The small interface</h2>
+  <pre><code># The worker sees one module, not the Deep Agents object graph.
+agent = StepwiseAgent(models=model_factory, tools=tool_factory)
+await agent.run(turn_request, emit=event_sink.emit)
+
+# Inside StepwiseAgent, compiled fresh with per-turn scoped tools/context:
+create_deep_agent(
+    model=models.chat_model("agent"),
+    tools=tool_factory.build(context),
+    system_prompt=prompts.for_turn(context),
+    context_schema=AgentContext,
+    backend=ReadOnlyStepwiseBackend(...),
+    skills=["/skills/"],
+    subagents=[vision_subagent],       # only if the spike passes
+    middleware=[
+        CodeInterpreterMiddleware(mode="turn", ptc=allowed_tool_names),
+        TurnControlMiddleware(...),     # stop, steer, cost/call/time limits
+    ],
+    checkpointer=MemorySaver(),          # within-turn only
+)</code></pre>
+  <p><strong>Dynamic</strong> means the same class composes turn-specific context, instructions, tools and skills. Prompts and skill bodies remain versioned files, not arbitrary runtime Python or hidden database configuration.</p>
+</div>
+
+<div class="section">
+  <h2>File map</h2>
+  <div class="filemap">
+    <div class="filegroup">
+      <h3>New: agent module</h3>
+      <div class="file"><code>backend/app/agent/agent.py</code><div><code>StepwiseAgent</code>: graph construction and <code>astream_events</code>; the only caller-facing agent interface.</div></div>
+      <div class="file"><code>backend/app/agent/context.py</code><div>Immutable run context and turn request/result types.</div></div>
+      <div class="file"><code>backend/app/agent/tools/</code><div>Tool factory plus focused draft, context, media, voice and job tools. Factory binds tenant/video/turn context per run.</div></div>
+      <div class="file"><code>backend/app/agent/backend.py</code><div>Physically read-only virtual files for context, frames and current draft. Notes writes use a scoped tool, not general filesystem writes.</div></div>
+      <div class="file"><code>backend/app/agent/events.py</code><div>LangChain/Deep Agents event → typed <code>ChatEvent</code> mapping.</div></div>
+      <div class="file"><code>backend/app/agent/vision.py</code><div>Vision subagent after a passing spike; otherwise the documented <code>describe_range</code> fallback.</div></div>
+      <div class="file"><code>backend/app/agent/prompts/system.md</code><div>Base role, editing principles and response style.</div></div>
+      <div class="file"><code>backend/app/agent/skills/*/SKILL.md</code><div><code>first-draft</code>, <code>voice-fit</code>, <code>captions</code>, <code>zoom-and-cursor</code>; progressively disclosed.</div></div>
+    </div>
+
+    <div class="filegroup">
+      <h3>Edit: wire real turn execution</h3>
+      <div class="file"><code>backend/app/chats/router.py</code><div>Replace 501 handlers with real chat, message, event, SSE and stop routes.</div></div>
+      <div class="file"><code>backend/app/chats/service.py</code> <em>(new)</em><div>Turn creation, one-active-turn rule, append-only events, steer/stop, transactional outbox enqueue.</div></div>
+      <div class="file"><code>backend/app/chats/stream.py</code> <em>(new)</em><div>Saved-event replay, Last-Event-ID resume, then live chat events.</div></div>
+      <div class="file"><code>backend/app/pipeline/upload.py</code><div>Remove inline draft construction; enqueue turn 0 after preprocessing.</div></div>
+      <div class="file"><code>backend/app/pipeline/worker.py</code><div>Register the agent consumer; serialize turns per video.</div></div>
+      <div class="file"><code>backend/app/shared/db/job_relay.py</code><div>Handle agent payloads by <code>turn_id</code>; do not pretend agent turns are media Jobs.</div></div>
+      <div class="file"><code>backend/app/providers/</code><br><code>backend/app/shared/config.py</code><div>Add <code>chat_model(role)</code>, callbacks and model settings behind the provider factory.</div></div>
+      <div class="file"><code>backend/pyproject.toml</code> + <code>uv.lock</code><div>Pin Deep Agents, QuickJS and LangChain model dependencies after the spikes.</div></div>
+    </div>
+
+    <div class="filegroup">
+      <h3>New migrations and tests</h3>
+      <div class="file"><code>backend/migrations/06_agent_chats.sql</code><div><code>chats</code>, <code>agent_turns</code>, <code>chat_events</code>, constraints, per-role grants and FORCE RLS. Applied migrations stay untouched.</div></div>
+      <div class="file"><code>backend/migrations/07_agent_rls_tests.sql</code><div>Tenant isolation, worker/API grants, active-turn uniqueness and event immutability checks.</div></div>
+      <div class="file"><code>backend/tests/agent/</code><br><code>backend/tests/chats/</code><div>Tool contracts, stale-rev behavior, prompt/skill loading, event mapping, stop/steer, resume, limits and turn 0.</div></div>
+      <div class="file"><code>backend/tests/pipeline/test_upload.py</code><div>Prove preprocessing enqueues turn 0 instead of writing the stub.</div></div>
+      <div class="file"><code>evals/run_eval.py</code> + focused fixtures <em>(new)</em><div>Real agent-loop replay/evaluation at the public tool and draft seams.</div></div>
+    </div>
+
+    <div class="filegroup">
+      <h3>Reuse / regenerate, not rewrite</h3>
+      <div class="file"><code>backend/app/edits/ops.py</code><br><code>backend/app/edits/service.py</code><div>Reuse the single ops path with <code>by="agent"</code> and <code>turn_id</code>. Change only where event/result integration proves necessary.</div></div>
+      <div class="file"><code>backend/openapi.json</code><br><code>frontend/src/api/generated/schema.d.ts</code><div>Regenerate only if the settled typed contract changes.</div></div>
+      <div class="file"><code>frontend/src/features/editor/</code><div>No planned rewrite. The chat UI already exists; browser verification should expose integration gaps before frontend edits.</div></div>
+      <div class="file"><code>docs/design/stepwise-editor.md</code><div>Record spike outcomes and any builder decisions; keep one design source of truth.</div></div>
+      <div class="file"><code>backend/.env.example</code><br><code>README.md</code><div>Document model/interpreter configuration and the agent worker.</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Sandbox decision from LangChain’s MCP docs</h2>
+  <div class="warning"><strong>QuickJS is the code sandbox, not an OS shell.</strong> It supports loops, branching, retries, parallel tool calls and per-turn variables. It has no host filesystem, network, package manager or clock by default. Use <code>mode="turn"</code> to match Stepwise’s per-turn interpreter-state decision.</div>
+  <p>The MCP docs also warn that QuickJS <code>fs</code> bypasses tool-level filesystem permissions. Therefore the backend itself must be incapable of writes; <code>apply_ops</code> remains the only draft mutation path. A full Modal/E2B/shell sandbox is unnecessary for video editing and would enlarge the security surface.</p>
+</div>
+
+<div class="section">
+  <h2>Implementation sequence</h2>
+  <div class="phase"><div class="phase-num">0</div><div><strong>Two throwaway spikes</strong><p>Pin compatible packages and prove QuickJS PTC + per-turn state; prove Gemma tool calling or select <code>describe_range</code>. No production implementation until these outcomes are explicit.</p></div></div>
+  <div class="phase"><div class="phase-num">1</div><div><strong>Durable chat/turn seam</strong><p>Migrations + RLS, chat routes, event storage/replay, outbox delivery and stop/steer state.</p></div></div>
+  <div class="phase"><div class="phase-num">2</div><div><strong>Agent module + tool factory</strong><p>Read-only backend, prompts/skills, tools, provider models, event mapping, interpreter and mechanical controls.</p></div></div>
+  <div class="phase"><div class="phase-num">3</div><div><strong>Turn 0 and product verification</strong><p>Replace the stub; verify real first draft, chat edits, reconnect, steer and stop through API/UI. Then run the full repo gates and focused agent evals.</p></div></div>
+</div>
+
+<div class="section docs">
+  <h2>Documentation consulted through the configured LangChain MCP</h2>
+  <ul>
+    <li><a href="https://reference.langchain.com/python/deepagents/graph/create_deep_agent">create_deep_agent reference</a> — model, tools, prompt, skills, backend, context and middleware arguments.</li>
+    <li><a href="https://docs.langchain.com/oss/python/deepagents/interpreters">Deep Agents interpreters</a> — QuickJS isolation, PTC, <code>mode="turn"</code> and the <code>fs</code> permission warning.</li>
+    <li><a href="https://docs.langchain.com/oss/python/deepagents/overview#code-execution">Code execution</a> — interpreter versus OS sandbox distinction.</li>
+    <li><a href="https://docs.langchain.com/oss/python/deepagents/customization#examples">Deep Agents customization</a> — read-only filesystem tool allowlist and skills middleware.</li>
+  </ul>
+</div>

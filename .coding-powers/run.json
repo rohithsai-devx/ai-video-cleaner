@@ -1,20 +1,20 @@
 {
   "schemaVersion": 2,
-  "taskClass": "C3",
-  "task": "Stepwise editor step 1: remove runs/proposals/review/fix/LangGraph agent code and reset the schema to a new baseline (docs/design/stepwise-editor.md \u00a716)",
-  "phase": "verify",
+  "taskClass": "C2",
+  "task": "Editor turn: stream, steer, look, cost, and draft score",
+  "phase": "done",
   "fixedPoints": {
-    "base": "897febf",
+    "base": "e9d8ab6e85a94ee29ef0f4c2bb35aa1ad0d34e2a",
     "head": null
   },
   "artifacts": {
     "context": ".coding-powers/context.json",
     "acceptance": ".coding-powers/acceptance.json",
-    "specs": "docs/design/stepwise-editor.md",
+    "specs": ".coding-powers/specs/editor-turn.md",
     "results": ".coding-powers/acceptance.json",
     "handoff": null
   },
-  "nextAction": "Owner review of step 1 diff, then commit; then build step 2 (horizontal FE with typed mock layer)",
+  "nextAction": "A first-draft or chat Q&A eval still needs a runner. agent_eval only scores a saved document.",
   "blockers": [],
-  "updatedAt": "2026-12-04T19:30:00.000Z"
+  "updatedAt": "2026-12-07T07:00:00.000Z"
 }

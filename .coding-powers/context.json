@@ -1,1 +1,37 @@
-{"schemaVersion":2,"active":{"task":"Stepwise editor step 1","paths":["backend","frontend","evals"],"facts":["design: docs/design/stepwise-editor.md","local postgres: localhost:54329 db avc (docker translucent-science-a8d82136-postgres-1)","pytest and check_db share the avc DB: never run them concurrently"]}}
+{
+  "schemaVersion": 2,
+  "source": {
+    "commit": "e9d8ab6e85a94ee29ef0f4c2bb35aa1ad0d34e2a",
+    "dirty": true,
+    "statusHash": null,
+    "verifiedAt": "2026-12-07T07:00:00.000Z"
+  },
+  "active": {
+    "task": "Editor turn: stream, steer, look, cost, and draft score",
+    "spec": ".coding-powers/specs/editor-turn.md",
+    "decisions": [
+      "No code interpreter. context_slice returns one source range.",
+      "Agent jobs use kind agent. The tool result is a column, not the public job body.",
+      "The draft scorer does not launch a model."
+    ],
+    "blockers": [],
+    "nextAction": "A first-draft or chat Q&A eval still needs a runner. agent_eval only scores a saved document.",
+    "paths": [
+      "backend/app/agent/run.py",
+      "backend/app/agent/turn_gate.py",
+      "backend/app/agent/stills.py",
+      "backend/migrations/08_agent_jobs.sql",
+      "evals/agent_eval.py"
+    ],
+    "nodeIds": [],
+    "edgeIds": [],
+    "factIds": [],
+    "riskIds": []
+  },
+  "nodes": [],
+  "edges": [],
+  "queries": [],
+  "facts": [],
+  "risks": [],
+  "archive": ".coding-powers/context-archive.jsonl"
+}

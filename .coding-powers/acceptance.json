@@ -1,47 +1,99 @@
 {
   "schemaVersion": 1,
-  "task": "Stepwise editor step 1: removal and schema reset",
-  "originalFailureCheck": "Old stage-driven code (app/agent, app/runs, review/fix UI, run-coupled pipeline) still present and wired",
+  "task": "Editor turn: stream, steer, look, cost, and draft score",
+  "originalFailureCheck": "A turn finished in one blocking call. The chat stayed quiet, steer and stop missed the running turn, and look showed the source frame.",
   "cases": [
     {
-      "id": "backend-green",
-      "behavior": "Kept backend builds and its tests pass with old code removed",
-      "seam": "backend/",
-      "verifier": "cd backend && uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run python scripts/check_layout.py && uv run pytest -q",
+      "id": "prompt-and-index",
+      "behavior": "The model text maps the playhead to a source second and clip, names mentions, and the index uses virtual frame paths with notes merged in.",
+      "seam": "backend/app/agent/prompt.py",
+      "verifier": "cd backend && uv run pytest tests/agent/test_prompt.py tests/agent/test_files.py -q --tb=line",
       "status": "pass",
-      "evidence": "pass: ruff, format, pyright 0 errors, layout ok, pytest 122 passed 1 skipped (local avc reset to baseline)"
+      "evidence": [
+        "cd backend && uv run pytest tests/agent tests/chats ../evals/tests/test_agent_eval.py -q --tb=short: test_user_turn_maps_the_playhead_and_names_mentions and test_files passed"
+      ],
+      "verification": {
+        "requiredMode": "simulated",
+        "actualMode": "simulated",
+        "environment": "local unit tests, no database"
+      }
     },
     {
-      "id": "no-old-refs",
-      "behavior": "No references to runs/proposals/agent graph/LangGraph remain in backend app, tests or deps",
-      "seam": "backend/app, backend/tests, backend/pyproject.toml",
-      "verifier": "git grep -nE 'app\\.(agent|runs)|langgraph|RunSummary|proposal|run_id' -- backend/app backend/tests backend/pyproject.toml returns nothing",
+      "id": "stop-and-steer",
+      "behavior": "Stop ends the turn before the next model call. A pending steer is injected as a user message before that call.",
+      "seam": "backend/app/agent/turn_gate.py",
+      "verifier": "cd backend && uv run pytest tests/agent/test_prompt.py::test_turn_gate_ends_when_stopped_and_injects_a_steer -q --tb=line",
       "status": "pass",
-      "evidence": "pass: git grep over backend/app, tests, scripts, pyproject and frontend/src, e2e returns nothing"
+      "evidence": [
+        "cd backend && uv run pytest tests/agent/test_prompt.py -q --tb=line: test_turn_gate_ends_when_stopped_and_injects_a_steer passed"
+      ],
+      "verification": {
+        "requiredMode": "simulated",
+        "actualMode": "simulated",
+        "environment": "local unit test of the gate"
+      }
     },
     {
-      "id": "db-baseline",
-      "behavior": "Empty database migrates with the new 01-03 baseline; RLS tests pass; only kept tables exist",
-      "seam": "backend/migrations, scripts/migrate.py, scripts/check_db.py",
-      "verifier": "migrate + check_db against a fresh database",
+      "id": "look-window",
+      "behavior": "look chooses the shared zoomed view window for an output time, and a title card covers that time with its text.",
+      "seam": "backend/app/agent/stills.py",
+      "verifier": "cd backend && uv run pytest tests/agent/test_stills.py::test_frame_window_zooms_into_the_click -q --tb=line",
       "status": "pass",
-      "evidence": "pass: avc dropped and recreated, migrate applied 01-02, check_db 28/28 RLS tests"
+      "evidence": [
+        "cd backend && uv run pytest tests/agent/test_stills.py -q --tb=line: test_frame_window_zooms_into_the_click passed"
+      ],
+      "verification": {
+        "requiredMode": "simulated",
+        "actualMode": "simulated",
+        "environment": "local unit test, ffmpeg not required for the window"
+      }
     },
     {
-      "id": "frontend-green",
-      "behavior": "Frontend without review/runs features typechecks, lints, tests, builds; generated API types match the backend",
-      "seam": "frontend/",
-      "verifier": "cd frontend && npm run typecheck && npm run lint && npm test -- --run && node scripts/check-layout.mjs && npm run gen:api:check && npm run build",
+      "id": "draft-score",
+      "behavior": "A saved edit document passes when kept spans remain, go spans are gone, and required narration terms are present.",
+      "seam": "evals/agent_eval.py",
+      "verifier": "cd backend && uv run pytest ../evals/tests/test_agent_eval.py -q --tb=line",
       "status": "pass",
-      "evidence": "pass: typecheck, lint (0 errors), vitest 112/112, layout ok, gen:api:check, build"
+      "evidence": [
+        "cd backend && uv run pytest ../evals/tests/test_agent_eval.py -q --tb=line: 2 passed"
+      ],
+      "verification": {
+        "requiredMode": "simulated",
+        "actualMode": "simulated",
+        "environment": "local unit test, no model"
+      }
     },
     {
-      "id": "app-smoke",
-      "behavior": "Sign up/in, record+upload reaches uploaded, library lists the video, raw share works against the reset local DB",
-      "seam": "running API + frontend",
-      "verifier": "e2e auth/record/library specs or manual walk",
+      "id": "live-chat",
+      "behavior": "While a turn runs, the editor chat shows typed text, the tool name, and the final reply without waiting for the turn to finish.",
+      "seam": "frontend/src/features/chat/chat-column.tsx",
+      "verifier": "cd backend && uv run pytest tests/agent/test_stream.py::test_text_and_the_tool_name_publish_before_the_turn_ends -q --noconftest && cd frontend && npx vitest run src/features/chat/chat-column.test.tsx",
       "status": "pass",
-      "evidence": "pass with note: Playwright 7/8 against the live dev server; share-page spec timed out because the long-running :3000 dev server hangs on /s/*; the same page renders 200 with title and raw <video> from a fresh production build (next start, API_URL set)"
+      "evidence": [
+        "pytest tests/agent/test_stream.py::test_text_and_the_tool_name_publish_before_the_turn_ends passed: text_delta then tool label Read the draft, with no final reply yet",
+        "vitest src/features/chat/chat-column.test.tsx: 12 passed, including the status Read the draft… while the streamed reply is on screen and before Done"
+      ],
+      "verification": {
+        "requiredMode": "simulated",
+        "actualMode": "simulated",
+        "environment": "unit tests of the stream publisher and the chat column"
+      }
+    },
+    {
+      "id": "cost-cap",
+      "behavior": "Each editor model call is stored with token units and dollars, and the turn stops when the cost cap is crossed.",
+      "seam": "backend/app/agent/run.py",
+      "verifier": "cd backend && uv run pytest tests/agent/test_stream.py::test_a_model_call_is_charged_and_the_cap_stops_the_turn tests/agent/test_prompt.py::test_turn_gate_ends_when_stopped_and_injects_a_steer -q --noconftest",
+      "status": "pass",
+      "evidence": [
+        "pytest tests/agent/test_stream.py::test_a_model_call_is_charged_and_the_cap_stops_the_turn passed: 1000000 tokens recorded as gpt-test at $5, and turn_should_stop is true against the $2 cap",
+        "pytest tests/agent/test_prompt.py::test_turn_gate_ends_when_stopped_and_injects_a_steer passed: the gate ends with the cost-limit message"
+      ],
+      "verification": {
+        "requiredMode": "simulated",
+        "actualMode": "simulated",
+        "environment": "unit tests; the provider_calls insert is the same recorder the turn calls, not a live model row"
+      }
     }
   ]
 }

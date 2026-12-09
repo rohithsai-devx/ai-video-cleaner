@@ -11,6 +11,8 @@ from app.contracts.model import ApiModel
 from app.contracts.preferences import Preferences
 
 CaptureSurface = Literal["browser", "window", "monitor"]  # getDisplayMedia's displaySurface
+# A run on the video whose latest attempt failed: preparing the upload, the first draft, an export, narration.
+FailedRun = Literal["preprocess", "draft", "render", "voice"]
 
 
 class Page[T](ApiModel):
@@ -83,6 +85,7 @@ class Video(ApiModel):
     capture_surface: CaptureSurface | None = None
     error: str | None = None  # why processing failed, when status is failed
     head_version_n: int | None = None  # the newest saved version's number; null before v1
+    failed_runs: list[FailedRun] = Field(default_factory=list)  # what POST /videos/{id}/retry re-queues
 
 
 class InputEventIn(ApiModel):

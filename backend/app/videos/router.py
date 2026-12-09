@@ -26,6 +26,7 @@ from app.shared.db import Conn, tenant_tx
 from app.shared.db.outbox import enqueue_job
 from app.shared.errors import not_found, problem
 from app.shared.storage import GcsStorage, StorageDep
+from app.videos.retry import FAILED_RUNS_SQL, retry_failed
 from app.videos.schemas import (
     InputEventsCreate,
     Page,
@@ -43,7 +44,8 @@ router = APIRouter(tags=["videos"])
 log = logging.getLogger(__name__)
 
 _VIDEO_SELECT = (
-    "select v.*, (select max(n) from edit_versions where video_id = v.id) as head_version_n from videos v"
+    "select v.*, (select max(n) from edit_versions where video_id = v.id) as head_version_n,"
+    f" {FAILED_RUNS_SQL} as failed_runs from videos v"
 )
 _VIDEO_EVENT = TypeAdapter(VideoEvent)
 
@@ -72,6 +74,7 @@ def to_video(row: dict[str, Any], playback_url: str | None = None, poster_url: s
         capture_surface=row.get("capture_surface"),
         error=row.get("error"),
         head_version_n=row.get("head_version_n"),
+        failed_runs=row.get("failed_runs") or [],
     )
 
 
@@ -253,6 +256,23 @@ async def update_video(video_id: UUID, body: VideoUpdate, user_id: CurrentUser, 
         row = await fetch_video(conn, video_id) if cur.rowcount else None
     if row is None:
         raise not_found()
+    return await video_with_playback(storage, row)
+
+
+@router.post("/videos/{video_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+async def retry_video(video_id: UUID, user_id: CurrentUser, storage: StorageDep) -> Video:
+    """Re-queue every run on this video whose latest attempt failed. 409 when nothing failed."""
+    async with tenant_tx(user_id) as conn:
+        row = await fetch_video(conn, video_id)
+        if row is None:
+            raise not_found()
+        queued = await retry_failed(conn, row, row["failed_runs"] or [])
+        if not queued:
+            raise problem(status.HTTP_409_CONFLICT, "wrong_status", "no failed run on this video")
+        row = await fetch_video(conn, video_id)
+        assert row is not None
+    if "preprocess" in queued or "draft" in queued:
+        await events.publish(video_id, "video.status", VideoStatusData(status=row["status"]))
     return await video_with_playback(storage, row)
 
 

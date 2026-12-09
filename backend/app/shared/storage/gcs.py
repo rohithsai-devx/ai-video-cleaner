@@ -74,6 +74,12 @@ class GcsStorage:
     def context_uri(self, video_id: UUID | str) -> str:
         return self._uri(f"context/{video_id}/index.json")
 
+    def notes_uri(self, video_id: UUID | str) -> str:
+        return self._uri(f"context/{video_id}/notes.json")
+
+    def look_uri(self, video_id: UUID | str, name: str) -> str:
+        return self._uri(f"context/{video_id}/look/{name}.jpg")
+
     def voice_uri(self, workspace_id: UUID, key: str) -> str:
         return self._uri(f"voice/{workspace_id}/{key}.wav")
 

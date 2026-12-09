@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { $api, fetchClient } from "@/api/client";
 import { streamChat } from "@/api/sse";
 import type { ChatEvent, ChatView, Mention, UiFocusData } from "@/api/types";
@@ -17,7 +17,8 @@ import {
 } from "./chat-log";
 import { describeChatView } from "./describe-op";
 import { ChatComposer, type ComposerMention } from "./chat-composer";
-import { ChatMessages } from "./chat-messages";
+import { ChatMessages, WorkingRow } from "./chat-messages";
+import { useMessageScroller } from "./message-scroller";
 
 // The props are the contract with app/ (see the editor route).
 export type ChatColumnProps = {
@@ -72,10 +73,105 @@ function uniqueMentions(list: Mention[]): Mention[] {
   return list.filter((m, i) => list.findIndex((o) => sameMention(o, m)) === i);
 }
 
-type Notice = { kind: "turn_running" } | { kind: "error"; message: string };
+/** `here`: the running turn belongs to this chat, so the message can join it as a steer. */
+type Notice = { kind: "turn_running"; here: boolean } | { kind: "error"; message: string };
 
-/** The editor's chat column (design §10, §11, §14): one chat per video, one turn at a time. */
-export function ChatColumn({
+const NEW_COMMAND = "/new";
+
+/**
+ * The editor's chat column (design §10, §11, §14). A video can hold several chats; the newest opens,
+ * older ones stay readable, and "New chat" or `/new` starts another. One turn runs per video.
+ */
+export function ChatColumn(props: ChatColumnProps) {
+  const { videoId } = props;
+  const qc = useQueryClient();
+  const chats = $api.useQuery("get", "/videos/{video_id}/chats", {
+    params: { path: { video_id: videoId } },
+  });
+  // The chat the reader picked or started; null follows the newest (or the one the first send creates).
+  const [selected, setSelected] = useState<string | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [newChatError, setNewChatError] = useState<string | null>(null);
+  const list = chats.data ?? [];
+  const chatId = selected ?? list.at(-1)?.chat_id ?? createdId;
+
+  const refreshList = () =>
+    qc.invalidateQueries({
+      queryKey: ["get", "/videos/{video_id}/chats", { params: { path: { video_id: videoId } } }],
+    });
+
+  const newChat = async () => {
+    setCreating(true);
+    setNewChatError(null);
+    try {
+      const created = await fetchClient.POST("/videos/{video_id}/chats", {
+        params: { path: { video_id: videoId } },
+      });
+      if (!created.data) throw new Error(errorMessage(created.error, "Could not start a chat."));
+      setSelected(created.data.chat_id);
+      await refreshList();
+      return true;
+    } catch (e) {
+      setNewChatError(e instanceof Error ? e.message : "Could not start a chat.");
+      return false;
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const sessions =
+    list.length > 1 ? (
+      <label className="flex min-w-0 items-center">
+        <span className="sr-only">Chat session</span>
+        <select
+          value={chatId ?? ""}
+          onChange={(e) => setSelected(e.target.value)}
+          className="max-w-36 truncate rounded-[7px] border border-ed-line2 bg-ed-chrome px-1.5 py-0.5 text-[12px] text-ed-text"
+        >
+          {list.map((c, i) => (
+            <option key={c.chat_id} value={c.chat_id}>
+              {`Chat ${i + 1} · ${new Date(c.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : null;
+
+  return (
+    <ChatThread
+      // A picked or new chat is a fresh transcript; the first send creating a chat is not.
+      key={selected ?? "newest"}
+      {...props}
+      chatId={chatId}
+      listLoading={chats.isPending}
+      listFailed={chats.isError}
+      onReloadList={() => void chats.refetch()}
+      onChatCreated={(id) => {
+        setCreatedId(id);
+        void refreshList();
+      }}
+      onNewChat={newChat}
+      creatingChat={creating}
+      newChatError={newChatError}
+      sessions={sessions}
+    />
+  );
+}
+
+type ThreadProps = ChatColumnProps & {
+  chatId: string | null;
+  listLoading: boolean;
+  listFailed: boolean;
+  onReloadList: () => void;
+  onChatCreated: (chatId: string) => void;
+  onNewChat: () => Promise<boolean>;
+  creatingChat: boolean;
+  newChatError: string | null;
+  sessions: ReactNode;
+};
+
+function ChatThread({
   videoId,
   pendingMentions,
   onMentionsTaken,
@@ -86,14 +182,16 @@ export function ChatColumn({
   getView,
   onUiFocus,
   describeView,
-}: ChatColumnProps) {
-  const qc = useQueryClient();
-  const chats = $api.useQuery("get", "/videos/{video_id}/chats", {
-    params: { path: { video_id: videoId } },
-  });
-  const [createdId, setCreatedId] = useState<string | null>(null);
-  const chatId = chats.data?.[0]?.chat_id ?? createdId;
-
+  chatId,
+  listLoading,
+  listFailed,
+  onReloadList,
+  onChatCreated,
+  onNewChat,
+  creatingChat,
+  newChatError,
+  sessions,
+}: ThreadProps) {
   const history = $api.useQuery(
     "get",
     "/chats/{chat_id}/events",
@@ -207,21 +305,17 @@ export function ChatColumn({
         });
         if (!created.data) throw new Error(errorMessage(created.error, "Could not start a chat."));
         cid = created.data.chat_id;
-        setCreatedId(cid);
-        void qc.invalidateQueries({
-          queryKey: [
-            "get",
-            "/videos/{video_id}/chats",
-            { params: { path: { video_id: videoId } } },
-          ],
-        });
+        onChatCreated(cid);
       }
       const r = await fetchClient.POST("/chats/{chat_id}/messages", {
         params: { path: { chat_id: cid } },
         body,
       });
       if (r.error?.code === "turn_running") {
-        setNotice({ kind: "turn_running" });
+        setNotice({
+          kind: "turn_running",
+          here: !("chat_id" in r.error) || (r.error.chat_id ?? cid) === cid,
+        });
         return false;
       }
       if (!r.data) throw new Error(errorMessage(r.error, "Could not send the message."));
@@ -258,8 +352,20 @@ export function ChatColumn({
   const sendComposer = async (steer: boolean) => {
     const t = text.trim();
     if (!t) return;
+    if (t === NEW_COMMAND) {
+      if (running) {
+        setNotice({
+          kind: "error",
+          message: "Stop the agent or wait for it before starting a new chat.",
+        });
+        return;
+      }
+      if (await onNewChat()) setText("");
+      return;
+    }
     const v = getView?.() ?? null;
     const body: Body = { text: t, mentions: attached, ...(v ? { view: v } : {}), steer };
+    if (!steer) anchorNextMessage();
     if (await post(body)) {
       setText("");
       setExtra([]);
@@ -296,17 +402,21 @@ export function ChatColumn({
 
   /* ------------------------------ scrolling ------------------------------ */
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [view]);
+  const lastUserKey = useMemo(
+    () => view.items.findLast((item) => item.kind === "user")?.key ?? null,
+    [view.items],
+  );
+  const { viewportRef, spacerRef, away, anchorNextMessage, jumpToLatest } = useMessageScroller(
+    lastUserKey,
+    view.items.length,
+  );
 
   /* -------------------------------- render -------------------------------- */
 
-  const loadFailed = chats.isError || history.isError;
-  const loading = chats.isPending || (chatId !== null && history.isPending);
+  const loadFailed = listFailed || history.isError;
+  const loading = listLoading || (chatId !== null && history.isPending);
+  const shownNotice: Notice | null =
+    notice ?? (newChatError ? { kind: "error", message: newChatError } : null);
   const status = phaseText(view.phase, view.runningLabel, stopping);
   const dotActive = view.active;
 
@@ -331,64 +441,92 @@ export function ChatColumn({
           · {status}
         </span>
         {streamState === "reconnecting" ? (
-          <span className="ml-auto shrink-0 text-[11px] text-ed-dim">Reconnecting…</span>
+          <span className="shrink-0 text-[11px] text-ed-dim">Reconnecting…</span>
         ) : null}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {sessions}
+          <button
+            type="button"
+            disabled={running || creatingChat || loading}
+            title={running ? "Wait for the agent or stop it first" : undefined}
+            onClick={() => void onNewChat()}
+            className="rounded-[7px] border border-ed-line2 px-2 py-0.5 text-[12px] hover:bg-ed-hover disabled:opacity-50"
+          >
+            New chat
+          </button>
+        </div>
       </header>
 
-      <div
-        ref={scroller}
-        role="log"
-        aria-live="polite"
-        aria-label="Conversation with the editor agent"
-        aria-busy={loading}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        }}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5"
-      >
-        {loadFailed ? (
-          <div role="alert" className="text-[12.5px] text-ed-muted">
-            <p>Could not load the chat.</p>
-            <button
-              type="button"
-              onClick={() => void (chats.isError ? chats.refetch() : history.refetch())}
-              className="mt-1.5 rounded-[7px] border border-ed-line2 px-2.5 py-1 text-[12px] hover:bg-ed-hover"
-            >
-              Try again
-            </button>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={viewportRef}
+          role="log"
+          tabIndex={0}
+          aria-live="polite"
+          aria-label="Conversation with the editor agent"
+          // Busy while loading or streaming: the log is read once the turn settles, not token by token.
+          aria-busy={loading || running}
+          className="relative min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ed-accent"
+        >
+          <div className="flex flex-col gap-3 p-3.5">
+            {loadFailed ? (
+              <div role="alert" className="text-[12.5px] text-ed-muted">
+                <p>Could not load the chat.</p>
+                <button
+                  type="button"
+                  onClick={() => void (listFailed ? onReloadList() : history.refetch())}
+                  className="mt-1.5 rounded-[7px] border border-ed-line2 px-2.5 py-1 text-[12px] hover:bg-ed-hover"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : !loading && view.items.length === 0 ? (
+              <p className="text-[12.5px] leading-relaxed text-ed-muted">
+                Tell the editor agent what to change: cut a part, rewrite a line, change the voice.
+                Use @ to point at a clip, line, zoom, title or blur box. Type /new to start another
+                chat.
+              </p>
+            ) : (
+              <ChatMessages
+                items={view.items}
+                describeMention={describeMention}
+                onMentionClick={onMentionClick}
+                onRetry={retry}
+                describeView={(v) =>
+                  describeView ? describeView(v) : describeChatView(v, describeMention)
+                }
+                onShowFocus={onUiFocus ? focus : null}
+                focusBlocked={focusBlocked}
+              />
+            )}
+            {running ? <WorkingRow label={status} /> : null}
+            <div ref={spacerRef} aria-hidden="true" className="-mt-3 shrink-0" />
           </div>
-        ) : !loading && view.items.length === 0 ? (
-          <p className="text-[12.5px] leading-relaxed text-ed-muted">
-            Tell the editor agent what to change: cut a part, rewrite a line, change the voice. Use
-            @ to point at a clip, line, zoom, title or blur box.
-          </p>
-        ) : (
-          <ChatMessages
-            items={view.items}
-            describeMention={describeMention}
-            onMentionClick={onMentionClick}
-            onRetry={retry}
-            describeView={(v) =>
-              describeView ? describeView(v) : describeChatView(v, describeMention)
-            }
-            onShowFocus={onUiFocus ? focus : null}
-            focusBlocked={focusBlocked}
-          />
-        )}
+        </div>
+        {away ? (
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            className="absolute bottom-2 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-ed-line2 bg-ed-raised px-3 py-1 text-[12px] text-ed-text shadow-md hover:bg-ed-hover"
+          >
+            {running ? "Responding… · Jump to latest" : "Jump to latest"}
+          </button>
+        ) : null}
       </div>
 
-      {notice ? (
+      {shownNotice ? (
         <div
           role="alert"
           className="mx-3 mb-2 flex items-center gap-2 rounded-[10px] border border-ed-line2 bg-ed-raised px-3 py-2 text-[12px] text-ed-muted"
         >
           <span className="min-w-0 flex-1">
-            {notice.kind === "turn_running"
-              ? "The agent is still working on a turn."
-              : notice.message}
+            {shownNotice.kind === "turn_running"
+              ? shownNotice.here
+                ? "The agent is still working on a turn."
+                : "The agent is working in another chat on this video."
+              : shownNotice.message}
           </span>
-          {notice.kind === "turn_running" ? (
+          {shownNotice.kind === "turn_running" && shownNotice.here ? (
             <button
               type="button"
               disabled={busy}

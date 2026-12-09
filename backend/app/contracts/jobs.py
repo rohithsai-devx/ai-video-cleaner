@@ -11,7 +11,7 @@ from pydantic import Field
 
 from app.contracts.model import ApiModel
 
-JobKind = Literal["render", "voice", "preprocess"]
+JobKind = Literal["render", "voice", "preprocess", "agent"]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 JobErrorCode = Literal[
     "source_missing",  # the recording or a narration clip is gone from storage

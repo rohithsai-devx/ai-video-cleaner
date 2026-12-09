@@ -1,0 +1,95 @@
+<style>
+  .hero{padding:28px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(16,185,129,.1),rgba(99,102,241,.12));margin-bottom:24px}.hero h2{margin:0 0 8px;font-size:30px}.hero p{max-width:970px;margin:0;line-height:1.6}.badge{display:inline-block;padding:4px 9px;border-radius:999px;background:rgba(16,185,129,.14);color:#34d399;font-size:12px;font-weight:700;letter-spacing:.04em;margin-bottom:12px}
+  .flow{display:flex;align-items:stretch;gap:7px;overflow-x:auto;padding:8px 0}.node{min-width:145px;flex:1;padding:14px;border:1px solid var(--border);border-radius:12px}.node strong{display:block;margin-bottom:5px;font-size:14px}.node small{display:block;opacity:.76;line-height:1.45}.node.http{border-color:#38bdf8}.node.worker{border-color:#818cf8;background:rgba(99,102,241,.06)}.node.data{border-color:#34d399}.arrow{align-self:center;font-size:20px;opacity:.5}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}.card{padding:17px;border:1px solid var(--border);border-radius:12px}.card h3{margin:0 0 8px;font-size:16px}.card p,.card li{font-size:13px;line-height:1.55}.card ul{padding-left:19px}.note{padding:14px 16px;border-left:3px solid #818cf8;background:rgba(99,102,241,.07);line-height:1.55;margin:12px 0}.warning{padding:14px 16px;border-left:3px solid #f59e0b;background:rgba(245,158,8,.07);line-height:1.55}.ok{border-left-color:#34d399;background:rgba(52,211,153,.06)}
+  pre{padding:16px;border-radius:12px;overflow:auto;font-size:12px;line-height:1.55;border:1px solid var(--border)}code{overflow-wrap:anywhere}.route{display:grid;grid-template-columns:150px 165px 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--border);align-items:start}.route:first-of-type{border-top:0}.route code{font-size:12px}.route span,.route p{font-size:12px;line-height:1.5;margin:0}.route span{opacity:.75}.ro{color:#38bdf8;font-weight:700}.rw{color:#34d399;font-weight:700}.small{font-size:12px;opacity:.72}.compare{display:grid;grid-template-columns:1fr 45px 1fr;gap:10px;align-items:center}.compare .arrow{text-align:center}.verified{display:inline-block;padding:3px 7px;border-radius:6px;background:rgba(52,211,153,.1);color:#34d399;font-size:11px;font-weight:700;margin-left:5px}.contract{padding:10px 0;border-top:1px solid var(--border);font-size:12px;line-height:1.5}.contract:first-of-type{border-top:0}@media(max-width:950px){.grid{grid-template-columns:1fr}.route{grid-template-columns:1fr;gap:3px}.compare{grid-template-columns:1fr}.compare .arrow{transform:rotate(90deg)}.hero h2{font-size:24px}}
+</style>
+
+<div class="hero">
+  <span class="badge">PRODUCTION BACKEND + VERIFIED FRONTEND CONTRACT</span>
+  <h2>A virtual backend—not a mounted filesystem.</h2>
+  <p>The HTTP app queues work. The agent runs in the worker. Deep Agents sees POSIX-like virtual paths, but reads resolve to GCS objects, Postgres draft state and packaged skills; internal scratch stays in per-turn graph state. No GCS Fuse mount, shared host disk, or bucket per user is needed.</p>
+</div>
+
+<div class="section">
+  <h2>1 · Production topology</h2>
+  <div class="flow">
+    <div class="node http"><strong>Browser</strong><small>Panel PATCH or chat POST. No agent loop in the browser.</small></div>
+    <div class="arrow">→</div>
+    <div class="node http"><strong>Cloud Run HTTP API</strong><small>Auth + transaction-local RLS; write chat/turn/outbox rows; return 202.</small></div>
+    <div class="arrow">→</div>
+    <div class="node worker"><strong>Cloud Run worker</strong><small>Claims the turn and constructs StepwiseAgent + CompositeBackend for this workspace/video/turn.</small></div>
+    <div class="arrow">→</div>
+    <div class="node data"><strong>Postgres + GCS + Redis</strong><small>Draft/chat rows; context/frame objects; post-commit live notifications and SSE.</small></div>
+  </div>
+  <div class="note"><strong>Existing foundation:</strong> <code>backend/app/shared/storage/gcs.py</code> already owns object keys, bucket confinement, byte reads, streaming media uploads and signed URLs. The agent backend should call that adapter rather than creating a second GCS client or exposing arbitrary object names.</div>
+</div>
+
+<div class="section">
+  <h2>2 · Recommended CompositeBackend</h2>
+  <pre><code>backend = CompositeBackend(
+    # Deep Agents' internal offloads/conversation history and other temporary
+    # files stay in this turn's in-memory LangGraph state.
+    default=StateBackend(),
+    routes={
+        "/context/": GcsContextBackend(...),   # physically read-only
+        "/edit/":    PostgresDraftBackend(...),# physically read-only
+        "/skills/":  PackagedSkillsBackend(...)# physically read-only
+    },
+)</code></pre>
+  <div class="card">
+    <div class="route"><code>/context/index.json</code><strong class="ro">READ ONLY · GCS</strong><p>Resolve the authenticated video’s stored <code>context_uri</code>. Existing layout: <code>context/{video_id}/index.json</code>.</p></div>
+    <div class="route"><code>/context/frames/f0041.jpg</code><strong class="ro">READ ONLY · GCS</strong><p>Map only known frame IDs to <code>videos/{video_id}/pre/frames/{frame_id}.jpg</code>. <code>read_file</code> returns image content; QuickJS <code>fs</code> handles JSON/text, not image visualization.</p></div>
+    <div class="route"><code>/context/notes.json</code><strong class="ro">READ ONLY · GCS</strong><p>Read cached vision notes and merge them on read. A scoped vision-notes operation writes the object separately; general backend writes fail.</p></div>
+    <div class="route"><code>/edit/doc.json</code><strong class="ro">READ ONLY · POSTGRES</strong><p>Read the current draft through worker-scoped RLS. Do not cache a stale revision for the whole turn. Writes fail; <code>apply_ops</code> opens its own transaction and calls the existing edit implementation.</p></div>
+    <div class="route"><code>/skills/*/SKILL.md</code><strong class="ro">READ ONLY · PACKAGED</strong><p>Load known Markdown files from application package resources into a read-only mapping. No arbitrary host disk access and no runtime database editor.</p></div>
+    <div class="route"><code>/large_tool_results/*</code><br><code>/conversation_history/*</code><strong class="rw">EPHEMERAL · STATE</strong><p>Default <code>StateBackend</code> receives SDK offloads/compression artifacts. They disappear with the per-turn in-memory graph and never become durable agent memory.</p></div>
+  </div>
+  <div class="warning" style="margin-top:12px"><strong>Correction to earlier wording:</strong> with <code>fs=True</code>, writable scratch is not technically “harness-only”—QuickJS can call <code>fs.writeFile</code> too. That is acceptable only because unrouted scratch is ephemeral and isolated. The hard rule is that <code>/context</code>, <code>/edit</code> and <code>/skills</code> reject writes physically, and draft mutation goes exclusively through <code>apply_ops</code>. If scratch must be strictly harness-only, we cannot expose the stock writable <code>fs</code> bridge unchanged.</div>
+</div>
+
+<div class="section">
+  <h2>3 · Other production options</h2>
+  <div class="grid">
+    <div class="card"><h3>Durable GCS scratch — later only</h3><p>Use keys such as <code>agent/{workspace_id}/{video_id}/{turn_id}/…</code> with lifecycle deletion if a future durable checkpoint must resume offloaded state after a worker crash. Adds object cleanup, consistency and cost. Not needed for the agreed per-turn interpreter and in-memory checkpoint.</p></div>
+    <div class="card"><h3>StoreBackend over Postgres/Redis — not v1</h3><p>Useful for durable cross-turn files, but the design explicitly has no memories or durable checkpoint tables. A relational implementation would require the full workspace FK, FORCE RLS, grants and isolation tests.</p></div>
+    <div class="card"><h3>Cloud sandbox — only if shell becomes a requirement</h3><p>Modal/E2B/Daytona-style backends add isolated <code>execute</code> and real files. Stepwise edits JSON and calls bounded media tools; QuickJS already supplies the required programmable layer. Do not add an OS sandbox merely to imitate Cardboard’s local CLI.</p></div>
+    <div class="card"><h3>GCS Fuse / local alias — avoid</h3><p>Object storage is not POSIX: renames, partial writes, consistency, latency and local path escaping create needless failure modes. LangChain’s own MCP docs mark local filesystem/shell backends inappropriate for multi-tenant HTTP systems. Keep real temporary media files only inside bounded FFmpeg tooling, outside agent reach.</p></div>
+  </div>
+  <p class="small">Tenancy rule: an object key or signed URL is not authorization. Resolve the video and workspace through RLS first, allow only known routes/IDs, and never accept arbitrary bucket names, gs:// URIs or host paths from the model.</p>
+</div>
+
+<div class="section">
+  <h2>4 · Frontend contracts checked in the actual code</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Panel / timeline edit <span class="verified">VERIFIED</span></h3>
+      <p><code>frontend/src/features/editor/state/use-draft.ts</code></p>
+      <div class="contract"><strong>Request</strong><br><code>PATCH /videos/{id}/draft</code> with <code>{ base_rev, ops, dry_run }</code>.</div>
+      <div class="contract"><strong>Success result</strong><br><code>DraftPatched { rev, dry_run, doc, playback, changed, created, issues: { introduced, existing } }</code>.</div>
+      <div class="contract"><strong>Client application</strong><br>Writes returned doc/playback/issues/rev into the shared React Query draft cache, marks dirty and one undo step, flashes changed ids, then refreshes media in the background. Dry runs do not touch the cache.</div>
+      <div class="contract"><strong>Stale rev</strong><br>Takes the server’s current draft. Empty conflicts retry once on the new rev; real conflicts show “Apply mine on top” / keep the newer edit rather than auto-resolving.</div>
+    </div>
+    <div class="card">
+      <h3>Chat-agent edit <span class="verified">VERIFIED</span></h3>
+      <p><code>features/chat/chat-column.tsx</code> + <code>app/.../video-route.tsx</code></p>
+      <div class="contract"><strong>Send</strong><br>Create chat if needed, then <code>POST /chats/{cid}/messages</code> with text, mentions, draft-only view and steer. Expected response: <code>{ turn_id, seq }</code>; the browser inserts the saved user event locally and stream dedup handles the copy.</div>
+      <div class="contract"><strong>Agent result events</strong><br>Saved <code>tool_use</code>, <code>tool_result</code>, <code>draft_change</code>, <code>ui_focus</code>, <code>assistant</code>, <code>result</code>; live phases/text deltas. SSE replays from Last-Event-ID after saved history loads.</div>
+      <div class="contract"><strong>Applying the edit</strong><br>The browser does <strong>not</strong> execute ops from <code>draft_change</code>. It invalidates/refetches <code>GET /draft</code>, flashes changed ids, and if a saved version was open, switches to the draft with a change notice.</div>
+      <div class="contract"><strong>Focus</strong><br><code>ui_focus</code> opens the draft, seeks and selects unless video is playing; replayed focus events do not move the editor.</div>
+    </div>
+  </div>
+  <div class="note ok"><strong>Backend requirements proved by the FE:</strong> persist <code>draft_change</code> after each committed agent write; publish the video-level <code>draft.changed</code> after commit; return authoritative doc + PlaybackPlan on GET. Turn 0 must save v1 and set <code>video.status="ready"</code>, because <code>VideoRoute</code> shows <code>ProcessingScreen</code> for every other status.</div>
+</div>
+
+<div class="section">
+  <h2>5 · Cardboard Electron inspiration → Stepwise web equivalent</h2>
+  <div class="compare">
+    <div class="card"><h3>Cardboard desktop</h3><p>Renderer sends <code>local-agent:send</code>; Electron main spawns a local agent with the project bundle as cwd; tools edit a local project/timeline.tsx; a bundle watcher redraws the editor; stdout becomes local-agent events; local files hold chat history.</p></div>
+    <div class="arrow">→</div>
+    <div class="card"><h3>Stepwise production</h3><p>Browser sends HTTP POST; API persists turn + outbox; worker runs Deep Agents; typed ops update RLS-scoped Postgres; post-commit chat/video SSE invalidate the client’s authoritative draft; GCS stores immutable evidence and media.</p></div>
+  </div>
+  <p style="font-size:13px;line-height:1.55">The inspiration is the <strong>loop and interaction model</strong>: user context in, agent chooses tools, one canonical revisioned document, edits become one undo step, readable activity events, pending async media, and a visual verification tool. The local bundle, Electron watcher, TSX text edits, process-local jobs and host-shell access are deliberately replaced.</p>
+</div>
+
+<p class="small">Code checked: <code>frontend/src/api/types.ts</code>, <code>api/sse.ts</code>, <code>features/chat/chat-column.tsx</code>, <code>features/editor/state/use-draft.ts</code>, <code>features/editor/state/editor-store.tsx</code>, <code>features/editor/editor-screen.tsx</code>, <code>app/(app)/videos/[id]/video-route.tsx</code>; <code>backend/app/shared/storage/gcs.py</code>, <code>edits/service.py</code>, <code>edits/media.py</code>. Research: <code>docs/research/cardboard-be.md</code>, <code>cardboard-fe-components.md</code> and MCP notes. Backend options verified through the configured LangChain MCP.</p>

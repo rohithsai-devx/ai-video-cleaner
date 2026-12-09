@@ -6,6 +6,7 @@ import logging
 import signal
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from typing import cast
 from uuid import UUID
 
 from psycopg import OperationalError
@@ -79,6 +80,30 @@ async def _consume(
             await _wait(stop, _RECONNECT_SECONDS)
 
 
+async def _consume_agent(stop: asyncio.Event, relay_url: str, storage: GcsStorage) -> None:
+    """Agent deliveries carry a turn id in payload.job_id and have no jobs row."""
+    from app.agent.run import process_turn
+
+    queues = cast(list[JobKind], ["agent"])
+    while not stop.is_set():
+        try:
+            relay = await connect_as(relay_url, RELAY_ROLE)
+            try:
+                while not stop.is_set():
+                    async with claim(relay, queues) as delivery:
+                        if delivery:
+                            await process_turn(
+                                delivery.workspace_id, delivery.video_id, delivery.job_id, storage
+                            )
+                    if delivery is None:
+                        await _wait(stop, _POLL_SECONDS)
+            finally:
+                await relay.close()
+        except OperationalError:
+            log.warning("Agent worker database connection interrupted", exc_info=True)
+            await _wait(stop, _RECONNECT_SECONDS)
+
+
 async def serve(stop: asyncio.Event, handlers: dict[JobKind, Handler], slots: int = 2) -> None:
     settings = get_settings()
     if not settings.database_url_worker or not settings.database_url_relay:
@@ -87,10 +112,11 @@ async def serve(stop: asyncio.Event, handlers: dict[JobKind, Handler], slots: in
         queue: handler for queue, handler in handlers.items() if queue != "voice"
     }
     voice = handlers.get("voice")
-    await open_worker_pool(settings.database_url_worker, max_size=(slots if media else 0) + bool(voice))
+    await open_worker_pool(settings.database_url_worker, max_size=(slots if media else 0) + bool(voice) + 1)
     try:
         storage = get_storage()
         async with asyncio.TaskGroup() as group:
+            group.create_task(_consume_agent(stop, settings.database_url_relay, storage))
             # An export may be waiting for its version's narration audio.
             if voice is not None:
                 group.create_task(_consume(stop, settings.database_url_relay, {"voice": voice}, storage))
