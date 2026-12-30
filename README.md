@@ -118,3 +118,4 @@ cd frontend && npm install && npm run dev           # UI on :3000
 | `backend/app/<domain>/` | One package per domain: `router.py` + `schemas.py`, plus `shared/`, `contracts/`, `pipeline/`, `agent/`, `providers/` |
 | `backend/app/runs/lifecycle.py` | The only writer of run status (compare-and-set, trigger-checked) |
 | `frontend/src/features/` | Recorder, library, run screen, review — layout rules enforced by `frontend/scripts/check-layout.mjs` |
+Hello from DevX SF
