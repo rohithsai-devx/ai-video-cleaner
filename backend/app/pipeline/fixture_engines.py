@@ -44,7 +44,7 @@ class FixtureEngines:
         return PreprocessResult(
             mezz_uri=raw_uri,
             audio_uri=raw_uri,
-            duration=_DURATION_S,
+            duration=run.duration_s if run.duration_s is not None else _DURATION_S,
             fps=30.0,
             width=1280,
             height=720,
