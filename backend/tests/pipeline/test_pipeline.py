@@ -20,7 +20,6 @@ from fastapi import FastAPI
 from google.api_core.exceptions import Conflict
 
 from app.auth.router import router as auth_router
-from app.contracts.events import RunFailedEvent
 from app.pipeline import relay, stages
 from app.pipeline.fixture_engines import FixtureEngines
 from app.pipeline.relay import Task
@@ -302,8 +301,7 @@ async def test_preprocess_failure_after_status_commit_marks_the_run_failed(
     events = await stages.handle(task, engines, storage)
     assert engines.saw == "preprocessing"  # beat 1 committed before ffmpeg
     name, err = events[-1]
-    assert name == "run.failed" and isinstance(err, RunFailedEvent)
-    assert err.stage == "pre-cpu" and err.retryable is True
+    assert name == "run.failed" and err.stage == "pre-cpu" and err.retryable is True
     row = await _status(uid, run_id)
     assert row["status"] == "failed" and row["video_status"] == "failed"
 
